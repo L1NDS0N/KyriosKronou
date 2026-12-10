@@ -9,7 +9,7 @@ description: Gera/atualiza o grafo de conhecimento do Kyrios Chronos — módulo
 node .claude/hooks/graphify.js
 ```
 
-Escreve em `graphify-out/` (fora do git):
+Escreve em `apps/electron/graphify-out/` (fora do git):
 
 | Arquivo | Conteúdo |
 |---|---|

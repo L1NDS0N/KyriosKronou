@@ -20,7 +20,8 @@ const { EventEmitter } = require('events');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
+// Os workflows vivem na raiz do repositório; o resto, em apps/electron.
+const read = file => fs.readFileSync(path.join(file.startsWith('.github/') ? path.join(ROOT, '..', '..') : ROOT, file), 'utf8');
 const { UpdateManager, FEED_URL } = require('../src/main/updateManager');
 
 function fakeUpdater() {

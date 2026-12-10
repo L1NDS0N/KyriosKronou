@@ -5,7 +5,9 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
+// Os workflows vivem na raiz do repositório; o resto, em apps/electron.
+const REPO_ROOT = path.join(ROOT, '..', '..');
+const read = file => fs.readFileSync(path.join(file.startsWith('.github/') ? REPO_ROOT : ROOT, file), 'utf8');
 
 describe('Release workflow', () => {
   const workflow = read('.github/workflows/release.yml');
@@ -57,7 +59,7 @@ describe('Release workflow', () => {
     // de todos os arquivos - que é "dist/". O download entrega os arquivos
     // soltos na raiz, e não em build/dist/. Um find atrás de build/dist/ falhou
     // com "No such file or directory" mesmo com os arquivos baixados.
-    expect(job('publish'), 'o download precisa ir para build/').to.include('path: build');
+    expect(job('publish'), 'o download precisa ir para build/ do app').to.include('path: apps/electron/build');
     expect(job('publish'), 'o find tem de olhar na raiz do download').to.include('find build -maxdepth 1');
     expect(job('publish'), 'nada de build/dist/ em comando').to.not.match(/(find|cat|cp)\s+[^\n|]*build\/dist/);
     const caminhos = job('publish').match(/(?:find|cat|cp|--notes-file)\s+[^\n|]*/g) || [];
@@ -127,7 +129,7 @@ describe('Release workflow', () => {
     const on = workflow.slice(0, workflow.indexOf('permissions:'));
     expect(on, 'paths-ignore é o que corta o loop').to.include('paths-ignore:');
     for (const arquivo of ['CHANGELOG.md', 'package.json', 'package-lock.json']) {
-      expect(on, arquivo).to.include(`- ${arquivo}`);
+      expect(on, arquivo).to.include(`- apps/electron/${arquivo}`);
     }
     // E o commit de release não pode mexer em mais nada, senão sai da lista.
     const commitStep = job('publish');
@@ -291,7 +293,7 @@ describe('Release workflow', () => {
       expect(source, file).to.include('actions/cache@v4');
       expect(source, file).to.include('ELECTRON_CACHE:');
       expect(source, file).to.include('ELECTRON_BUILDER_CACHE:');
-      expect(source, file).to.include("hashFiles('package-lock.json')");
+      expect(source, file).to.include("hashFiles('apps/electron/package-lock.json')");
     }
     const ci = read('.github/workflows/build.yml');
     expect(ci).to.include('cancel-in-progress: true');

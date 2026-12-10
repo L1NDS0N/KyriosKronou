@@ -96,7 +96,7 @@ The process that owns execution also serves a **web interface** (Express, defaul
 ```bash
 # clone and install dependencies
 git clone https://github.com/l1nds0n/kyrios-chronos.git
-cd kyrios-chronos
+cd kyrios-chronos/apps/electron
 npm install
 
 # run the app

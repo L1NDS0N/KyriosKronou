@@ -8,7 +8,15 @@ Windows headless e painel web — as três superfícies rodando o mesmo código.
   (`KyriosChronos`). Nunca misture: nome de arquivo em grego quebra o instalador e o NSSM.
 - **Idiomas da UI**: pt-BR e en. Toda string visível passa pelo i18n.
 
-## Comandos
+## Estrutura do repositório
+
+| Pasta | O quê |
+|---|---|
+| `apps/electron/` | App atual (Electron + serviço + painel web). Em produção. Todos os caminhos abaixo (`src/`, `tests/`, `scripts/`) são relativos a esta pasta. |
+| `apps/tauri/` | Reescrita em Tauri 2 + React + Rust, com banco libSQL/Turso. Em construção — veja `apps/tauri/README.md`. |
+| `docs/` | Screenshots e testes manuais (compartilhados). |
+
+## Comandos (Electron — rode dentro de `apps/electron/`)
 
 | | |
 |---|---|
@@ -30,8 +38,8 @@ src/web       ────fetch─────▶ src/main/apiServer.js ──�
 `src/main/*` não conhece Electron nem Express — é o que permite o serviço carregar
 os mesmos módulos. **Nada em `src/main/` que o serviço use pode importar `electron`.**
 
-Antes de mexer num módulo, consulte `graphify-out/CODEBASE-GRAPH.md` (quem depende dele)
-e, para trabalho no painel web, `graphify-out/PARIDADE-WEB.md`.
+Antes de mexer num módulo, consulte `apps/electron/graphify-out/CODEBASE-GRAPH.md` (quem depende dele)
+e, para trabalho no painel web, `apps/electron/graphify-out/PARIDADE-WEB.md`.
 
 ## Regras que vieram de bugs reais
 

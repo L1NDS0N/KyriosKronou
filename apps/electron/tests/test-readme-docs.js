@@ -2,7 +2,8 @@ const { expect } = require('chai');
 const fs = require('fs');
 const path = require('path');
 
-const ROOT = path.join(__dirname, '..');
+// README e docs/ ficam na raiz do repositório, acima de apps/electron.
+const ROOT = path.join(__dirname, '..', '..', '..');
 const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
 
 describe('README documentation', () => {
@@ -26,7 +27,7 @@ describe('README documentation', () => {
   });
 
   it('explains how the images are generated', () => {
-    const script = fs.readFileSync(path.join(ROOT, 'scripts', 'capture-readme-screenshots.js'), 'utf8');
+    const script = fs.readFileSync(path.join(ROOT, 'apps', 'electron', 'scripts', 'capture-readme-screenshots.js'), 'utf8');
     expect(readme).to.include('npx electron scripts/capture-readme-screenshots.js');
     expect(script).to.include("i18n.setLang('pt-BR')");
     for (const image of fs.readdirSync(path.join(ROOT, 'docs', 'screenshots'))) {

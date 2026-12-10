@@ -3,7 +3,8 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const OUT = path.join(ROOT, 'docs', 'screenshots');
+// Screenshots ficam em docs/ na raiz do repositório (o README as referencia).
+const OUT = path.join(ROOT, '..', '..', 'docs', 'screenshots');
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const iso = offset => new Date(Date.now() + offset).toISOString();
 const dayKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
