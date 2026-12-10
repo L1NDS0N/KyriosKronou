@@ -16,7 +16,7 @@ use kyrios_core::db::{Db, DbConfig};
 use kyrios_core::executor::RunObserver;
 use kyrios_core::lease::{Owner, Role};
 use kyrios_core::model::HistoryEntry;
-use kyrios_core::paths;
+use kyrios_core::{legacy, paths};
 use kyrios_core::scheduler::{Scheduler, SchedulerHooks};
 
 struct ServiceHooks;
@@ -34,6 +34,13 @@ impl SchedulerHooks for ServiceHooks {
 async fn engine(stop: impl std::future::Future<Output = ()>) -> Result<(), Box<dyn std::error::Error>> {
     let db = Db::open(&DbConfig::Local { path: paths::database_file() }).await?;
     tracing::info!(pid = std::process::id(), data = %paths::data_dir().display(), "=== Κύριος Χρόνος service starting ===");
+    // Num servidor sem ninguém logado o serviço é o primeiro a abrir o banco
+    // depois do upgrade, então é ele quem traz as tarefas do Electron.
+    match legacy::import_once(db.conn(), &legacy::legacy_config_dir(&paths::data_dir())).await {
+        Ok(Some(rep)) => tracing::info!(?rep, "dados do Electron importados"),
+        Ok(None) => {}
+        Err(e) => tracing::error!("importação do Electron falhou: {e}"),
+    }
     Scheduler::new(db.conn().clone(), Role::Service, Arc::new(ServiceHooks)).run_until(stop).await;
     tracing::info!("serviço parado");
     Ok(())

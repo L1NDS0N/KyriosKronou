@@ -5,6 +5,7 @@ import { useAsync } from '../../hooks/useAsync';
 import { useI18n } from '../../i18n';
 import { HistoryTable } from '../history/HistoryTable';
 import { useRunFinished } from '../tasks/useRunEvents';
+import { LegacyNotice } from './LegacyNotice';
 
 export function DashboardPage() {
   const { t } = useI18n();
@@ -21,6 +22,7 @@ export function DashboardPage() {
         <StatCard label={t('dashboard.successToday')} value={s?.successToday ?? '–'} icon={CircleCheck} tone="amber" />
         <StatCard label={t('dashboard.errorsToday')} value={s?.errorsToday ?? '–'} icon={CircleX} tone="red" />
       </StatsGrid>
+      <LegacyNotice />
       <Card title={t('dashboard.recentHistory')} icon={History} flush actions={<Button size="sm" icon={RefreshCw} onClick={reload}>{t('common.refresh')}</Button>}>
         <HistoryTable rows={recent.data ?? []} />
       </Card>

@@ -43,6 +43,13 @@ export const en: Messages = {
     binaryMissing: 'The service executable was not found next to the app.',
     unsupported: 'The service only exists on Windows.',
   },
+  legacy: {
+    title: 'From the previous version',
+    imported: '{tasks} tasks and {history} history runs were brought over from the previous Kyrios Chronos.',
+    pending: 'Not run by this version yet: {backup} backup profiles, {sync} sync profiles and {retention} retention profiles. They are kept and will run again once those screens are migrated.',
+    nssm: 'Disabled because they already run as their own service (NSSM): {names}.',
+    invalidCron: 'Disabled because the cron expression is invalid: {names}.',
+  },
   history: { when: 'When', task: 'Task', status: 'Status', duration: 'Duration', message: 'Message', empty: 'No runs recorded.' },
   status: { success: 'Success', error: 'Error', timeout: 'Timed out' },
   soon: {

@@ -69,14 +69,37 @@ kyrios-chronos-service uninstall | start | stop | status
 kyrios-chronos-service console     # o mesmo motor em primeiro plano (também no Linux, para testar)
 ```
 
-A GUI instala/controla pela tela **Configurações** (pede UAC). Nome do serviço:
-`KyriosChronosTauri` enquanto convive com o `KyriosChronos` do Electron — os bancos são
-separados, então não há disparo em dobro entre os dois.
+A GUI instala/controla pela tela **Configurações** (pede UAC). O nome é `KyriosChronos`, o
+mesmo do Electron: `install` assume o registro existente (o do NSSM) em vez de criar um
+segundo agendador.
 
 Diferenças em relação ao Electron: não precisa de NSSM nem de `ELECTRON_RUN_AS_NODE` (o
 binário é serviço nativo); o lease mora no banco e é decidido numa transação, em vez de um
 JSON lido e regravado sem trava (dois processos podiam se achar donos ao mesmo tempo);
 saída limpa solta o lease e o outro processo assume no tique seguinte, sem esperar 45 s.
+
+## Substituição do app Electron
+
+Decisão: **o instalador novo sobrescreve a instalação antiga.** Como
+(`src-tauri/windows/hooks.nsh` + `crates/kyrios-core/src/legacy.rs`):
+
+| Passo | Onde |
+|---|---|
+| Instala por máquina em Program Files (o Electron ficava em `%LOCALAPPDATA%`, pasta que o usuário pode alterar, executada pelo serviço como LocalSystem) | `tauri.conf.json` `installMode: perMachine` |
+| Para o serviço `KyriosChronos` se existir e marca para recriar | hook `PREINSTALL` |
+| Fecha o Electron, apaga a pasta dele **só se** tiver `resources\app.asar` + `KyriosChronos.exe`, remove atalhos, chaves HKCU e a entrada no PATH | hook `PREINSTALL` |
+| **Não** roda o desinstalador do Electron: ele pergunta se apaga os dados | — |
+| Recria o serviço apontando para `kyrios-chronos-service.exe` (substitui o do NSSM); quem não usava serviço continua sem | hook `POSTINSTALL` |
+| `%ProgramData%\KyriosChronos` fica intacto; na 1ª abertura (GUI ou serviço) tarefas e histórico são importados uma vez, e os JSON continuam lá | `legacy.rs` |
+| Tarefas em modo NSSM entram desativadas (o serviço delas continua existindo); cron que o parser novo recusa também | `legacy.rs` |
+| Perfis de backup/sincronismo/retenção são contados e o Painel avisa que ainda não rodam | `LegacyNotice.tsx` |
+
+Versão `2.0.0`: substitui o 1.x; um número menor apareceria como downgrade.
+
+> ⚠️ Enquanto Backups, Sincronismo e Retenção não forem portados, **publicar este
+> instalador para quem usa esses recursos faz eles pararem de rodar** (os perfis ficam
+> salvos, mas nada os executa). O aviso no Painel existe para isso não passar calado,
+> mas a liberação ampla deveria esperar a paridade.
 
 ## Turso no lugar do SQLite?
 
@@ -105,5 +128,6 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [ ] Backups (MySQL via `--defaults-file` UTF-8, SQL Server), Retenção, Sincronismo (Syncthing), Rede
 - [ ] Serviços Windows / NSSM, Logs, Configurações, bandeja, atualização automática
 - [ ] Painel web (login GitHub Device Flow, allowlist, auditoria)
-- [ ] Importar dados do Electron (JSON PascalCase → libSQL)
+- [x] Substituir o Electron no instalador e importar tarefas/histórico (JSON → libSQL)
+- [ ] Importar perfis de backup/sincronismo/retenção (junto com cada tela)
 - [ ] Limpeza de RAM por tempo/consumo — [issue #7](https://github.com/L1NDS0N/KyriosKronou/issues/7)

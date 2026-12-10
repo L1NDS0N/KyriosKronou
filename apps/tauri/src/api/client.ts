@@ -4,7 +4,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { mockBackend } from './mock';
-import type { CronPreview, DashboardStats, HistoryEntry, SchedulerStatus, ServiceAction, ServiceStatus, Task, TaskInput } from './types';
+import type { CronPreview, DashboardStats, HistoryEntry, ImportReport, SchedulerStatus, ServiceAction, ServiceStatus, Task, TaskInput } from './types';
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -25,6 +25,9 @@ export const api = {
   },
   dashboard: {
     stats: () => call<DashboardStats>('dashboard_stats'),
+  },
+  legacy: {
+    report: () => call<ImportReport | null>('legacy_report'),
   },
   scheduler: {
     status: () => call<SchedulerStatus>('scheduler_status'),

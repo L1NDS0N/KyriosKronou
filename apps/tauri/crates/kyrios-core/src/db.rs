@@ -119,6 +119,13 @@ const MIGRATIONS: &[&str] = &[
         ts   INTEGER NOT NULL
     );
     "#,
+    // 3: chave/valor do app (marcador e relatório da importação do Electron).
+    r#"
+    CREATE TABLE app_meta (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+    "#,
 ];
 
 pub(crate) async fn migrate(conn: &Connection) -> Result<()> {

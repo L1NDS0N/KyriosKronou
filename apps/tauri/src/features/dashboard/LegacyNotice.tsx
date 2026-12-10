@@ -1,0 +1,27 @@
+import { History } from 'lucide-react';
+import { api } from '../../api/client';
+import { Callout, Card } from '../../components/ui';
+import { useAsync } from '../../hooks/useAsync';
+import { useI18n } from '../../i18n';
+
+/** Aviso pós-substituição do Electron. Some sozinho numa instalação nova
+ *  (nada importado) e fica enquanto houver perfil que esta versão não roda. */
+export function LegacyNotice() {
+  const { t } = useI18n();
+  const { data: r } = useAsync(() => api.legacy.report());
+  if (!r) return null;
+  const pending = r.pendingBackupProfiles + r.pendingSyncProfiles + r.pendingRetentionProfiles;
+  if (r.tasksImported + r.historyImported + pending === 0) return null;
+  return (
+    <Card title={t('legacy.title')} icon={History}>
+      {(r.tasksImported > 0 || r.historyImported > 0) && <Callout>{t('legacy.imported', { tasks: r.tasksImported, history: r.historyImported })}</Callout>}
+      {pending > 0 && (
+        <Callout tone="red">
+          {t('legacy.pending', { backup: r.pendingBackupProfiles, sync: r.pendingSyncProfiles, retention: r.pendingRetentionProfiles })}
+        </Callout>
+      )}
+      {r.tasksNssm.length > 0 && <Callout>{t('legacy.nssm', { names: r.tasksNssm.join(', ') })}</Callout>}
+      {r.tasksInvalidCron.length > 0 && <Callout tone="red">{t('legacy.invalidCron', { names: r.tasksInvalidCron.join(', ') })}</Callout>}
+    </Card>
+  );
+}

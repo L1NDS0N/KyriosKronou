@@ -17,7 +17,7 @@ const history: HistoryEntry[] = [
   hist('3', 'Relatório semanal', 'timeout', -1440, 'timeout after 300s'),
 ];
 
-let service: ServiceStatus = { name: 'KyriosChronosTauri', state: 'notInstalled', pid: null };
+let service: ServiceStatus = { name: 'KyriosChronos', state: 'notInstalled', pid: null };
 
 function mk(id: string, name: string, cron: string, path: string, enabled: boolean): Task {
   return {
@@ -62,6 +62,7 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
       case 'run_task_now': { const t = tasks.find((x) => x.id === id)!; const h = hist(t.id, t.name, 'success', 0, 'ok (prévia)'); history.unshift(h); return h; }
       case 'list_history': return history.slice(0, (args.limit as number) ?? 200);
       case 'dashboard_stats': return { totalTasks: tasks.length, activeTasks: tasks.filter((t) => t.enabled).length, successToday: history.filter((h) => h.status === 'success').length, errorsToday: history.filter((h) => h.status !== 'success').length };
+      case 'legacy_report': return { tasksImported: 3, historyImported: 4, tasksInvalidCron: [], tasksNssm: ['Relatório semanal'], pendingBackupProfiles: 2, pendingSyncProfiles: 1, pendingRetentionProfiles: 0 };
       case 'scheduler_status': return service.state === 'running'
         ? { thisWindowOwns: false, owner: { pid: 4242, role: 'service', host: 'SRV01', ts: Date.now() } }
         : { thisWindowOwns: true, owner: { pid: 1, role: 'gui', host: 'SRV01', ts: Date.now() } };

@@ -7,11 +7,11 @@
 
 use serde::Serialize;
 
-/// Nome latino (nunca grego: quebra SCM/instalador). Diferente do Electron
-/// (`KyriosChronos`) enquanto os dois convivem; vira `KyriosChronos` quando o
-/// Electron for aposentado.
-pub const SERVICE_NAME: &str = "KyriosChronosTauri";
-pub const DISPLAY_NAME: &str = "Kyrios Chronos (Tauri)";
+/// Nome latino (nunca grego: quebra SCM/instalador). É o mesmo do Electron de
+/// propósito: esta versão substitui aquela, e `install` assume o registro
+/// existente em vez de criar um segundo serviço que executaria em paralelo.
+pub const SERVICE_NAME: &str = "KyriosChronos";
+pub const DISPLAY_NAME: &str = "Kyrios Chronos";
 pub const DESCRIPTION: &str = "Kyrios Chronos scheduler: runs scheduled tasks while no user is logged on.";
 pub const SERVICE_EXE: &str = "kyrios-chronos-service";
 

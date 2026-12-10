@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use kyrios_core::db::{Db, DbConfig};
 use kyrios_core::lease::{Lease, Role};
-use kyrios_core::paths;
+use kyrios_core::{legacy, paths};
 use kyrios_core::scheduler::Scheduler;
 use tauri::{Manager, RunEvent};
 
@@ -24,6 +24,12 @@ pub fn run() {
         .setup(|app| {
             let db = tauri::async_runtime::block_on(Db::open(&DbConfig::Local { path: paths::database_file() }))?;
             let conn = db.conn().clone();
+            // Primeira abertura depois de substituir o Electron: traz tarefas e
+            // histórico. Falha aqui não impede o app de abrir; fica no log e o
+            // marcador não é gravado, então tenta de novo na próxima.
+            if let Err(e) = tauri::async_runtime::block_on(legacy::import_once(&conn, &legacy::legacy_config_dir(&paths::data_dir()))) {
+                tracing::error!("importação do Electron falhou: {e}");
+            }
             app.manage(AppState { db });
 
             // A GUI disputa o lease como `Gui`: executa só se não houver serviço
@@ -43,6 +49,7 @@ pub fn run() {
             commands::dashboard_stats,
             commands::cron_preview,
             commands::scheduler_status,
+            commands::legacy_report,
             service::service_status,
             service::service_control,
         ])

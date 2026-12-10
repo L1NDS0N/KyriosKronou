@@ -80,3 +80,14 @@ export interface SchedulerStatus { thisWindowOwns: boolean; owner: LeaseOwner | 
 export type ServiceState = 'notInstalled' | 'stopped' | 'startPending' | 'stopPending' | 'running' | 'other' | 'unsupported';
 export interface ServiceStatus { name: string; state: ServiceState; pid: number | null }
 export type ServiceAction = 'install' | 'uninstall' | 'start' | 'stop';
+
+/** O que a importação do Electron trouxe e deixou pendente (legacy.rs). */
+export interface ImportReport {
+  tasksImported: number;
+  historyImported: number;
+  tasksInvalidCron: string[];
+  tasksNssm: string[];
+  pendingBackupProfiles: number;
+  pendingSyncProfiles: number;
+  pendingRetentionProfiles: number;
+}

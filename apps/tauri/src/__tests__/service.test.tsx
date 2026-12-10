@@ -22,3 +22,16 @@ describe('serviço (backend de prévia)', () => {
     expect(await screen.findByText('Executando pelo serviço')).toBeTruthy();
   });
 });
+
+import { LegacyNotice } from '../features/dashboard/LegacyNotice';
+
+describe('aviso da versão anterior', () => {
+  afterEach(cleanup);
+  it('diz o que veio e o que ainda não roda', async () => {
+    localStorage.setItem('kyrios.lang', 'pt-BR');
+    render(<I18nProvider><LegacyNotice /></I18nProvider>);
+    expect(await screen.findByText(/3 tarefas e 4 execuções/)).toBeTruthy();
+    expect(screen.getByText(/2 perfis de backup, 1 de sincronismo/)).toBeTruthy();
+    expect(screen.getByText(/NSSM\): Relatório semanal/)).toBeTruthy();
+  });
+});

@@ -88,3 +88,9 @@ pub async fn scheduler_status(state: State<'_, AppState>) -> Result<SchedulerSta
     let owner = lease.owner().await?;
     Ok(SchedulerStatus { this_window_owns: owner.as_ref().is_some_and(|o| o.pid == lease.pid), owner })
 }
+
+/// O que veio do Electron e o que ainda não roda nesta versão.
+#[tauri::command]
+pub async fn legacy_report(state: State<'_, AppState>) -> Result<Option<kyrios_core::legacy::ImportReport>> {
+    kyrios_core::legacy::report(state.db.conn()).await
+}

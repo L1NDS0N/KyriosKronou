@@ -43,6 +43,13 @@ export const ptBR = {
     binaryMissing: 'O executável do serviço não foi encontrado ao lado do app.',
     unsupported: 'O serviço só existe no Windows.',
   },
+  legacy: {
+    title: 'Vindo da versão anterior',
+    imported: '{tasks} tarefas e {history} execuções do histórico foram trazidas do Kyrios Chronos anterior.',
+    pending: 'Ainda não executados nesta versão: {backup} perfis de backup, {sync} de sincronismo e {retention} de retenção. Eles continuam salvos e voltam a rodar quando essas telas forem migradas.',
+    nssm: 'Desativadas porque já rodam como serviço próprio (NSSM): {names}.',
+    invalidCron: 'Desativadas porque a expressão cron é inválida: {names}.',
+  },
   history: { when: 'Quando', task: 'Tarefa', status: 'Status', duration: 'Duração', message: 'Mensagem', empty: 'Nenhuma execução registrada.' },
   status: { success: 'Sucesso', error: 'Erro', timeout: 'Tempo esgotado' },
   soon: {

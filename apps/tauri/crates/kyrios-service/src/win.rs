@@ -16,6 +16,9 @@ use crate::{ControlError, ControlResult, ServiceState, ServiceStatus, DESCRIPTIO
 
 /// ERROR_SERVICE_DOES_NOT_EXIST
 const NOT_FOUND: i32 = 1060;
+/// ERROR_SERVICE_MARKED_FOR_DELETE: o SCM só apaga quando o último handle fecha
+/// (services.msc aberto, por exemplo).
+const MARKED_FOR_DELETE: i32 = 1072;
 
 fn err(e: windows_service::Error) -> ControlError {
     // Acesso negado (5) é o caso comum: a GUI sem elevação tentando instalar.
@@ -51,6 +54,13 @@ pub fn status() -> ServiceStatus {
 }
 
 pub fn install(exe: &Path) -> ControlResult<()> {
+    // Um serviço com o mesmo nome pode existir: o do app Electron (registrado
+    // pelo NSSM, apontando para o nssm.exe) ou uma instalação anterior desta
+    // versão. Substitui — dois agendadores com o mesmo nome não existem, e
+    // deixar o antigo apontaria para arquivos que o instalador acabou de apagar.
+    if status().state != ServiceState::NotInstalled {
+        uninstall()?;
+    }
     let mgr = manager(ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE)?;
     let info = ServiceInfo {
         name: OsString::from(SERVICE_NAME),
@@ -65,9 +75,17 @@ pub fn install(exe: &Path) -> ControlResult<()> {
         account_name: None,
         account_password: None,
     };
-    let svc = mgr
-        .create_service(&info, ServiceAccess::CHANGE_CONFIG | ServiceAccess::START)
-        .map_err(err)?;
+    let mut attempt = 0;
+    let svc = loop {
+        match mgr.create_service(&info, ServiceAccess::CHANGE_CONFIG | ServiceAccess::START) {
+            Ok(s) => break s,
+            Err(windows_service::Error::Winapi(e)) if e.raw_os_error() == Some(MARKED_FOR_DELETE) && attempt < 20 => {
+                attempt += 1;
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            Err(e) => return Err(err(e)),
+        }
+    };
     svc.set_description(DESCRIPTION).map_err(err)?;
     // Mesmo papel do `AppExit Default Restart` do NSSM: caiu, volta.
     let restart = ServiceAction { action_type: ServiceActionType::Restart, delay: Duration::from_secs(5) };
