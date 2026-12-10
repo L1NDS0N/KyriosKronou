@@ -1,0 +1,24 @@
+[package]
+name = "kyrios-core"
+description = "Núcleo do Kyrios Chronos: domínio, cron, banco e execução. Não conhece Tauri."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Réplica embutida do Turso Cloud: leituras locais, sincronização com a nuvem.
+turso-sync = ["libsql/replication", "libsql/remote", "libsql/sync", "libsql/tls"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+libsql = { version = "0.10", default-features = false, features = ["core"] }
+
+[dev-dependencies]
+tempfile = "3"

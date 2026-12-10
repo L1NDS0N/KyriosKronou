@@ -1,0 +1,26 @@
+[package]
+name = "kyrios-chronos"
+description = "Kyrios Chronos — agendador de tarefas e backup (Tauri)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "kyrios_chronos_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+turso-sync = ["kyrios-core/turso-sync"]
+
+[dependencies]
+kyrios-core = { path = "../crates/kyrios-core" }
+tauri = { version = "2", features = [] }
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = "0.3"

@@ -1,0 +1,46 @@
+//! Casca Tauri: abre o banco, sobe o agendador e expõe os comandos.
+//! Regra de negócio não mora aqui — fica em `kyrios-core`.
+
+mod commands;
+mod events;
+
+use std::sync::Arc;
+
+use kyrios_core::db::{Db, DbConfig};
+use kyrios_core::{paths, scheduler};
+use tauri::Manager;
+
+pub struct AppState {
+    pub db: Db,
+}
+
+pub fn run() {
+    tracing_subscriber::fmt().try_init().ok();
+
+    tauri::Builder::default()
+        .setup(|app| {
+            let db = tauri::async_runtime::block_on(Db::open(&DbConfig::Local { path: paths::database_file() }))?;
+            let conn = db.conn().clone();
+            app.manage(AppState { db });
+
+            let handle = app.handle().clone();
+            let observer = Arc::new(events::WindowObserver(handle.clone()));
+            tauri::async_runtime::spawn(scheduler::run_forever(conn, observer, move |entry| {
+                events::emit_finished(&handle, entry);
+            }));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::list_tasks,
+            commands::create_task,
+            commands::update_task,
+            commands::delete_task,
+            commands::set_task_enabled,
+            commands::run_task_now,
+            commands::list_history,
+            commands::dashboard_stats,
+            commands::cron_preview,
+        ])
+        .run(tauri::generate_context!())
+        .expect("falha ao iniciar o Kyrios Chronos");
+}

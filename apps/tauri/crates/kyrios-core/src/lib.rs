@@ -1,0 +1,15 @@
+//! Núcleo do Kyrios Chronos.
+//!
+//! Tudo aqui roda igual no app Tauri e no serviço Windows (sessão 0, sem GUI),
+//! por isso nenhum módulo pode depender de Tauri nem de janela.
+
+pub mod cron;
+pub mod db;
+pub mod error;
+pub mod executor;
+pub mod model;
+pub mod paths;
+pub mod repo;
+pub mod scheduler;
+
+pub use error::{Error, Result};

@@ -1,0 +1,44 @@
+use serde::Serialize;
+
+/// Erro único do núcleo. Serializa como `{ code, message }` para que a UI
+/// traduza pelo `code` (i18n) em vez de mostrar texto cru do Rust.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("expressão cron inválida: {0}")]
+    InvalidCron(String),
+    #[error("tarefa não encontrada: {0}")]
+    TaskNotFound(String),
+    #[error("dados inválidos: {0}")]
+    Validation(String),
+    #[error("banco de dados: {0}")]
+    Db(#[from] libsql::Error),
+    #[error("E/S: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("JSON: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+impl Error {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Error::InvalidCron(_) => "error.invalidCron",
+            Error::TaskNotFound(_) => "error.taskNotFound",
+            Error::Validation(_) => "error.validation",
+            Error::Db(_) => "error.database",
+            Error::Io(_) => "error.io",
+            Error::Json(_) => "error.json",
+        }
+    }
+}
+
+impl Serialize for Error {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut st = s.serialize_struct("Error", 2)?;
+        st.serialize_field("code", self.code())?;
+        st.serialize_field("message", &self.to_string())?;
+        st.end()
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;

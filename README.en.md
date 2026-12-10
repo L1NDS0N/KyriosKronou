@@ -1,5 +1,7 @@
 # Kyrios Chronos — Κύριος Χρόνος
 
+> **Repository layout:** the Electron app (in production) lives in [`apps/electron`](./apps/electron); the in-progress Tauri + React + Rust rewrite lives in [`apps/tauri`](./apps/tauri).
+
 ![Platform](https://img.shields.io/badge/platform-Windows-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Electron](https://img.shields.io/badge/Electron-28-47848F) ![Node](https://img.shields.io/badge/node-%E2%89%A516-brightgreen)
 
 [🇧🇷 Português](README.md) | **English**

@@ -27,7 +27,21 @@ Windows headless e painel web — as três superfícies rodando o mesmo código.
 | `node scripts/package-app.js` | Empacota (não use `electron-packager` pela linha de comando) |
 | `./Build-Installer.ps1` | Instalador NSIS |
 
-## Arquitetura
+### Tauri (rode dentro de `apps/tauri/`)
+
+| | |
+|---|---|
+| `npm test` / `npx tsc -b` | Testes e tipos do frontend |
+| `cargo test -p kyrios-core` | Testes do núcleo Rust |
+| `npm run dev` | Frontend no navegador com backend de prévia (`src/api/mock.ts`) |
+| `npm run tauri dev` | App completo |
+
+Na versão Tauri, `crates/kyrios-core` não pode depender de Tauri (é o que o serviço vai
+carregar); `src-tauri` é casca. Estilos só em `src/styles/` (cores só em `tokens.css`);
+chamadas ao backend só em `src/api/client.ts`; textos em `src/i18n/` (o `en` é tipado a
+partir do `pt-BR`).
+
+## Arquitetura (Electron)
 
 ```
 src/renderer  ──window.api──▶ src/main/preload.js ──IPC──▶ main.js ──▶ src/main/*

@@ -1,0 +1,41 @@
+/* ═══════════════════════════════════════════════════════
+   Κύριος Χρόνος — tokens do tema Lunar Dark
+   Única fonte de cor, raio, sombra e tipografia. Nenhum outro arquivo
+   escreve cor literal: se faltar um tom, ele entra aqui.
+   ═══════════════════════════════════════════════════════ */
+:root {
+  /* superfícies */
+  --bg: #050508; --bg2: #08080d; --bg3: #0c0c14;
+  --glass: rgba(180,180,200,.025); --glass2: rgba(180,180,200,.045); --glass3: rgba(180,180,200,.07);
+  --glass-border: rgba(180,180,200,.06); --glass-border2: rgba(180,180,200,.10);
+  --hairline: rgba(200,200,212,.03);
+  --focus-ring: rgba(200,200,212,.15);
+
+  /* lua */
+  --moon: #c8c8d4; --moon-dim: rgba(200,200,212,.08); --moon-glow: rgba(200,200,212,.12);
+
+  /* tons semânticos: base, -dim (fundo), -line (borda), -glow (sombra) */
+  --primary: #7a7a8e; --primary-light: #a0a0b4; --primary-dim: rgba(122,122,142,.10);
+  --green: #6a8a6e; --green-dim: rgba(106,138,110,.10); --green-line: rgba(106,138,110,.12); --green-glow: rgba(106,138,110,.15);
+  --red: #8a5a5a;   --red-dim: rgba(138,90,90,.10);    --red-line: rgba(138,90,90,.12);    --red-glow: rgba(138,90,90,.15);
+  --amber: #8a7a5a; --amber-dim: rgba(138,122,90,.10); --amber-line: rgba(138,122,90,.12); --amber-glow: rgba(138,122,90,.15);
+  --cyan: #5a7a8a;  --cyan-dim: rgba(90,122,138,.10);
+
+  /* texto */
+  --text: #c0c0d0; --text2: #808094; --text3: #4a4a5c;
+
+  /* forma */
+  --radius: 14px; --radius-sm: 10px; --radius-xs: 8px;
+  --shadow-card: 0 2px 16px rgba(0,0,0,.3), inset 0 1px 0 var(--hairline);
+  --blur: blur(20px);
+  --transition: all .3s cubic-bezier(.4,0,.2,1);
+
+  /* tipografia */
+  --font: 'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+
+  /* layout */
+  --titlebar-h: 36px;
+  --sidebar-w: 200px;
+  --page-px: 32px;
+}

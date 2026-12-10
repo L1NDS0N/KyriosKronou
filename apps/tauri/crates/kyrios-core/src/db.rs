@@ -1,0 +1,128 @@
+//! Banco: libSQL (fork do SQLite mantido pela Turso).
+//!
+//! - **Local** (padrão): arquivo em `%ProgramData%\KyriosChronos\kyrios.db`.
+//!   Mesmo desempenho do SQLite; é o que o agendador usa para escritas
+//!   recorrentes (histórico, heartbeat do lease).
+//! - **Réplica Turso** (feature `turso-sync`): o mesmo arquivo local vira réplica
+//!   embutida de um banco no Turso Cloud. Leituras continuam locais; escritas vão
+//!   ao primário remoto e `sync()` traz as mudanças. Útil para ver várias
+//!   máquinas num painel só — não para o heartbeat de cada minuto.
+
+use std::path::Path;
+
+use libsql::{Builder, Connection, Database};
+
+use crate::Result;
+
+#[derive(Debug, Clone)]
+pub enum DbConfig {
+    Local { path: std::path::PathBuf },
+    /// Só para testes.
+    Memory,
+    #[cfg(feature = "turso-sync")]
+    TursoReplica { path: std::path::PathBuf, url: String, auth_token: String },
+}
+
+pub struct Db {
+    db: Database,
+    conn: Connection,
+}
+
+impl Db {
+    pub async fn open(config: &DbConfig) -> Result<Self> {
+        let db = match config {
+            DbConfig::Local { path } => {
+                ensure_parent(path)?;
+                Builder::new_local(path).build().await?
+            }
+            DbConfig::Memory => Builder::new_local(":memory:").build().await?,
+            #[cfg(feature = "turso-sync")]
+            DbConfig::TursoReplica { path, url, auth_token } => {
+                ensure_parent(path)?;
+                Builder::new_remote_replica(path, url.clone(), auth_token.clone()).build().await?
+            }
+        };
+        let conn = db.connect()?;
+        // WAL: GUI e serviço leem enquanto o outro grava.
+        if !matches!(config, DbConfig::Memory) {
+            let _ = conn.query("PRAGMA journal_mode=WAL", ()).await?;
+            conn.execute("PRAGMA busy_timeout=5000", ()).await.ok();
+        }
+        conn.execute("PRAGMA foreign_keys=ON", ()).await.ok();
+        let me = Self { db, conn };
+        crate::db::migrate(&me.conn).await?;
+        Ok(me)
+    }
+
+    pub fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    /// Sincroniza a réplica com o Turso Cloud. Sem a feature, não faz nada.
+    pub async fn sync(&self) -> Result<()> {
+        #[cfg(feature = "turso-sync")]
+        {
+            self.db.sync().await?;
+        }
+        let _ = &self.db;
+        Ok(())
+    }
+}
+
+fn ensure_parent(path: &Path) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    Ok(())
+}
+
+/// Migrações em ordem; `user_version` diz até onde o banco já foi.
+const MIGRATIONS: &[&str] = &[
+    // 1: tarefas e histórico
+    r#"
+    CREATE TABLE tasks (
+        id                TEXT PRIMARY KEY,
+        name              TEXT NOT NULL,
+        cron_expression   TEXT NOT NULL,
+        script_path       TEXT NOT NULL,
+        script_kind       TEXT NOT NULL,
+        arguments         TEXT NOT NULL DEFAULT '[]',
+        working_directory TEXT,
+        description       TEXT NOT NULL DEFAULT '',
+        enabled           INTEGER NOT NULL DEFAULT 1,
+        timeout_secs      INTEGER NOT NULL DEFAULT 300,
+        created_at        TEXT NOT NULL,
+        updated_at        TEXT NOT NULL
+    );
+    CREATE TABLE history (
+        id          TEXT PRIMARY KEY,
+        task_id     TEXT NOT NULL,
+        task_name   TEXT NOT NULL,
+        started_at  TEXT NOT NULL,
+        duration_ms INTEGER NOT NULL,
+        status      TEXT NOT NULL,
+        exit_code   INTEGER,
+        message     TEXT NOT NULL DEFAULT '',
+        stdout      TEXT NOT NULL DEFAULT '',
+        stderr      TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX history_started ON history(started_at DESC);
+    CREATE INDEX history_task ON history(task_id, started_at DESC);
+    "#,
+];
+
+pub(crate) async fn migrate(conn: &Connection) -> Result<()> {
+    let mut rows = conn.query("PRAGMA user_version", ()).await?;
+    let current: i64 = match rows.next().await? {
+        Some(row) => row.get(0)?,
+        None => 0,
+    };
+    drop(rows);
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(current as usize) {
+        let tx = conn.transaction().await?;
+        tx.execute_batch(sql).await?;
+        tx.execute_batch(&format!("PRAGMA user_version = {}", i + 1)).await?;
+        tx.commit().await?;
+    }
+    Ok(())
+}

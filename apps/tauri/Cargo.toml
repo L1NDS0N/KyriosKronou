@@ -1,0 +1,23 @@
+# Workspace Rust do Kyrios Chronos (Tauri).
+#
+# A regra que no Electron era "src/main não importa electron" aqui é estrutural:
+# `kyrios-core` não depende de Tauri. O app (src-tauri) e o futuro serviço
+# Windows são cascas finas sobre o mesmo núcleo.
+[workspace]
+resolver = "2"
+members = ["crates/kyrios-core", "src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["l1nds0n"]
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "time", "sync", "fs"] }
+tracing = "0.1"

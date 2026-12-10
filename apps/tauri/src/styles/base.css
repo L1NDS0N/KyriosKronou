@@ -1,0 +1,36 @@
+/* Reset, documento e fundo lunar. */
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+html, body, #root { height: 100%; }
+body { font-family: var(--font); background: var(--bg); color: var(--text); overflow: hidden; -webkit-font-smoothing: antialiased; }
+button, input, select, textarea { font: inherit; color: inherit; }
+::selection { background: var(--primary); color: var(--bg); }
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--glass2); border-radius: 10px; }
+.mono { font-family: var(--mono); }
+.muted { color: var(--text3); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ═══ FUNDO ═══ */
+.bg-effects { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.bg-effects::before { content: ''; position: absolute; inset: 0; background: url('/assets/bg-render.png') center / cover no-repeat; opacity: .04; }
+.bg-moon {
+  position: absolute; width: 180px; height: 180px; border-radius: 50%; top: 8%; right: 12%;
+  background: radial-gradient(circle, rgba(200,200,212,.09) 0%, rgba(200,200,212,.04) 40%, transparent 70%);
+  box-shadow: 0 0 120px 60px rgba(200,200,212,.05), 0 0 200px 100px rgba(200,200,212,.02);
+  animation: moonPulse 12s ease-in-out infinite;
+}
+@keyframes moonPulse { 0%,100% { opacity: .7; transform: scale(1); } 50% { opacity: 1; transform: scale(1.03); } }
+/* Micropontilhismo: as estrelas são geradas em Background.tsx (antes eram 20
+   radial-gradients escritos à mão). */
+.bg-dots { position: absolute; inset: 0; animation: twinkle 8s ease-in-out infinite alternate; }
+@keyframes twinkle { 0% { opacity: .6; } 50% { opacity: 1; } 100% { opacity: .7; } }
+.bg-grid {
+  position: absolute; inset: 0;
+  background-image: linear-gradient(rgba(180,180,200,.012) 1px, transparent 1px), linear-gradient(90deg, rgba(180,180,200,.012) 1px, transparent 1px);
+  background-size: 80px 80px;
+  mask-image: radial-gradient(ellipse at 70% 20%, black 10%, transparent 50%);
+}
+@keyframes pageIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes dotPulse { 0%,100% { opacity: .5; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
