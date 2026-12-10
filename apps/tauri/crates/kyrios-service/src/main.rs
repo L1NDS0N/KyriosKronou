@@ -1,0 +1,102 @@
+//! `kyrios-chronos-service` — o agendador sem janela.
+//!
+//! Roda na sessão 0 como LocalSystem: quando o administrador sai do servidor,
+//! o Windows encerra a sessão dele, mas o serviço continua executando as tarefas.
+//! Assume o lease no papel `Service`, o que deixa qualquer GUI aberta passiva.
+//!
+//!   kyrios-chronos-service install     registra no SCM e inicia (admin)
+//!   kyrios-chronos-service uninstall   para e remove (admin)
+//!   kyrios-chronos-service start|stop|status
+//!   kyrios-chronos-service console     mesmo motor em primeiro plano (Ctrl+C para)
+//!   kyrios-chronos-service run         ponto de entrada do SCM (não chame à mão)
+
+use std::sync::Arc;
+
+use kyrios_core::db::{Db, DbConfig};
+use kyrios_core::executor::RunObserver;
+use kyrios_core::lease::{Owner, Role};
+use kyrios_core::model::HistoryEntry;
+use kyrios_core::paths;
+use kyrios_core::scheduler::{Scheduler, SchedulerHooks};
+
+struct ServiceHooks;
+impl RunObserver for ServiceHooks {}
+impl SchedulerHooks for ServiceHooks {
+    fn on_finished(&self, e: &HistoryEntry) {
+        tracing::info!(task = %e.task_name, status = e.status.as_str(), ms = e.duration_ms, "execução concluída");
+    }
+    fn on_ownership_change(&self, owns: bool, owner: Option<&Owner>) {
+        tracing::info!(owns, owner = ?owner.map(|o| (o.role, o.pid)), "lease");
+    }
+}
+
+/// O motor, igual em `run` e `console`: termina quando `stop` resolver.
+async fn engine(stop: impl std::future::Future<Output = ()>) -> Result<(), Box<dyn std::error::Error>> {
+    let db = Db::open(&DbConfig::Local { path: paths::database_file() }).await?;
+    tracing::info!(pid = std::process::id(), data = %paths::data_dir().display(), "=== Κύριος Χρόνος service starting ===");
+    Scheduler::new(db.conn().clone(), Role::Service, Arc::new(ServiceHooks)).run_until(stop).await;
+    tracing::info!("serviço parado");
+    Ok(())
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("runtime tokio")
+}
+
+/// Log em arquivo: na sessão 0 não há console para onde escrever.
+fn init_file_log() {
+    let dir = paths::data_dir().join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    match std::fs::OpenOptions::new().create(true).append(true).open(dir.join("service.log")) {
+        Ok(f) => {
+            let _ = tracing_subscriber::fmt().with_ansi(false).with_writer(std::sync::Mutex::new(f)).try_init();
+        }
+        Err(_) => {
+            let _ = tracing_subscriber::fmt().try_init();
+        }
+    }
+}
+
+fn main() {
+    let cmd = std::env::args().nth(1).unwrap_or_default();
+    let result: Result<(), Box<dyn std::error::Error>> = match cmd.as_str() {
+        "console" => {
+            let _ = tracing_subscriber::fmt().try_init();
+            runtime().block_on(engine(async {
+                let _ = tokio::signal::ctrl_c().await;
+            }))
+        }
+        #[cfg(windows)]
+        "run" => {
+            init_file_log();
+            kyrios_service::dispatch(|stop| {
+                if let Err(e) = runtime().block_on(engine(async {
+                    let _ = stop.await;
+                })) {
+                    tracing::error!("motor falhou: {e}");
+                }
+            })
+            .map_err(Into::into)
+        }
+        "install" => std::env::current_exe()
+            .map_err(Into::into)
+            .and_then(|exe| kyrios_service::install(&exe).map_err(Into::into)),
+        "uninstall" => kyrios_service::uninstall().map_err(Into::into),
+        "start" => kyrios_service::start().map_err(Into::into),
+        "stop" => kyrios_service::stop().map_err(Into::into),
+        "status" => {
+            println!("{:?}", kyrios_service::status());
+            Ok(())
+        }
+        _ => {
+            eprintln!("uso: kyrios-chronos-service <install|uninstall|start|stop|status|console>");
+            std::process::exit(2);
+        }
+    };
+    if let Err(e) = result {
+        init_file_log();
+        tracing::error!("{cmd}: {e}");
+        eprintln!("{cmd}: {e}");
+        std::process::exit(1);
+    }
+}

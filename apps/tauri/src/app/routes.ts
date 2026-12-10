@@ -8,6 +8,7 @@ import { DashboardPage } from '../features/dashboard/DashboardPage';
 import { HistoryPage } from '../features/history/HistoryPage';
 import { TasksPage } from '../features/tasks/TasksPage';
 import { placeholder } from '../features/placeholder/ComingSoonPage';
+import { SettingsPage } from '../features/settings/SettingsPage';
 
 export interface Route {
   id: string;
@@ -29,7 +30,7 @@ export const ROUTES = [
   { id: 'services', label: 'nav.services', icon: Server, component: placeholder('nav.services') },
   { id: 'history', label: 'nav.history', icon: ClipboardList, component: HistoryPage, dividerBefore: true },
   { id: 'logs', label: 'nav.logs', icon: FileText, component: placeholder('nav.logs') },
-  { id: 'settings', label: 'nav.settings', icon: Settings, component: placeholder('nav.settings') },
+  { id: 'settings', label: 'nav.settings', icon: Settings, component: SettingsPage },
 ] as const satisfies readonly Route[];
 
 export type RouteId = (typeof ROUTES)[number]['id'];

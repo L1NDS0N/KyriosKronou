@@ -70,6 +70,7 @@
 /* ── Pill ── */
 .pill { display: flex; align-items: center; gap: 8px; padding: 5px 14px; border-radius: 20px; font-size: 11px; color: var(--text3); background: var(--glass); border: 1px solid var(--glass-border); backdrop-filter: blur(12px); }
 .pill-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green-glow); animation: dotPulse 3s ease-in-out infinite; }
+.pill-dot[data-passive] { background: var(--amber); box-shadow: 0 0 8px var(--amber-glow); animation: none; }
 
 /* ── Toolbar ── */
 .toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }

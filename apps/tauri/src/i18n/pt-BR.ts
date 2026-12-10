@@ -1,7 +1,7 @@
 // Dicionário de referência. `en.ts` é tipado a partir deste: chave que faltar
 // lá (ou sobrar) é erro de compilação, não um texto cru aparecendo na tela.
 export const ptBR = {
-  app: { name: 'Κύριος Χρόνος', schedulerOn: 'Agendador ativo', browserPreview: 'Prévia no navegador (dados de exemplo)' },
+  app: { name: 'Κύριος Χρόνος' },
   titlebar: { minimize: 'Minimizar', maximize: 'Maximizar', close: 'Fechar' },
   nav: {
     dashboard: 'Painel', tasks: 'Tarefas', backups: 'Backups', sync: 'Sincronismo', retention: 'Retenção',
@@ -24,6 +24,24 @@ export const ptBR = {
     everyMinute: 'A cada minuto', everyNMinutes: 'A cada {n} minutos', everyNHours: 'A cada {n} horas, no minuto {minute}',
     dailyAt: 'Todo dia às {time}', weeklyAt: '{days} às {time}', monthlyAt: 'Todo dia {day} do mês às {time}', custom: 'Personalizado: {expression}',
     nextRuns: 'Próximas execuções', days: 'dom,seg,ter,qua,qui,sex,sáb',
+  },
+  scheduler: {
+    thisWindow: 'Agendador ativo nesta janela',
+    byService: 'Executando pelo serviço',
+    byOtherWindow: 'Executando em outra janela',
+    starting: 'Agendador iniciando…',
+  },
+  service: {
+    title: 'Serviço do Windows',
+    intro: 'O serviço executa as tarefas mesmo sem ninguém logado. Com ele instalado, esta janela só configura: o serviço assume a execução automaticamente e a janela nunca a toma de volta enquanto ele estiver vivo.',
+    state: 'Estado', name: 'Nome do serviço', pid: 'PID',
+    install: 'Instalar serviço', uninstall: 'Remover', start: 'Iniciar', stop: 'Parar',
+    uacHint: 'O Windows vai pedir permissão de administrador.',
+    states: { notInstalled: 'Não instalado', stopped: 'Parado', startPending: 'Iniciando', stopPending: 'Parando', running: 'Em execução', other: 'Desconhecido', unsupported: 'Disponível só no Windows' },
+    elevationDenied: 'A permissão de administrador foi recusada.',
+    controlFailed: 'O serviço não respondeu ao comando. Veja logs\\service.log na pasta de dados.',
+    binaryMissing: 'O executável do serviço não foi encontrado ao lado do app.',
+    unsupported: 'O serviço só existe no Windows.',
   },
   history: { when: 'Quando', task: 'Tarefa', status: 'Status', duration: 'Duração', message: 'Mensagem', empty: 'Nenhuma execução registrada.' },
   status: { success: 'Sucesso', error: 'Erro', timeout: 'Tempo esgotado' },

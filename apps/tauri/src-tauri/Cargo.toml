@@ -17,6 +17,7 @@ turso-sync = ["kyrios-core/turso-sync"]
 
 [dependencies]
 kyrios-core = { path = "../crates/kyrios-core" }
+kyrios-service = { path = "../crates/kyrios-service" }
 tauri = { version = "2", features = [] }
 serde.workspace = true
 serde_json.workspace = true

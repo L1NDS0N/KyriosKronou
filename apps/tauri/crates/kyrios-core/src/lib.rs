@@ -7,6 +7,7 @@ pub mod cron;
 pub mod db;
 pub mod error;
 pub mod executor;
+pub mod lease;
 pub mod model;
 pub mod paths;
 pub mod repo;

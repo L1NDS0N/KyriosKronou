@@ -6,3 +6,4 @@ src-tauri/gen/
 *.db-wal
 *.db-shm
 *.tsbuildinfo
+src-tauri/binaries/

@@ -3,13 +3,14 @@
 
 use chrono::{Local, Utc};
 use kyrios_core::cron::{CronDescription, CronSchedule};
+use kyrios_core::lease::{Lease, Owner, Role};
 use kyrios_core::model::{DashboardStats, HistoryEntry, Task, TaskInput};
 use kyrios_core::repo::{self, HistoryRepo, TaskRepo};
 use kyrios_core::{scheduler, Result};
 use serde::Serialize;
 use tauri::{AppHandle, State};
 
-use crate::events::{self, WindowObserver};
+use crate::events::{self, WindowHooks};
 use crate::AppState;
 
 #[tauri::command]
@@ -41,7 +42,7 @@ pub async fn set_task_enabled(state: State<'_, AppState>, id: String, enabled: b
 pub async fn run_task_now(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<HistoryEntry> {
     let conn = state.db.conn();
     let task = TaskRepo(conn).get(&id).await?;
-    let entry = scheduler::run_and_record(conn, &task, &WindowObserver(app.clone())).await?;
+    let entry = scheduler::run_and_record(conn, &task, &WindowHooks(app.clone())).await?;
     events::emit_finished(&app, &entry);
     Ok(entry)
 }
@@ -71,4 +72,19 @@ pub struct CronPreview {
 pub fn cron_preview(expression: String, count: Option<usize>) -> Result<CronPreview> {
     let cron = CronSchedule::parse(&expression)?;
     Ok(CronPreview { description: cron.describe(), next_runs: cron.next_n(Local::now(), count.unwrap_or(5).min(20)) })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchedulerStatus {
+    /// Esta janela é quem executa as tarefas agora?
+    this_window_owns: bool,
+    owner: Option<Owner>,
+}
+
+#[tauri::command]
+pub async fn scheduler_status(state: State<'_, AppState>) -> Result<SchedulerStatus> {
+    let lease = Lease::new(state.db.conn(), Role::Gui);
+    let owner = lease.owner().await?;
+    Ok(SchedulerStatus { this_window_owns: owner.as_ref().is_some_and(|o| o.pid == lease.pid), owner })
 }

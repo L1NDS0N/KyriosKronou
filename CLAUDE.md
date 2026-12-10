@@ -35,6 +35,8 @@ Windows headless e painel web — as três superfícies rodando o mesmo código.
 | `cargo test -p kyrios-core` | Testes do núcleo Rust |
 | `npm run dev` | Frontend no navegador com backend de prévia (`src/api/mock.ts`) |
 | `npm run tauri dev` | App completo |
+| `cargo run -p kyrios-service -- console` | Serviço em primeiro plano (testa o lease contra a GUI) |
+| `node scripts/build-sidecar.mjs` | Põe o binário do serviço em `src-tauri/binaries/` (o build do Tauri exige) |
 
 Na versão Tauri, `crates/kyrios-core` não pode depender de Tauri (é o que o serviço vai
 carregar); `src-tauri` é casca. Estilos só em `src/styles/` (cores só em `tokens.css`);

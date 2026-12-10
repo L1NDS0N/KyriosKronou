@@ -72,3 +72,11 @@ export interface ApiError {
 export function isApiError(e: unknown): e is ApiError {
   return typeof e === 'object' && e !== null && 'code' in e && 'message' in e;
 }
+
+export type Role = 'service' | 'gui';
+export interface LeaseOwner { pid: number; role: Role; host: string; ts: number }
+export interface SchedulerStatus { thisWindowOwns: boolean; owner: LeaseOwner | null }
+
+export type ServiceState = 'notInstalled' | 'stopped' | 'startPending' | 'stopPending' | 'running' | 'other' | 'unsupported';
+export interface ServiceStatus { name: string; state: ServiceState; pid: number | null }
+export type ServiceAction = 'install' | 'uninstall' | 'start' | 'stop';

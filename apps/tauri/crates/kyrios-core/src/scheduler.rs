@@ -1,16 +1,19 @@
-//! Laço do agendador: a cada minuto, roda as tarefas habilitadas cujo cron casa.
+//! Motor do agendador, o mesmo na GUI e no serviço.
 //!
-//! TODO(paridade): o lease com heartbeat do `schedulerCore.js` (serviço toma da
-//! GUI, GUI nunca toma de volta; `EPERM` ao checar PID = vivo) entra junto com
-//! o binário de serviço. Até lá, só a GUI agenda.
+//! A cada `TICK_SECS` renova o lease (ver `lease.rs`); só o dono executa. Uma
+//! tarefa dispara no máximo uma vez por minuto do cron e nunca se sobrepõe a si
+//! mesma — uma execução lenta não ganha uma segunda cópia no minuto seguinte.
 
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use chrono::{DateTime, Local, Timelike};
 use libsql::Connection;
 
 use crate::cron::CronSchedule;
 use crate::executor::{self, RunObserver};
+use crate::lease::{Lease, Owner, Role, TICK_SECS};
 use crate::model::{HistoryEntry, Task};
 use crate::repo::{HistoryRepo, TaskRepo};
 use crate::Result;
@@ -37,36 +40,97 @@ pub async fn run_and_record(conn: &Connection, task: &Task, observer: &dyn RunOb
     Ok(entry)
 }
 
-/// Laço infinito. `on_finish` avisa a UI de cada execução concluída.
-pub async fn run_forever<O, F>(conn: Connection, observer: Arc<O>, on_finish: F)
-where
-    O: RunObserver + 'static,
-    F: Fn(&HistoryEntry) + Send + Sync + 'static,
-{
-    let on_finish = Arc::new(on_finish);
-    let mut last_minute: Option<DateTime<Local>> = None;
-    loop {
+/// Quem quer saber o que o agendador fez (janela, log do serviço).
+pub trait SchedulerHooks: RunObserver {
+    fn on_finished(&self, _entry: &HistoryEntry) {}
+    fn on_ownership_change(&self, _owns: bool, _owner: Option<&Owner>) {}
+}
+
+/// Evita disparo duplo no mesmo minuto e sobreposição da mesma tarefa.
+#[derive(Default)]
+pub struct FireGuard {
+    last_minute: HashMap<String, DateTime<Local>>,
+    running: HashSet<String>,
+}
+
+impl FireGuard {
+    pub fn try_start(&mut self, task_id: &str, minute: DateTime<Local>) -> bool {
+        if self.running.contains(task_id) || self.last_minute.get(task_id) == Some(&minute) {
+            return false;
+        }
+        self.last_minute.insert(task_id.to_string(), minute);
+        self.running.insert(task_id.to_string());
+        true
+    }
+    pub fn finish(&mut self, task_id: &str) {
+        self.running.remove(task_id);
+    }
+}
+
+pub struct Scheduler<H: SchedulerHooks + 'static> {
+    conn: Connection,
+    role: Role,
+    hooks: Arc<H>,
+    guard: Arc<Mutex<FireGuard>>,
+    owns: bool,
+}
+
+impl<H: SchedulerHooks + 'static> Scheduler<H> {
+    pub fn new(conn: Connection, role: Role, hooks: Arc<H>) -> Self {
+        Self { conn, role, hooks, guard: Default::default(), owns: false }
+    }
+
+    /// Um tique: renova o lease e, se for o dono, dispara o que venceu.
+    pub async fn tick(&mut self) -> Result<bool> {
+        let lease = Lease::new(&self.conn, self.role);
+        let owns = lease.refresh().await?;
+        if owns != self.owns {
+            self.owns = owns;
+            let owner = lease.owner().await.ok().flatten();
+            tracing::info!(role = self.role.as_str(), owns, "lease do agendador mudou");
+            self.hooks.on_ownership_change(owns, owner.as_ref());
+        }
+        if !owns {
+            return Ok(false);
+        }
         let now = Local::now().with_second(0).and_then(|t| t.with_nanosecond(0)).expect("minuto válido");
-        // Dorme até perto da virada; nunca dispara duas vezes o mesmo minuto.
-        if last_minute != Some(now) {
-            last_minute = Some(now);
-            match TaskRepo(&conn).list().await {
-                Ok(tasks) => {
-                    for task in due_tasks(&tasks, &now).into_iter().cloned() {
-                        let (conn, observer, on_finish) = (conn.clone(), observer.clone(), on_finish.clone());
-                        tokio::spawn(async move {
-                            match run_and_record(&conn, &task, observer.as_ref()).await {
-                                Ok(entry) => on_finish(&entry),
-                                Err(e) => tracing::error!("falha ao registrar {}: {e}", task.name),
-                            }
-                        });
-                    }
+        let tasks = TaskRepo(&self.conn).list().await?;
+        for task in due_tasks(&tasks, &now).into_iter().cloned() {
+            if !self.guard.lock().unwrap().try_start(&task.id, now) {
+                continue;
+            }
+            let (conn, hooks, guard) = (self.conn.clone(), self.hooks.clone(), self.guard.clone());
+            tokio::spawn(async move {
+                match run_and_record(&conn, &task, hooks.as_ref()).await {
+                    Ok(entry) => hooks.on_finished(&entry),
+                    Err(e) => tracing::error!("falha ao registrar {}: {e}", task.name),
                 }
-                Err(e) => tracing::error!("agendador não leu as tarefas: {e}"),
+                guard.lock().unwrap().finish(&task.id);
+            });
+        }
+        Ok(true)
+    }
+
+    /// Laço até `shutdown` resolver; solta o lease na saída para o outro
+    /// processo assumir sem esperar o heartbeat vencer.
+    pub async fn run_until(mut self, shutdown: impl std::future::Future<Output = ()>) {
+        tokio::pin!(shutdown);
+        loop {
+            if let Err(e) = self.tick().await {
+                tracing::error!(role = self.role.as_str(), "tique do agendador falhou: {e}");
+            }
+            tokio::select! {
+                _ = &mut shutdown => break,
+                _ = tokio::time::sleep(Duration::from_secs(TICK_SECS)) => {}
             }
         }
-        let secs_left = 60 - Local::now().second() as u64;
-        tokio::time::sleep(std::time::Duration::from_secs(secs_left.clamp(1, 60))).await;
+        if let Err(e) = Lease::new(&self.conn, self.role).release().await {
+            tracing::warn!("não soltou o lease: {e}");
+        }
+    }
+
+    pub async fn run_forever(self) {
+        self.run_until(std::future::pending()).await
     }
 }
 
@@ -75,6 +139,7 @@ mod tests {
     use super::*;
     use crate::model::ScriptKind;
     use chrono::{TimeZone, Utc};
+    use crate::db::{Db, DbConfig};
 
     fn t(cron: &str, enabled: bool) -> Task {
         Task {
@@ -100,5 +165,36 @@ mod tests {
         let due = due_tasks(&tasks, &now);
         assert_eq!(due.len(), 1);
         assert!(due[0].enabled);
+    }
+
+    #[test]
+    fn guarda_nao_repete_o_minuto_nem_sobrepoe() {
+        let mut g = FireGuard::default();
+        let m1 = Local.with_ymd_and_hms(2026, 12, 10, 3, 0, 0).unwrap();
+        let m2 = Local.with_ymd_and_hms(2026, 12, 10, 3, 1, 0).unwrap();
+        assert!(g.try_start("a", m1));
+        assert!(!g.try_start("a", m1), "mesmo minuto, tique seguinte");
+        assert!(!g.try_start("a", m2), "ainda rodando");
+        g.finish("a");
+        assert!(!g.try_start("a", m1));
+        assert!(g.try_start("a", m2));
+    }
+
+    struct Quiet;
+    impl RunObserver for Quiet {}
+    impl SchedulerHooks for Quiet {}
+
+    #[tokio::test]
+    async fn gui_passiva_nao_executa_quando_o_servico_e_dono() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = DbConfig::Local { path: dir.path().join("k.db") };
+        let db = Db::open(&cfg).await.unwrap();
+        // Serviço "vivo" = este próprio processo com outro papel? Não: use o PID 1, que existe.
+        let svc = Lease::with_pid(db.conn(), Role::Service, 1);
+        assert!(svc.refresh().await.unwrap());
+        let mut gui = Scheduler::new(db.conn().clone(), Role::Gui, Arc::new(Quiet));
+        assert!(!gui.tick().await.unwrap());
+        let mut service = Scheduler::new(db.conn().clone(), Role::Service, Arc::new(Quiet));
+        assert!(!service.tick().await.unwrap(), "segundo serviço também espera");
     }
 }

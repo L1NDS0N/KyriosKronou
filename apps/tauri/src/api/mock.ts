@@ -1,6 +1,6 @@
 // Backend falso para `npm run dev` no navegador: permite iterar no visual sem
 // compilar Rust. Nunca é usado dentro do app Tauri.
-import type { CronPreview, HistoryEntry, Task, TaskInput } from './types';
+import type { CronPreview, HistoryEntry, ServiceStatus, Task, TaskInput } from './types';
 
 const now = Date.now();
 const iso = (offsetMin: number) => new Date(now + offsetMin * 60_000).toISOString();
@@ -16,6 +16,8 @@ const history: HistoryEntry[] = [
   hist('2', 'Limpeza de temporários', 'error', -55, 'Acesso negado: C:\\Windows\\Temp\\x.tmp'),
   hist('3', 'Relatório semanal', 'timeout', -1440, 'timeout after 300s'),
 ];
+
+let service: ServiceStatus = { name: 'KyriosChronosTauri', state: 'notInstalled', pid: null };
 
 function mk(id: string, name: string, cron: string, path: string, enabled: boolean): Task {
   return {
@@ -60,6 +62,15 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
       case 'run_task_now': { const t = tasks.find((x) => x.id === id)!; const h = hist(t.id, t.name, 'success', 0, 'ok (prévia)'); history.unshift(h); return h; }
       case 'list_history': return history.slice(0, (args.limit as number) ?? 200);
       case 'dashboard_stats': return { totalTasks: tasks.length, activeTasks: tasks.filter((t) => t.enabled).length, successToday: history.filter((h) => h.status === 'success').length, errorsToday: history.filter((h) => h.status !== 'success').length };
+      case 'scheduler_status': return service.state === 'running'
+        ? { thisWindowOwns: false, owner: { pid: 4242, role: 'service', host: 'SRV01', ts: Date.now() } }
+        : { thisWindowOwns: true, owner: { pid: 1, role: 'gui', host: 'SRV01', ts: Date.now() } };
+      case 'service_status': return service;
+      case 'service_control': {
+        const a = args.action as string;
+        service = { ...service, state: a === 'uninstall' ? 'notInstalled' : a === 'stop' ? 'stopped' : 'running', pid: a === 'install' || a === 'start' ? 4242 : null };
+        return service;
+      }
       case 'cron_preview': return preview(args.expression as string);
       default: throw { code: 'error.unknown', message: `comando desconhecido: ${cmd}` };
     }

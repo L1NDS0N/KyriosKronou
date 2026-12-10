@@ -5,7 +5,7 @@
 # Windows são cascas finas sobre o mesmo núcleo.
 [workspace]
 resolver = "2"
-members = ["crates/kyrios-core", "src-tauri"]
+members = ["crates/kyrios-core", "crates/kyrios-service", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -19,5 +19,5 @@ serde_json = "1"
 thiserror = "2"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "time", "sync", "fs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "time", "sync", "fs", "signal"] }
 tracing = "0.1"

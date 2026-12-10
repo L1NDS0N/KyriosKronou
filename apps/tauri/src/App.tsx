@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { isTauri } from './api/client';
 import { ROUTES, type RouteId } from './app/routes';
 import { AppShell } from './components/layout/AppShell';
+import { SchedulerPill } from './components/layout/SchedulerPill';
 import { useI18n, type Lang } from './i18n';
 
 const LANGS: { code: Lang; label: string }[] = [
@@ -17,7 +17,7 @@ export function App() {
 
   const topbarRight = (
     <>
-      <div className="pill"><span className="pill-dot" />{isTauri ? t('app.schedulerOn') : t('app.browserPreview')}</div>
+      <SchedulerPill />
       {LANGS.map((l) => (
         <button key={l.code} type="button" className="btn" data-size="sm" aria-pressed={lang === l.code} data-variant={lang === l.code ? 'primary' : undefined} onClick={() => setLang(l.code)}>
           {l.label}

@@ -27,9 +27,12 @@ apps/tauri/
 │   ├── db.rs               libSQL local / réplica Turso + migrações versionadas
 │   ├── repo.rs             toda a SQL do app (TaskRepo, HistoryRepo)
 │   ├── executor.rs         spawn com saída em fluxo, timeout, args em lista
-│   ├── scheduler.rs        laço por minuto
+│   ├── scheduler.rs        motor: tique de 15 s, só o dono do lease executa
+│   ├── lease.rs            quem executa: serviço toma da GUI, GUI nunca toma de volta
 │   └── paths.rs            %ProgramData%\KyriosChronos
+├── crates/kyrios-service/  Serviço Windows nativo (SCM, sem NSSM) + controle (status/install)
 ├── src-tauri/              Casca fina: estado, comandos e eventos
+├── scripts/build-sidecar.mjs  põe o binário do serviço onde o bundle do Tauri o procura
 └── src/                    React
     ├── styles/             tokens.css → base → layout → components (fonte única)
     ├── components/ui/      Button, Card, StatCard, Badge, Field, Modal, Toggle, DataTable…
@@ -58,6 +61,23 @@ As regras que vieram de bugs reais (ver `CLAUDE.md` na raiz) continuam valendo e
 comentadas no código onde se aplicam: `%ProgramData%`, `spawn` em fluxo, args crus para
 `.bat`, nome grego só dentro da UI.
 
+## Serviço Windows
+
+```bash
+kyrios-chronos-service install     # registra no SCM como LocalSystem, início automático, reinicia se cair
+kyrios-chronos-service uninstall | start | stop | status
+kyrios-chronos-service console     # o mesmo motor em primeiro plano (também no Linux, para testar)
+```
+
+A GUI instala/controla pela tela **Configurações** (pede UAC). Nome do serviço:
+`KyriosChronosTauri` enquanto convive com o `KyriosChronos` do Electron — os bancos são
+separados, então não há disparo em dobro entre os dois.
+
+Diferenças em relação ao Electron: não precisa de NSSM nem de `ELECTRON_RUN_AS_NODE` (o
+binário é serviço nativo); o lease mora no banco e é decidido numa transação, em vez de um
+JSON lido e regravado sem trava (dois processos podiam se achar donos ao mesmo tempo);
+saída limpa solta o lease e o outro processo assume no tique seguinte, sem esperar 45 s.
+
 ## Turso no lugar do SQLite?
 
 **Sim, via libSQL** — e sem perder desempenho em escrita recorrente, desde que o banco
@@ -80,7 +100,8 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Tarefas: criar, editar, excluir, habilitar, executar agora, busca, prévia do cron
 - [x] Histórico
 - [x] Agendador por minuto + eventos de execução para a janela
-- [ ] Lease GUI × serviço (`schedulerCore.js`) e binário de serviço Windows
+- [x] Lease GUI × serviço (no banco, transação `IMMEDIATE`) e serviço Windows nativo (`kyrios-chronos-service`)
+- [ ] Serviço: validar instalação/UAC num Windows real e no instalador NSIS
 - [ ] Backups (MySQL via `--defaults-file` UTF-8, SQL Server), Retenção, Sincronismo (Syncthing), Rede
 - [ ] Serviços Windows / NSSM, Logs, Configurações, bandeja, atualização automática
 - [ ] Painel web (login GitHub Device Flow, allowlist, auditoria)

@@ -1,7 +1,7 @@
 import type { Messages } from './types';
 
 export const en: Messages = {
-  app: { name: 'Κύριος Χρόνος', schedulerOn: 'Scheduler active', browserPreview: 'Browser preview (sample data)' },
+  app: { name: 'Κύριος Χρόνος' },
   titlebar: { minimize: 'Minimize', maximize: 'Maximize', close: 'Close' },
   nav: {
     dashboard: 'Dashboard', tasks: 'Tasks', backups: 'Backups', sync: 'Sync', retention: 'Retention',
@@ -24,6 +24,24 @@ export const en: Messages = {
     everyMinute: 'Every minute', everyNMinutes: 'Every {n} minutes', everyNHours: 'Every {n} hours, at minute {minute}',
     dailyAt: 'Every day at {time}', weeklyAt: '{days} at {time}', monthlyAt: 'Day {day} of every month at {time}', custom: 'Custom: {expression}',
     nextRuns: 'Next runs', days: 'Sun,Mon,Tue,Wed,Thu,Fri,Sat',
+  },
+  scheduler: {
+    thisWindow: 'Scheduler active in this window',
+    byService: 'Running in the service',
+    byOtherWindow: 'Running in another window',
+    starting: 'Scheduler starting…',
+  },
+  service: {
+    title: 'Windows Service',
+    intro: 'The service runs tasks even when nobody is logged on. Once installed, this window only configures: the service takes over execution automatically and the window never takes it back while the service is alive.',
+    state: 'State', name: 'Service name', pid: 'PID',
+    install: 'Install service', uninstall: 'Remove', start: 'Start', stop: 'Stop',
+    uacHint: 'Windows will ask for administrator permission.',
+    states: { notInstalled: 'Not installed', stopped: 'Stopped', startPending: 'Starting', stopPending: 'Stopping', running: 'Running', other: 'Unknown', unsupported: 'Windows only' },
+    elevationDenied: 'Administrator permission was denied.',
+    controlFailed: 'The service did not respond to the command. Check logs\\service.log in the data folder.',
+    binaryMissing: 'The service executable was not found next to the app.',
+    unsupported: 'The service only exists on Windows.',
   },
   history: { when: 'When', task: 'Task', status: 'Status', duration: 'Duration', message: 'Message', empty: 'No runs recorded.' },
   status: { success: 'Success', error: 'Error', timeout: 'Timed out' },

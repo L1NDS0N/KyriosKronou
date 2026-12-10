@@ -109,6 +109,16 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX history_started ON history(started_at DESC);
     CREATE INDEX history_task ON history(task_id, started_at DESC);
     "#,
+    // 2: lease do agendador (ver lease.rs). Uma linha só, id = 1.
+    r#"
+    CREATE TABLE scheduler_lease (
+        id   INTEGER PRIMARY KEY CHECK (id = 1),
+        pid  INTEGER NOT NULL,
+        role TEXT NOT NULL,
+        host TEXT NOT NULL DEFAULT '',
+        ts   INTEGER NOT NULL
+    );
+    "#,
 ];
 
 pub(crate) async fn migrate(conn: &Connection) -> Result<()> {

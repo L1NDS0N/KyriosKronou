@@ -1,0 +1,24 @@
+[package]
+name = "kyrios-service"
+description = "Serviço Windows do Kyrios Chronos (sessão 0, LocalSystem) e o controle dele pelo SCM."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "kyrios_service"
+
+[[bin]]
+# Nome latino: vai para o disco, para o SCM e para o instalador.
+name = "kyrios-chronos-service"
+path = "src/main.rs"
+
+[dependencies]
+kyrios-core = { path = "../kyrios-core" }
+serde.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.8"

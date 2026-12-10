@@ -3,12 +3,15 @@
 
 mod commands;
 mod events;
+mod service;
 
 use std::sync::Arc;
 
 use kyrios_core::db::{Db, DbConfig};
-use kyrios_core::{paths, scheduler};
-use tauri::Manager;
+use kyrios_core::lease::{Lease, Role};
+use kyrios_core::paths;
+use kyrios_core::scheduler::Scheduler;
+use tauri::{Manager, RunEvent};
 
 pub struct AppState {
     pub db: Db,
@@ -17,17 +20,16 @@ pub struct AppState {
 pub fn run() {
     tracing_subscriber::fmt().try_init().ok();
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .setup(|app| {
             let db = tauri::async_runtime::block_on(Db::open(&DbConfig::Local { path: paths::database_file() }))?;
             let conn = db.conn().clone();
             app.manage(AppState { db });
 
-            let handle = app.handle().clone();
-            let observer = Arc::new(events::WindowObserver(handle.clone()));
-            tauri::async_runtime::spawn(scheduler::run_forever(conn, observer, move |entry| {
-                events::emit_finished(&handle, entry);
-            }));
+            // A GUI disputa o lease como `Gui`: executa só se não houver serviço
+            // vivo, e fica passiva no instante em que o serviço aparece.
+            let hooks = Arc::new(events::WindowHooks(app.handle().clone()));
+            tauri::async_runtime::spawn(Scheduler::new(conn, Role::Gui, hooks).run_forever());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -40,7 +42,19 @@ pub fn run() {
             commands::list_history,
             commands::dashboard_stats,
             commands::cron_preview,
+            commands::scheduler_status,
+            service::service_status,
+            service::service_control,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("falha ao iniciar o Kyrios Chronos");
+
+    app.run(|handle, event| {
+        if let RunEvent::Exit = event {
+            // Saída limpa solta o lease: o serviço (ou outra janela) assume na
+            // hora, sem esperar três heartbeats.
+            let state = handle.state::<AppState>();
+            let _ = tauri::async_runtime::block_on(Lease::new(state.db.conn(), Role::Gui).release());
+        }
+    });
 }
