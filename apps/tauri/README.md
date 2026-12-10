@@ -92,14 +92,38 @@ Decisão: **o instalador novo sobrescreve a instalação antiga.** Como
 | Recria o serviço apontando para `kyrios-chronos-service.exe` (substitui o do NSSM); quem não usava serviço continua sem | hook `POSTINSTALL` |
 | `%ProgramData%\KyriosChronos` fica intacto; na 1ª abertura (GUI ou serviço) tarefas e histórico são importados uma vez, e os JSON continuam lá | `legacy.rs` |
 | Tarefas em modo NSSM entram desativadas (o serviço delas continua existindo); cron que o parser novo recusa também | `legacy.rs` |
-| Perfis de backup/sincronismo/retenção são contados e o Painel avisa que ainda não rodam | `LegacyNotice.tsx` |
+| Perfis e histórico de backup são importados; a senha, que estava em claro no JSON, entra cifrada (DPAPI da máquina). Perfis NSSM entram desativados | `legacy.rs` |
+| Destinos de upload (FTP/SFTP/SMB) ficam guardados no perfil, mas ainda não são enviados; o Painel e a tela de Backups avisam | `LegacyNotice.tsx`, `BackupFormModal.tsx` |
+| Perfis de sincronismo/retenção são contados e o Painel avisa que ainda não rodam | `LegacyNotice.tsx` |
 
 Versão `2.0.0`: substitui o 1.x; um número menor apareceria como downgrade.
 
-> ⚠️ Enquanto Backups, Sincronismo e Retenção não forem portados, **publicar este
+> ⚠️ Enquanto uploads de backup, Sincronismo e Retenção não forem portados, **publicar este
 > instalador para quem usa esses recursos faz eles pararem de rodar** (os perfis ficam
 > salvos, mas nada os executa). O aviso no Painel existe para isso não passar calado,
 > mas a liberação ampla deveria esperar a paridade.
+
+## Backups
+
+Diferenças deliberadas em relação ao `backupManager.js`:
+
+- Dump grava em `<arquivo>.part` e só ganha o nome final se a ferramenta terminar bem:
+  dump interrompido não fica com cara de backup válido.
+- Sem o timeout fixo de 10 min do mysqldump (padrão agora 6 h, configurável por perfil).
+- `.zip` feito em Rust, em fluxo e com ZIP64 — não depende de 7-Zip nem do `Compress-Archive`.
+- Senha cifrada no banco com DPAPI escopo máquina (GUI e serviço LocalSystem leem) e nunca
+  devolvida para a UI: o campo é só-escrita (vazio = manter, "apagar" = remover).
+- Nome do arquivo saneado (`{database}` não escapa da pasta) e data/hora do mesmo relógio local.
+- `cleanupOldBackups` do Electron não foi portado: era código morto que, ligado, apagaria
+  todos os arquivos com o padrão default. Retenção vem pela tela de Retenção.
+- Limitação conhecida: o SqlPackage (`.bacpac`) só aceita a senha por `/SourcePassword` na
+  linha de comando.
+
+Teste contra servidor real (ignorado sem a variável):
+
+```bash
+KYRIOS_TEST_MYSQL=1 cargo test -p kyrios-core --test mysql_real
+```
 
 ## Turso no lugar do SQLite?
 
@@ -125,9 +149,12 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Agendador por minuto + eventos de execução para a janela
 - [x] Lease GUI × serviço (no banco, transação `IMMEDIATE`) e serviço Windows nativo (`kyrios-chronos-service`)
 - [ ] Serviço: validar instalação/UAC num Windows real e no instalador NSIS
-- [ ] Backups (MySQL via `--defaults-file` UTF-8, SQL Server), Retenção, Sincronismo (Syncthing), Rede
+- [x] Backups: MySQL/MariaDB (`--defaults-file` UTF-8, testado contra MariaDB real com senha não-ASCII), SQL Server `.bak` (TDS nativo) e `.bacpac` (SqlPackage), `.zip` nativo / `.7z`, agendamento, histórico, senha cifrada
+- [ ] Uploads de backup (FTP/SFTP/SMB) sem senha em linha de comando
+- [ ] Retenção, Sincronismo (Syncthing), Rede
 - [ ] Serviços Windows / NSSM, Logs, Configurações, bandeja, atualização automática
 - [ ] Painel web (login GitHub Device Flow, allowlist, auditoria)
 - [x] Substituir o Electron no instalador e importar tarefas/histórico (JSON → libSQL)
-- [ ] Importar perfis de backup/sincronismo/retenção (junto com cada tela)
+- [x] Importar perfis e histórico de backup
+- [ ] Importar perfis de sincronismo/retenção (junto com cada tela)
 - [ ] Limpeza de RAM por tempo/consumo — [issue #7](https://github.com/L1NDS0N/KyriosKronou/issues/7)

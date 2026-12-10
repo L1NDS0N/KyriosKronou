@@ -12,6 +12,7 @@
 
 use std::sync::Arc;
 
+use kyrios_core::backup::{BackupObserver, BackupProfile, BackupRun};
 use kyrios_core::db::{Db, DbConfig};
 use kyrios_core::executor::RunObserver;
 use kyrios_core::lease::{Owner, Role};
@@ -21,7 +22,15 @@ use kyrios_core::scheduler::{Scheduler, SchedulerHooks};
 
 struct ServiceHooks;
 impl RunObserver for ServiceHooks {}
+impl BackupObserver for ServiceHooks {
+    fn step(&self, p: &BackupProfile, database: &str) {
+        tracing::info!(profile = %p.name, database, "backup em andamento");
+    }
+}
 impl SchedulerHooks for ServiceHooks {
+    fn on_backup_finished(&self, r: &BackupRun) {
+        tracing::info!(profile = %r.profile_name, status = r.status.as_str(), ms = r.duration_ms, bytes = r.total_size, "backup concluído");
+    }
     fn on_finished(&self, e: &HistoryEntry) {
         tracing::info!(task = %e.task_name, status = e.status.as_str(), ms = e.duration_ms, "execução concluída");
     }

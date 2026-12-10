@@ -4,7 +4,7 @@ export { Callout } from './Callout';
 export { Card } from './Card';
 export { DataTable, type Column } from './DataTable';
 export { EmptyState } from './EmptyState';
-export { Field, Input, Textarea } from './Field';
+export { CheckList, Field, Input, Select, Textarea, type SelectOption } from './Field';
 export { Modal } from './Modal';
 export { StatCard, StatsGrid, type Tone } from './StatCard';
 export { Toggle } from './Toggle';

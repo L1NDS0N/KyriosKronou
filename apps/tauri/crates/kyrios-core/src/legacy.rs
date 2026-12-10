@@ -9,8 +9,9 @@
 //!   `IMMEDIATE` dos dados — GUI e serviço subindo juntos não importam em dobro.
 //! - Os JSON não são apagados nem alterados: voltar para o Electron continua
 //!   possível.
-//! - O que esta versão ainda não executa (perfis de backup, sincronismo e
-//!   retenção) é contado no relatório, para a UI avisar em vez de sumir calado.
+//! - Perfis de backup entram com a senha cifrada; uploads ficam guardados mas
+//!   ainda não são enviados.
+//! - O que esta versão ainda não executa (sincronismo, retenção, uploads) é contado no relatório, para a UI avisar em vez de sumir calado.
 
 use std::path::Path;
 
@@ -40,11 +41,21 @@ pub struct ImportReport {
     pub pending_backup_profiles: u32,
     pub pending_sync_profiles: u32,
     pub pending_retention_profiles: u32,
+    #[serde(default)]
+    pub backups_imported: u32,
+    #[serde(default)]
+    pub backup_history_imported: u32,
+    /// Perfis em modo NSSM: entram desativados (mesmo motivo das tarefas).
+    #[serde(default)]
+    pub backups_nssm: Vec<String>,
+    /// Perfis com destinos de upload, que esta versão ainda não envia.
+    #[serde(default)]
+    pub backups_with_uploads: Vec<String>,
 }
 
 impl ImportReport {
     pub fn has_pending(&self) -> bool {
-        self.pending_backup_profiles + self.pending_sync_profiles + self.pending_retention_profiles > 0
+        !self.backups_with_uploads.is_empty() || self.pending_backup_profiles + self.pending_sync_profiles + self.pending_retention_profiles > 0
     }
 }
 
@@ -127,7 +138,6 @@ pub async fn import_once(conn: &Connection, config_dir: &Path) -> Result<Option<
     }
 
     let mut rep = ImportReport {
-        pending_backup_profiles: count_array(&config_dir.join("backup-profiles.json")),
         pending_sync_profiles: count_array(&config_dir.join("sync-profiles.json")),
         pending_retention_profiles: count_array(&config_dir.join("retention-profiles.json")),
         ..Default::default()
@@ -207,9 +217,145 @@ pub async fn import_once(conn: &Connection, config_dir: &Path) -> Result<Option<
         rep.history_imported += n as u32;
     }
 
+    import_backups(&tx, config_dir, &mut rep).await?;
+
     tx.execute("INSERT INTO app_meta (key, value) VALUES (?1, ?2)", params![MARKER, serde_json::to_string(&rep)?]).await?;
     tx.commit().await?;
     Ok(Some(rep))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct LegacyBackupProfile {
+    id: Option<String>,
+    name: Option<String>,
+    description: Option<String>,
+    engine: Option<String>,
+    host: Option<String>,
+    port: Option<u16>,
+    user: Option<String>,
+    password: Option<String>,
+    #[serde(default)]
+    databases: Vec<String>,
+    backup_path: Option<String>,
+    naming_pattern: Option<String>,
+    compression: Option<String>,
+    compression_level: Option<u8>,
+    extra_args: Option<String>,
+    backup_format: Option<String>,
+    encrypt: Option<bool>,
+    cron_expression: Option<String>,
+    enabled: Option<bool>,
+    management_mode: Option<String>,
+    #[serde(default)]
+    upload_targets: serde_json::Value,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+    last_run: Option<String>,
+    last_status: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct LegacyBackupRun {
+    id: Option<String>,
+    profile_id: Option<String>,
+    profile_name: Option<String>,
+    timestamp: Option<String>,
+    status: Option<String>,
+    duration: Option<String>,
+    total_size: Option<u64>,
+    #[serde(default)]
+    results: Vec<serde_json::Value>,
+}
+
+/// Perfis de backup do Electron. A senha estava em claro no JSON; aqui entra
+/// cifrada. O JSON continua lá (veja o cabeçalho do módulo).
+async fn import_backups(tx: &libsql::Transaction, config_dir: &Path, rep: &mut ImportReport) -> Result<()> {
+    use crate::backup::{BackupProfile, BackupRun, BackupStatus, Compression, DbResult, Engine, SqlServerFormat, ALL_DATABASES, DEFAULT_NAMING, DEFAULT_TIMEOUT_SECS as BK_TIMEOUT};
+
+    for b in read_array::<LegacyBackupProfile>(&config_dir.join("backup-profiles.json")) {
+        let Some(name) = b.name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) else {
+            rep.pending_backup_profiles += 1;
+            continue;
+        };
+        let engine = Engine::parse(b.engine.as_deref().unwrap_or("mysql"));
+        let databases: Vec<String> = b.databases.iter().map(|d| if d == "--all-databases" { ALL_DATABASES.to_string() } else { d.trim().to_string() }).filter(|d| !d.is_empty()).collect();
+        let raw_cron = b.cron_expression.unwrap_or_else(|| "0 2 * * *".into());
+        let cron_ok = CronSchedule::parse(&raw_cron).is_ok();
+        let nssm = b.management_mode.as_deref() == Some("nssm");
+        let uploads = b.upload_targets.as_array().map_or(0, |a| a.len());
+        if nssm {
+            rep.backups_nssm.push(name.clone());
+        }
+        if uploads > 0 {
+            rep.backups_with_uploads.push(name.clone());
+        }
+        let p = BackupProfile {
+            id: b.id.filter(|s| !s.is_empty()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            name: name.clone(),
+            description: b.description.unwrap_or_default(),
+            engine,
+            host: b.host.unwrap_or_else(|| "localhost".into()),
+            port: b.port.unwrap_or(engine.default_port()),
+            user: b.user.unwrap_or_default(),
+            password: crate::secrets::protect(&b.password.unwrap_or_default())?,
+            databases,
+            backup_path: b.backup_path.unwrap_or_default(),
+            naming_pattern: b.naming_pattern.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| DEFAULT_NAMING.into()),
+            compression: Compression::parse(b.compression.as_deref().unwrap_or("none")),
+            compression_level: b.compression_level.unwrap_or(5).clamp(1, 9),
+            // Mesmo corte do Electron (`split(/\s+/)`).
+            extra_args: b.extra_args.unwrap_or_default().split_whitespace().map(String::from).collect(),
+            sqlserver_format: if b.backup_format.as_deref().is_some_and(|f| f.eq_ignore_ascii_case("bacpac")) { SqlServerFormat::Bacpac } else { SqlServerFormat::Bak },
+            encrypt: b.encrypt != Some(false),
+            enabled: b.enabled.unwrap_or(true) && !nssm && cron_ok,
+            cron_expression: raw_cron,
+            timeout_secs: BK_TIMEOUT,
+            upload_targets: if uploads > 0 { b.upload_targets } else { serde_json::Value::Array(vec![]) },
+            created_at: parse_time(b.created_at.as_deref()),
+            updated_at: parse_time(b.updated_at.as_deref()),
+            last_run: b.last_run.as_deref().map(|t| parse_time(Some(t))),
+            last_status: b.last_status.map(|s| s.to_ascii_lowercase()),
+        };
+        let n = tx
+            .execute(
+                "INSERT OR IGNORE INTO backup_profiles (id, name, enabled, cron_expression, data, password, last_run, last_status) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+                params![p.id.clone(), p.name.clone(), p.enabled as i64, p.cron_expression.clone(), serde_json::to_string(&p)?, p.password.clone(), p.last_run.map(|d| d.to_rfc3339()), p.last_status.clone()],
+            )
+            .await?;
+        rep.backups_imported += n as u32;
+    }
+
+    for h in read_array::<LegacyBackupRun>(&config_dir.join("backup-history.json")) {
+        let results: Vec<DbResult> = h
+            .results
+            .iter()
+            .map(|r| {
+                let s = |k: &str| r.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+                let path = s("filePath");
+                DbResult { database: s("database"), success: r.get("success").and_then(|v| v.as_bool()).unwrap_or(false), message: s("message"), file_path: (!path.is_empty()).then_some(path), size: r.get("size").and_then(|v| v.as_u64()).unwrap_or(0), remote_only: r.get("remoteOnly").and_then(|v| v.as_bool()).unwrap_or(false) }
+            })
+            .collect();
+        let run = BackupRun {
+            id: h.id.filter(|s| !s.is_empty()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            profile_id: h.profile_id.unwrap_or_default(),
+            profile_name: h.profile_name.unwrap_or_default(),
+            started_at: parse_time(h.timestamp.as_deref()),
+            duration_ms: parse_duration_ms(h.duration.as_deref()),
+            status: BackupStatus::parse(&h.status.unwrap_or_default().to_ascii_lowercase()),
+            total_size: h.total_size.unwrap_or(0),
+            results,
+        };
+        let n = tx
+            .execute(
+                "INSERT OR IGNORE INTO backup_history (id, profile_id, profile_name, started_at, duration_ms, status, total_size, results) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+                params![run.id.clone(), run.profile_id.clone(), run.profile_name.clone(), run.started_at.to_rfc3339(), run.duration_ms as i64, run.status.as_str(), run.total_size as i64, serde_json::to_string(&run.results)?],
+            )
+            .await?;
+        rep.backup_history_imported += n as u32;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -233,6 +379,21 @@ mod tests {
       {"Id":"h2","TaskId":"a1","TaskName":"Backup diário","Timestamp":"2025-05-31T03:00:00.000Z","Status":"Error","Duration":"0s","Message":"Script not found"}
     ]"#;
 
+    const BACKUPS: &str = r#"[
+      {"Id":"b1","Name":"ERP","Host":"db","Port":3306,"User":"root","Password":"Sénh@","Databases":["--all-databases"],
+       "BackupPath":"D:\\bk","Compression":"zip","CompressionLevel":5,"ExtraArgs":"--single-transaction  --routines",
+       "UploadTargets":[{"Type":"ftp","Host":"f","Password":"x"}],"KeepLocal":true,"KeepDays":7,"CronExpression":"0 2 * * *",
+       "Enabled":true,"ManagementMode":"cronmaster","LastRun":null,"LastStatus":null},
+      {"Id":"b2","Name":"SQL","Engine":"sqlserver","Host":"sql","User":"sa","Password":"p","Databases":["Vendas"],
+       "BackupFormat":"bacpac","Encrypt":false,"CronExpression":"30 1 * * *","Enabled":true},
+      {"Id":"b3","Name":"Via NSSM","Databases":["x"],"ManagementMode":"nssm","CronExpression":"0 2 * * *"},
+      {"Id":"b4","Name":""}
+    ]"#;
+    const BACKUP_HISTORY: &str = r#"[
+      {"Id":"bh1","ProfileId":"b1","ProfileName":"ERP","Timestamp":"2025-06-01T02:00:00.000Z","Status":"Partial","Duration":"12.3s",
+       "TotalSize":42,"Results":[{"database":"erp","success":true,"size":42,"message":"","filePath":"D:\\bk\\erp.sql"}]}
+    ]"#;
+
     async fn setup(files: &[(&str, &str)]) -> (tempfile::TempDir, Db) {
         let dir = tempfile::tempdir().unwrap();
         let cfg = dir.path().join("config");
@@ -247,13 +408,30 @@ mod tests {
 
     #[tokio::test]
     async fn importa_tarefas_e_historico_do_electron() {
-        let (dir, db) = setup(&[("tasks.json", TASKS), ("history.json", HISTORY), ("backup-profiles.json", "[{},{}]"), ("sync-profiles.json", "[{}]")]).await;
+        let (dir, db) = setup(&[("tasks.json", TASKS), ("history.json", HISTORY), ("backup-profiles.json", BACKUPS), ("backup-history.json", BACKUP_HISTORY), ("sync-profiles.json", "[{}]")]).await;
         let rep = import_once(db.conn(), &dir.path().join("config")).await.unwrap().unwrap();
         assert_eq!(rep.tasks_imported, 3);
         assert_eq!(rep.history_imported, 2);
         assert_eq!(rep.tasks_nssm, vec!["Serviço NSSM"]);
         assert_eq!(rep.tasks_invalid_cron, vec!["Cron estranho"]);
-        assert_eq!((rep.pending_backup_profiles, rep.pending_sync_profiles, rep.pending_retention_profiles), (2, 1, 0));
+        assert_eq!((rep.pending_backup_profiles, rep.pending_sync_profiles, rep.pending_retention_profiles), (1, 1, 0));
+        assert_eq!((rep.backups_imported, rep.backup_history_imported), (3, 1));
+        assert_eq!(rep.backups_nssm, vec!["Via NSSM"]);
+        assert_eq!(rep.backups_with_uploads, vec!["ERP"]);
+        let bk = crate::backup::repo::BackupRepo(db.conn());
+        let erp = bk.get("b1").await.unwrap();
+        assert!(erp.enabled);
+        assert_eq!(erp.databases, vec!["*"]);
+        assert_eq!(erp.extra_args, vec!["--single-transaction", "--routines"]);
+        assert_eq!(erp.compression, crate::backup::Compression::Zip);
+        assert!(!erp.password.contains("Sénh"), "senha do JSON entra cifrada");
+        assert_eq!(crate::secrets::unprotect(&erp.password).unwrap(), "Sénh@");
+        assert_eq!(erp.upload_targets.as_array().unwrap().len(), 1);
+        let ss = bk.get("b2").await.unwrap();
+        assert_eq!((ss.engine, ss.sqlserver_format, ss.encrypt, ss.port), (crate::backup::Engine::Sqlserver, crate::backup::SqlServerFormat::Bacpac, false, 1433));
+        assert!(!bk.get("b3").await.unwrap().enabled);
+        let h = bk.history(10).await.unwrap();
+        assert_eq!((h[0].status, h[0].duration_ms, h[0].results[0].size), (crate::backup::BackupStatus::Partial, 12_300, 42));
         assert!(rep.has_pending());
 
         let repo = TaskRepo(db.conn());

@@ -4,6 +4,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { MessageKey } from '../i18n';
+import { BackupsPage } from '../features/backups/BackupsPage';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
 import { HistoryPage } from '../features/history/HistoryPage';
 import { TasksPage } from '../features/tasks/TasksPage';
@@ -23,7 +24,7 @@ export interface Route {
 export const ROUTES = [
   { id: 'dashboard', label: 'nav.dashboard', icon: LayoutDashboard, component: DashboardPage },
   { id: 'tasks', label: 'nav.tasks', icon: Clock3, component: TasksPage },
-  { id: 'backup', label: 'nav.backups', icon: HardDriveDownload, component: placeholder('nav.backups') },
+  { id: 'backup', label: 'nav.backups', icon: HardDriveDownload, component: BackupsPage },
   { id: 'sync', label: 'nav.sync', icon: FolderSync, component: placeholder('nav.sync') },
   { id: 'retention', label: 'nav.retention', icon: Trash2, component: placeholder('nav.retention') },
   { id: 'network', label: 'nav.network', icon: Network, component: placeholder('nav.network') },

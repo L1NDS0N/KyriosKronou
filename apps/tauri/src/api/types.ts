@@ -90,4 +90,99 @@ export interface ImportReport {
   pendingBackupProfiles: number;
   pendingSyncProfiles: number;
   pendingRetentionProfiles: number;
+  backupsImported: number;
+  backupHistoryImported: number;
+  backupsNssm: string[];
+  backupsWithUploads: string[];
 }
+
+// Espelho de crates/kyrios-core/src/backup.
+export type Engine = 'mysql' | 'sqlserver';
+export type SqlServerFormat = 'bak' | 'bacpac';
+export type Compression = 'none' | 'zip' | '7z';
+export type BackupStatus = 'success' | 'partial' | 'error';
+/** Banco "todos" do MySQL. */
+export const ALL_DATABASES = '*';
+
+/** Perfil como a UI recebe: nunca traz a senha, só se ela existe. */
+export interface BackupProfile {
+  id: string;
+  name: string;
+  description: string;
+  engine: Engine;
+  host: string;
+  port: number;
+  user: string;
+  hasPassword: boolean;
+  databases: string[];
+  backupPath: string;
+  namingPattern: string;
+  compression: Compression;
+  compressionLevel: number;
+  extraArgs: string[];
+  sqlserverFormat: SqlServerFormat;
+  encrypt: boolean;
+  cronExpression: string;
+  enabled: boolean;
+  timeoutSecs: number;
+  pendingUploads: number;
+  createdAt: string;
+  updatedAt: string;
+  lastRun: string | null;
+  lastStatus: BackupStatus | null;
+}
+
+/** `password` ausente mantém a salva; `''` apaga. */
+export interface BackupProfileInput {
+  name: string;
+  description: string;
+  engine: Engine;
+  host: string;
+  port?: number;
+  user: string;
+  password?: string;
+  databases: string[];
+  backupPath: string;
+  namingPattern?: string;
+  compression: Compression;
+  compressionLevel?: number;
+  extraArgs?: string[];
+  sqlserverFormat: SqlServerFormat;
+  encrypt: boolean;
+  cronExpression: string;
+  enabled: boolean;
+  timeoutSecs?: number;
+}
+
+export interface ConnectionInput {
+  profileId?: string;
+  engine: Engine;
+  host: string;
+  port?: number;
+  user: string;
+  password?: string;
+  encrypt: boolean;
+}
+
+export interface DbResult {
+  database: string;
+  success: boolean;
+  message: string;
+  filePath: string | null;
+  size: number;
+  remoteOnly: boolean;
+}
+
+export interface BackupRun {
+  id: string;
+  profileId: string;
+  profileName: string;
+  startedAt: string;
+  durationMs: number;
+  status: BackupStatus;
+  totalSize: number;
+  results: DbResult[];
+}
+
+export interface BackupTools { mysqldump: string | null; sqlpackage: string | null; sevenZip: string | null }
+export interface BackupStepEvent { profileId: string; database: string }

@@ -11,6 +11,8 @@ use std::time::Duration;
 use chrono::{DateTime, Local, Timelike};
 use libsql::Connection;
 
+use crate::backup::repo::BackupRepo;
+use crate::backup::{self, BackupObserver, BackupProfile, BackupRun, BackupStatus, DbResult, ToolPaths};
 use crate::cron::CronSchedule;
 use crate::executor::{self, RunObserver};
 use crate::lease::{Lease, Owner, Role, TICK_SECS};
@@ -40,9 +42,39 @@ pub async fn run_and_record(conn: &Connection, task: &Task, observer: &dyn RunOb
     Ok(entry)
 }
 
+/// Roda um perfil de backup e grava o histórico. Senha ilegível (perfil
+/// copiado de outra máquina: DPAPI é por máquina) vira execução com erro
+/// registrada, não silêncio.
+pub async fn run_backup_and_record(conn: &Connection, profile: &BackupProfile, tools: &ToolPaths, obs: &dyn BackupObserver) -> Result<BackupRun> {
+    let run = match crate::secrets::unprotect(&profile.password) {
+        Ok(password) => backup::run_profile(profile, &password, tools, obs).await,
+        Err(e) => BackupRun {
+            id: uuid::Uuid::new_v4().to_string(),
+            profile_id: profile.id.clone(),
+            profile_name: profile.name.clone(),
+            started_at: chrono::Utc::now(),
+            duration_ms: 0,
+            status: BackupStatus::Error,
+            total_size: 0,
+            results: vec![DbResult { database: String::new(), success: false, message: e.code().into(), file_path: None, size: 0, remote_only: false }],
+        },
+    };
+    BackupRepo(conn).record(&run).await?;
+    Ok(run)
+}
+
+pub fn due_backups<'a>(profiles: &'a [BackupProfile], now: &DateTime<Local>) -> Vec<&'a BackupProfile> {
+    profiles
+        .iter()
+        .filter(|p| p.enabled)
+        .filter(|p| CronSchedule::parse(&p.cron_expression).map(|c| c.matches(now)).unwrap_or(false))
+        .collect()
+}
+
 /// Quem quer saber o que o agendador fez (janela, log do serviço).
-pub trait SchedulerHooks: RunObserver {
+pub trait SchedulerHooks: RunObserver + BackupObserver {
     fn on_finished(&self, _entry: &HistoryEntry) {}
+    fn on_backup_finished(&self, _run: &BackupRun) {}
     fn on_ownership_change(&self, _owns: bool, _owner: Option<&Owner>) {}
 }
 
@@ -106,6 +138,20 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
                     Err(e) => tracing::error!("falha ao registrar {}: {e}", task.name),
                 }
                 guard.lock().unwrap().finish(&task.id);
+            });
+        }
+        for profile in due_backups(&BackupRepo(&self.conn).list().await?, &now).into_iter().cloned() {
+            let key = format!("backup:{}", profile.id);
+            if !self.guard.lock().unwrap().try_start(&key, now) {
+                continue;
+            }
+            let (conn, hooks, guard) = (self.conn.clone(), self.hooks.clone(), self.guard.clone());
+            tokio::spawn(async move {
+                match run_backup_and_record(&conn, &profile, &ToolPaths::default(), hooks.as_ref()).await {
+                    Ok(run) => hooks.on_backup_finished(&run),
+                    Err(e) => tracing::error!("falha ao registrar backup {}: {e}", profile.name),
+                }
+                guard.lock().unwrap().finish(&key);
             });
         }
         Ok(true)
@@ -182,6 +228,7 @@ mod tests {
 
     struct Quiet;
     impl RunObserver for Quiet {}
+    impl crate::backup::BackupObserver for Quiet {}
     impl SchedulerHooks for Quiet {}
 
     #[tokio::test]

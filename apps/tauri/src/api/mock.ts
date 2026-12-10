@@ -1,6 +1,6 @@
 // Backend falso para `npm run dev` no navegador: permite iterar no visual sem
 // compilar Rust. Nunca é usado dentro do app Tauri.
-import type { CronPreview, HistoryEntry, ServiceStatus, Task, TaskInput } from './types';
+import type { BackupProfile, BackupProfileInput, BackupRun, CronPreview, HistoryEntry, ServiceStatus, Task, TaskInput } from './types';
 
 const now = Date.now();
 const iso = (offsetMin: number) => new Date(now + offsetMin * 60_000).toISOString();
@@ -16,6 +16,36 @@ const history: HistoryEntry[] = [
   hist('2', 'Limpeza de temporários', 'error', -55, 'Acesso negado: C:\\Windows\\Temp\\x.tmp'),
   hist('3', 'Relatório semanal', 'timeout', -1440, 'timeout after 300s'),
 ];
+
+let backups: BackupProfile[] = [
+  bk('b1', 'ERP produção', 'mysql', ['erp', 'financeiro'], 'zip', '0 2 * * *', 'success', 1),
+  bk('b2', 'Vendas (SQL Server)', 'sqlserver', ['Vendas'], 'none', '30 1 * * *', 'partial', 0),
+];
+const backupRuns: BackupRun[] = [
+  { id: 'r1', profileId: 'b1', profileName: 'ERP produção', startedAt: iso(-600), durationMs: 48_000, status: 'success', totalSize: 1_288_490_188,
+    results: [{ database: 'erp', success: true, message: '1.1 GB', filePath: 'D:\\Backups\\erp_20250601_020000.sql.zip', size: 1_181_116_006, remoteOnly: false },
+      { database: 'financeiro', success: true, message: '102.4 MB', filePath: 'D:\\Backups\\financeiro_20250601_020000.sql.zip', size: 107_374_182, remoteOnly: false }] },
+  { id: 'r2', profileId: 'b2', profileName: 'Vendas (SQL Server)', startedAt: iso(-690), durationMs: 9_000, status: 'partial', totalSize: 0,
+    results: [{ database: 'Vendas', success: true, message: 'backup.remoteOnly', filePath: 'E:\\SQLBackup\\Vendas.bak', size: 0, remoteOnly: true }] },
+];
+
+function bk(id: string, name: string, engine: BackupProfile['engine'], databases: string[], compression: BackupProfile['compression'], cron: string, last: BackupProfile['lastStatus'], uploads: number): BackupProfile {
+  return {
+    id, name, description: '', engine, host: engine === 'mysql' ? 'db01' : 'sql01', port: engine === 'mysql' ? 3306 : 1433, user: engine === 'mysql' ? 'backup' : 'sa',
+    hasPassword: true, databases, backupPath: 'D:\\Backups', namingPattern: '{database}_{date}_{time}', compression, compressionLevel: 6,
+    extraArgs: engine === 'mysql' ? ['--single-transaction', '--routines', '--triggers', '--events'] : [], sqlserverFormat: 'bak', encrypt: true,
+    cronExpression: cron, enabled: true, timeoutSecs: 21600, pendingUploads: uploads, createdAt: iso(-9999), updatedAt: iso(-9999), lastRun: iso(-600), lastStatus: last,
+  };
+}
+
+function backupFromInput(input: BackupProfileInput, base?: BackupProfile): BackupProfile {
+  if (!input.name.trim() || !input.host.trim() || !input.user.trim() || !input.backupPath.trim()) throw { code: 'error.validation', message: 'name' };
+  if (input.engine === 'sqlserver' && input.databases.length === 0) throw { code: 'error.validation', message: 'databases' };
+  preview(input.cronExpression);
+  const b = base ?? bk(crypto.randomUUID(), input.name, input.engine, [], 'none', input.cronExpression, null, 0);
+  const { password, ...rest } = input;
+  return { ...b, ...rest, port: input.port ?? b.port, hasPassword: password === undefined ? b.hasPassword : password !== '', lastRun: base?.lastRun ?? null, lastStatus: base?.lastStatus ?? null } as BackupProfile;
+}
 
 let service: ServiceStatus = { name: 'KyriosChronos', state: 'notInstalled', pid: null };
 
@@ -62,7 +92,7 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
       case 'run_task_now': { const t = tasks.find((x) => x.id === id)!; const h = hist(t.id, t.name, 'success', 0, 'ok (prévia)'); history.unshift(h); return h; }
       case 'list_history': return history.slice(0, (args.limit as number) ?? 200);
       case 'dashboard_stats': return { totalTasks: tasks.length, activeTasks: tasks.filter((t) => t.enabled).length, successToday: history.filter((h) => h.status === 'success').length, errorsToday: history.filter((h) => h.status !== 'success').length };
-      case 'legacy_report': return { tasksImported: 3, historyImported: 4, tasksInvalidCron: [], tasksNssm: ['Relatório semanal'], pendingBackupProfiles: 2, pendingSyncProfiles: 1, pendingRetentionProfiles: 0 };
+      case 'legacy_report': return { tasksImported: 3, historyImported: 4, tasksInvalidCron: [], tasksNssm: ['Relatório semanal'], pendingBackupProfiles: 0, pendingSyncProfiles: 1, pendingRetentionProfiles: 0, backupsImported: 2, backupHistoryImported: 14, backupsNssm: [], backupsWithUploads: ['ERP produção'] };
       case 'scheduler_status': return service.state === 'running'
         ? { thisWindowOwns: false, owner: { pid: 4242, role: 'service', host: 'SRV01', ts: Date.now() } }
         : { thisWindowOwns: true, owner: { pid: 1, role: 'gui', host: 'SRV01', ts: Date.now() } };
@@ -72,6 +102,21 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
         service = { ...service, state: a === 'uninstall' ? 'notInstalled' : a === 'stop' ? 'stopped' : 'running', pid: a === 'install' || a === 'start' ? 4242 : null };
         return service;
       }
+      case 'list_backup_profiles': return [...backups].sort((a, b) => a.name.localeCompare(b.name));
+      case 'create_backup_profile': { const b = backupFromInput(args.input as BackupProfileInput); backups.push(b); return b; }
+      case 'update_backup_profile': { const b = backupFromInput(args.input as BackupProfileInput, backups.find((x) => x.id === id)); backups = backups.map((x) => (x.id === id ? b : x)); return b; }
+      case 'delete_backup_profile': backups = backups.filter((b) => b.id !== id); return undefined;
+      case 'set_backup_enabled': { const b = backups.find((x) => x.id === id)!; b.enabled = args.enabled as boolean; return b; }
+      case 'run_backup_now': {
+        const b = backups.find((x) => x.id === id)!;
+        const r: BackupRun = { id: crypto.randomUUID(), profileId: b.id, profileName: b.name, startedAt: iso(0), durationMs: 2100, status: 'success', totalSize: 52_428_800,
+          results: b.databases.map((d) => ({ database: d, success: true, message: '50.0 MB', filePath: `${b.backupPath}\\${d}.sql`, size: 52_428_800, remoteOnly: false })) };
+        b.lastRun = r.startedAt; b.lastStatus = r.status; backupRuns.unshift(r); return r;
+      }
+      case 'backup_history': return backupRuns.slice(0, (args.limit as number) ?? 200);
+      case 'test_backup_connection': return 'MariaDB 10.11.6 (prévia)';
+      case 'list_backup_databases': return ['erp', 'financeiro', 'estoque', 'rh'];
+      case 'backup_tools': return { mysqldump: 'C:\\Program Files\\MariaDB 10.11\\bin\\mysqldump.exe', sqlpackage: null, sevenZip: 'C:\\Program Files\\7-Zip\\7z.exe' };
       case 'cron_preview': return preview(args.expression as string);
       default: throw { code: 'error.unknown', message: `comando desconhecido: ${cmd}` };
     }

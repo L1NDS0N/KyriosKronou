@@ -33,11 +33,25 @@ export function formatDuration(ms: number): string {
   return `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
 }
 
+/** Mensagem que pode ser chave de i18n (`tool.mysqldumpMissing`) ou texto
+ *  cru vindo de fora (`1045 Access denied`, do servidor de banco). */
+export function maybeKey(t: T, message: string): string {
+  return /^[a-z]+\.[A-Za-z.]+$/.test(message) ? t(message as MessageKey) : message;
+}
+
 /** Erro do backend → texto traduzido pelo `code`. */
 export function errorText(t: T, e: unknown): string {
   if (isApiError(e)) {
     const translated = t(e.code as MessageKey);
-    return translated === e.code ? e.message : translated;
+    return translated === e.code ? maybeKey(t, e.message) : translated;
   }
   return t('error.unknown');
+}
+
+export function formatBytes(bytes: number): string {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let v = bytes;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return i === 0 ? `${bytes} B` : `${v.toFixed(1)} ${units[i]}`;
 }

@@ -92,6 +92,19 @@
 .input:focus { outline: none; border-color: var(--focus-ring); box-shadow: 0 0 0 2px rgba(200,200,212,.05); }
 .input[aria-invalid="true"] { border-color: var(--red-line); }
 textarea.input { resize: vertical; min-height: 56px; }
+/* Seta própria: a nativa some no fundo de vidro escuro. */
+.select { appearance: none; padding-right: 32px; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text3) 50%), linear-gradient(135deg, var(--text3) 50%, transparent 50%);
+  background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
+.select option { background: var(--bg); color: var(--text); }
+.checklist { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 4px 12px; max-height: 180px; overflow: auto;
+  padding: 8px 12px; background: var(--glass); border: 1px solid var(--glass-border); border-radius: var(--radius-xs); }
+.checklist-item { display: flex; align-items: center; gap: 8px; font-size: 12px; font-family: var(--mono); color: var(--text2); cursor: pointer; }
+.checklist-item input { accent-color: var(--primary); }
+.form-section { margin: 18px 0 10px; font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text3); }
+.form-section:first-of-type { margin-top: 0; }
+.inline-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -4px 0 14px; }
+.inline-actions .ok { font-size: 11.5px; color: var(--green); }
 .form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 0 12px; }
 
 /* ── Toggle ── */

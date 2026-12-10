@@ -4,7 +4,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { mockBackend } from './mock';
-import type { CronPreview, DashboardStats, HistoryEntry, ImportReport, SchedulerStatus, ServiceAction, ServiceStatus, Task, TaskInput } from './types';
+import type { BackupProfile, BackupProfileInput, BackupRun, BackupTools, ConnectionInput, CronPreview, DashboardStats, HistoryEntry, ImportReport, SchedulerStatus, ServiceAction, ServiceStatus, Task, TaskInput } from './types';
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -37,13 +37,25 @@ export const api = {
     /** Pede elevação (UAC) no Windows. */
     control: (action: ServiceAction) => call<ServiceStatus>('service_control', { action }),
   },
+  backups: {
+    list: () => call<BackupProfile[]>('list_backup_profiles'),
+    create: (input: BackupProfileInput) => call<BackupProfile>('create_backup_profile', { input }),
+    update: (id: string, input: BackupProfileInput) => call<BackupProfile>('update_backup_profile', { id, input }),
+    remove: (id: string) => call<void>('delete_backup_profile', { id }),
+    setEnabled: (id: string, enabled: boolean) => call<BackupProfile>('set_backup_enabled', { id, enabled }),
+    runNow: (id: string) => call<BackupRun>('run_backup_now', { id }),
+    history: (limit?: number) => call<BackupRun[]>('backup_history', { limit }),
+    testConnection: (conn: ConnectionInput) => call<string>('test_backup_connection', { conn }),
+    listDatabases: (conn: ConnectionInput) => call<string[]>('list_backup_databases', { conn }),
+    tools: () => call<BackupTools>('backup_tools'),
+  },
   cron: {
     preview: (expression: string, count = 5) => call<CronPreview>('cron_preview', { expression, count }),
   },
 };
 
 // Nomes espelhados em src-tauri/src/events.rs.
-export const EVENTS = { runOutput: 'run://output', runFinished: 'run://finished', ownership: 'scheduler://ownership' } as const;
+export const EVENTS = { runOutput: 'run://output', runFinished: 'run://finished', ownership: 'scheduler://ownership', backupStep: 'backup://step', backupFinished: 'backup://finished' } as const;
 
 export interface RunOutputEvent {
   taskId: string;

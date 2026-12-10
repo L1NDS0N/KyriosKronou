@@ -94,3 +94,124 @@ pub async fn scheduler_status(state: State<'_, AppState>) -> Result<SchedulerSta
 pub async fn legacy_report(state: State<'_, AppState>) -> Result<Option<kyrios_core::legacy::ImportReport>> {
     kyrios_core::legacy::report(state.db.conn()).await
 }
+
+// ---- Backups ----------------------------------------------------------------
+
+use kyrios_core::backup::repo::BackupRepo;
+use kyrios_core::backup::{self, BackupProfileInput, BackupProfileView, BackupRun, Engine, ToolPaths};
+
+#[tauri::command]
+pub async fn list_backup_profiles(state: State<'_, AppState>) -> Result<Vec<BackupProfileView>> {
+    Ok(BackupRepo(state.db.conn()).list().await?.into_iter().map(Into::into).collect())
+}
+
+#[tauri::command]
+pub async fn create_backup_profile(state: State<'_, AppState>, input: BackupProfileInput) -> Result<BackupProfileView> {
+    Ok(BackupRepo(state.db.conn()).create(input).await?.into())
+}
+
+#[tauri::command]
+pub async fn update_backup_profile(state: State<'_, AppState>, id: String, input: BackupProfileInput) -> Result<BackupProfileView> {
+    Ok(BackupRepo(state.db.conn()).update(&id, input).await?.into())
+}
+
+#[tauri::command]
+pub async fn delete_backup_profile(state: State<'_, AppState>, id: String) -> Result<()> {
+    BackupRepo(state.db.conn()).delete(&id).await
+}
+
+#[tauri::command]
+pub async fn set_backup_enabled(state: State<'_, AppState>, id: String, enabled: bool) -> Result<BackupProfileView> {
+    Ok(BackupRepo(state.db.conn()).set_enabled(&id, enabled).await?.into())
+}
+
+#[tauri::command]
+pub async fn run_backup_now(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<BackupRun> {
+    let conn = state.db.conn();
+    let profile = BackupRepo(conn).get(&id).await?;
+    let hooks = WindowHooks(app.clone());
+    let run = scheduler::run_backup_and_record(conn, &profile, &ToolPaths::default(), &hooks).await?;
+    kyrios_core::scheduler::SchedulerHooks::on_backup_finished(&hooks, &run);
+    Ok(run)
+}
+
+#[tauri::command]
+pub async fn backup_history(state: State<'_, AppState>, limit: Option<u32>) -> Result<Vec<BackupRun>> {
+    BackupRepo(state.db.conn()).history(limit.unwrap_or(200).min(2000)).await
+}
+
+/// Conexão do formulário. Sem senha digitada, usa a guardada do perfil
+/// `profile_id` — a UI nunca recebe a senha para mandá-la de volta.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionInput {
+    profile_id: Option<String>,
+    engine: Engine,
+    host: String,
+    port: Option<u16>,
+    user: String,
+    password: Option<String>,
+    #[serde(default = "yes")]
+    encrypt: bool,
+}
+fn yes() -> bool {
+    true
+}
+
+async fn connection(state: &AppState, c: ConnectionInput) -> Result<backup::Connection> {
+    let password = match (c.password, c.profile_id) {
+        (Some(p), _) => p,
+        (None, Some(id)) => kyrios_core::secrets::unprotect(&BackupRepo(state.db.conn()).get(&id).await?.password)?,
+        (None, None) => String::new(),
+    };
+    Ok(backup::Connection { engine: c.engine, host: c.host.trim().into(), port: c.port.unwrap_or(c.engine.default_port()), user: c.user.trim().into(), password, encrypt: c.encrypt })
+}
+
+/// Ferramenta ausente sai como chave i18n (`tool.*`); recusa do servidor,
+/// como a mensagem dele.
+fn conn_err(msg: String) -> kyrios_core::Error {
+    kyrios_core::Error::BackupConnection(msg)
+}
+
+#[tauri::command]
+pub async fn test_backup_connection(state: State<'_, AppState>, conn: ConnectionInput) -> Result<String> {
+    let c = connection(&state, conn).await?;
+    match c.engine {
+        Engine::Mysql => {
+            let client = backup::mysql::find_mysql_client(None).ok_or_else(|| conn_err("tool.mysqlMissing".into()))?;
+            backup::mysql::test_connection(&client, &c).await.map_err(|e| conn_err(e))
+        }
+        Engine::Sqlserver => backup::sqlserver::test_connection(&c).await.map_err(|e| conn_err(e)),
+    }
+}
+
+#[tauri::command]
+pub async fn list_backup_databases(state: State<'_, AppState>, conn: ConnectionInput) -> Result<Vec<String>> {
+    let c = connection(&state, conn).await?;
+    match c.engine {
+        Engine::Mysql => {
+            let client = backup::mysql::find_mysql_client(None).ok_or_else(|| conn_err("tool.mysqlMissing".into()))?;
+            backup::mysql::list_databases(&client, &c).await.map_err(|e| conn_err(e))
+        }
+        Engine::Sqlserver => backup::sqlserver::list_databases(&c).await.map_err(|e| conn_err(e)),
+    }
+}
+
+/// Quais ferramentas externas foram encontradas (a tela avisa antes de salvar).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupTools {
+    mysqldump: Option<String>,
+    sqlpackage: Option<String>,
+    seven_zip: Option<String>,
+}
+
+#[tauri::command]
+pub fn backup_tools() -> BackupTools {
+    let s = |p: Option<std::path::PathBuf>| p.map(|p| p.display().to_string());
+    BackupTools {
+        mysqldump: s(backup::mysql::find_mysqldump(None)),
+        sqlpackage: s(backup::sqlserver::find_sqlpackage(None)),
+        seven_zip: s(backup::compress::find_7z(None)),
+    }
+}

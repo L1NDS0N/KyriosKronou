@@ -126,6 +126,32 @@ const MIGRATIONS: &[&str] = &[
         value TEXT NOT NULL
     );
     "#,
+    // 4: backups. Colunas para o que o agendador filtra; o resto do perfil
+    // em JSON (campos novos não exigem migração). Senha em coluna à parte,
+    // sempre cifrada (secrets.rs), nunca dentro do JSON.
+    r#"
+    CREATE TABLE backup_profiles (
+        id              TEXT PRIMARY KEY,
+        name            TEXT NOT NULL,
+        enabled         INTEGER NOT NULL DEFAULT 1,
+        cron_expression TEXT NOT NULL,
+        data            TEXT NOT NULL,
+        password        TEXT NOT NULL DEFAULT '',
+        last_run        TEXT,
+        last_status     TEXT
+    );
+    CREATE TABLE backup_history (
+        id           TEXT PRIMARY KEY,
+        profile_id   TEXT NOT NULL,
+        profile_name TEXT NOT NULL,
+        started_at   TEXT NOT NULL,
+        duration_ms  INTEGER NOT NULL,
+        status       TEXT NOT NULL,
+        total_size   INTEGER NOT NULL DEFAULT 0,
+        results      TEXT NOT NULL DEFAULT '[]'
+    );
+    CREATE INDEX backup_history_started ON backup_history(started_at DESC);
+    "#,
 ];
 
 pub(crate) async fn migrate(conn: &Connection) -> Result<()> {

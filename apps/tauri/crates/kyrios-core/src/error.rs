@@ -8,6 +8,14 @@ pub enum Error {
     InvalidCron(String),
     #[error("tarefa não encontrada: {0}")]
     TaskNotFound(String),
+    #[error("perfil de backup não encontrado: {0}")]
+    BackupProfileNotFound(String),
+    #[error("senha armazenada ilegível: {0}")]
+    Secret(String),
+    /// Recusa do servidor de banco ou ferramenta ausente. A mensagem é do
+    /// servidor (`1045 Access denied`...) e a UI a mostra crua.
+    #[error("{0}")]
+    BackupConnection(String),
     #[error("dados inválidos: {0}")]
     Validation(String),
     #[error("banco de dados: {0}")]
@@ -23,6 +31,9 @@ impl Error {
         match self {
             Error::InvalidCron(_) => "error.invalidCron",
             Error::TaskNotFound(_) => "error.taskNotFound",
+            Error::BackupProfileNotFound(_) => "error.backupProfileNotFound",
+            Error::Secret(_) => "error.secret",
+            Error::BackupConnection(_) => "error.backupConnection",
             Error::Validation(_) => "error.validation",
             Error::Db(_) => "error.database",
             Error::Io(_) => "error.io",
