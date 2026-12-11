@@ -7,11 +7,12 @@ import { useAsync } from '../../hooks/useAsync';
 import { useI18n } from '../../i18n';
 import { errorText } from '../../lib/format';
 import { CronField } from '../tasks/CronField';
+import { TargetsEditor, toTargetForm, toTargetInput, type TargetForm } from './TargetsEditor';
 
 const MYSQL_ARGS = ['--single-transaction', '--routines', '--triggers', '--events'];
 const DEFAULT_TIMEOUT_MIN = 360;
 
-type Form = Omit<BackupProfileInput, 'password'> & { password: string; clearPassword: boolean };
+type Form = Omit<BackupProfileInput, 'password' | 'targets'> & { password: string; clearPassword: boolean; targets: TargetForm[] };
 
 function toForm(p?: BackupProfile): Form {
   if (!p) {
@@ -19,17 +20,18 @@ function toForm(p?: BackupProfile): Form {
       name: '', description: '', engine: 'mysql', host: 'localhost', port: 3306, user: 'root', password: '', clearPassword: false,
       databases: [], backupPath: '', namingPattern: '{database}_{date}_{time}', compression: 'zip', compressionLevel: 6,
       extraArgs: MYSQL_ARGS, sqlserverFormat: 'bak', encrypt: true, cronExpression: '0 2 * * *', enabled: true, timeoutSecs: DEFAULT_TIMEOUT_MIN * 60,
+      targets: [], keepLocal: true,
     };
   }
-  const { hasPassword: _h, pendingUploads: _u, id: _i, createdAt: _c, updatedAt: _up, lastRun: _l, lastStatus: _s, ...rest } = p;
-  return { ...rest, password: '', clearPassword: false };
+  const { hasPassword: _h, id: _i, createdAt: _c, updatedAt: _up, lastRun: _l, lastStatus: _s, targets, ...rest } = p;
+  return { ...rest, password: '', clearPassword: false, targets: targets.map(toTargetForm) };
 }
 
 /** Senha é só-escrita: campo vazio na edição = manter a salva. */
 function toInput(f: Form, editing: boolean): BackupProfileInput {
-  const { password, clearPassword, ...rest } = f;
+  const { password, clearPassword, targets, ...rest } = f;
   const pw = clearPassword ? '' : password !== '' ? password : editing ? undefined : '';
-  return { ...rest, password: pw, databases: f.databases.map((d) => d.trim()).filter(Boolean), extraArgs: (f.extraArgs ?? []).map((a) => a.trim()).filter(Boolean) };
+  return { ...rest, password: pw, targets: targets.map(toTargetInput), databases: f.databases.map((d) => d.trim()).filter(Boolean), extraArgs: (f.extraArgs ?? []).map((a) => a.trim()).filter(Boolean) };
 }
 
 export function missingTool(f: Pick<BackupProfileInput, 'engine' | 'sqlserverFormat' | 'compression'>, tools: BackupTools): string | null {
@@ -113,7 +115,6 @@ export function BackupFormModal({ profile, onClose, onSaved }: { profile?: Backu
       <form onSubmit={submit}>
         {error && <Callout tone="red">{error}</Callout>}
         {missing && <Callout tone="red">{t('backup.toolMissing', { tool: missing })}</Callout>}
-        {profile && profile.pendingUploads > 0 && <Callout>{t('backup.uploadsPending', { n: profile.pendingUploads })}</Callout>}
 
         <div className="form-row">
           <Field label={t('backup.name')}>{(id) => <Input id={id} value={form.name} onChange={(e) => set('name', e.target.value)} />}</Field>
@@ -181,6 +182,14 @@ export function BackupFormModal({ profile, onClose, onSaved }: { profile?: Backu
         {mysql && (
           <Field label={t('backup.extraArgs')} hint={t('backup.extraArgsHint')}>
             {(id, d) => <Textarea id={id} aria-describedby={d} className="input mono" rows={3} value={(form.extraArgs ?? []).join('\n')} onChange={(e) => set('extraArgs', e.target.value.split('\n'))} />}
+          </Field>
+        )}
+
+        <h4 className="form-section">{t('backup.sectionUploads')}</h4>
+        <TargetsEditor value={form.targets} onChange={(v) => set('targets', v)} profileId={profile?.id} />
+        {form.targets.length > 0 && (
+          <Field label={t('backup.keepLocal')} hint={t('backup.keepLocalHint')}>
+            {() => <Toggle label={t('backup.keepLocal')} checked={form.keepLocal} onChange={(v) => set('keepLocal', v)} />}
           </Field>
         )}
 

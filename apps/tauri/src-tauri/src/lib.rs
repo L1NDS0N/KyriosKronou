@@ -60,6 +60,7 @@ pub fn run() {
             commands::test_backup_connection,
             commands::list_backup_databases,
             commands::backup_tools,
+            commands::test_upload_target,
             service::service_status,
             service::service_control,
         ])

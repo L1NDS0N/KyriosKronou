@@ -21,7 +21,7 @@ export function LegacyNotice() {
         </Callout>
       )}
       {r.backupsImported > 0 && <Callout>{t('legacy.backups', { n: r.backupsImported, history: r.backupHistoryImported })}</Callout>}
-      {r.backupsWithUploads.length > 0 && <Callout tone="red">{t('legacy.uploads', { names: r.backupsWithUploads.join(', ') })}</Callout>}
+      {r.backupsWithUploads.length > 0 && <Callout>{t('legacy.uploads', { names: r.backupsWithUploads.join(', ') })}</Callout>}
       {r.backupsNssm.length > 0 && <Callout>{t('legacy.backupsNssm', { names: r.backupsNssm.join(', ') })}</Callout>}
       {r.tasksNssm.length > 0 && <Callout>{t('legacy.nssm', { names: r.tasksNssm.join(', ') })}</Callout>}
       {r.tasksInvalidCron.length > 0 && <Callout tone="red">{t('legacy.invalidCron', { names: r.tasksInvalidCron.join(', ') })}</Callout>}

@@ -46,8 +46,8 @@ pub async fn run_and_record(conn: &Connection, task: &Task, observer: &dyn RunOb
 /// copiado de outra máquina: DPAPI é por máquina) vira execução com erro
 /// registrada, não silêncio.
 pub async fn run_backup_and_record(conn: &Connection, profile: &BackupProfile, tools: &ToolPaths, obs: &dyn BackupObserver) -> Result<BackupRun> {
-    let run = match crate::secrets::unprotect(&profile.password) {
-        Ok(password) => backup::run_profile(profile, &password, tools, obs).await,
+    let run = match BackupRepo::secrets(profile) {
+        Ok(secrets) => backup::run_profile(profile, &secrets, tools, obs).await,
         Err(e) => BackupRun {
             id: uuid::Uuid::new_v4().to_string(),
             profile_id: profile.id.clone(),
@@ -56,10 +56,15 @@ pub async fn run_backup_and_record(conn: &Connection, profile: &BackupProfile, t
             duration_ms: 0,
             status: BackupStatus::Error,
             total_size: 0,
-            results: vec![DbResult { database: String::new(), success: false, message: e.code().into(), file_path: None, size: 0, remote_only: false }],
+            learned_host_keys: vec![],
+            results: vec![DbResult { database: String::new(), success: false, message: e.code().into(), file_path: None, size: 0, remote_only: false, uploads: vec![] }],
         },
     };
-    BackupRepo(conn).record(&run).await?;
+    let repo = BackupRepo(conn);
+    for (target, key) in &run.learned_host_keys {
+        repo.pin_host_key(target, key).await?;
+    }
+    repo.record(&run).await?;
     Ok(run)
 }
 

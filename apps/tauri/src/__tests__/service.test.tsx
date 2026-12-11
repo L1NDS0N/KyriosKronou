@@ -33,7 +33,7 @@ describe('aviso da versão anterior', () => {
     expect(await screen.findByText(/3 tarefas e 4 execuções/)).toBeTruthy();
     expect(screen.getByText(/1 perfis de sincronismo e 0 de retenção/)).toBeTruthy();
     expect(screen.getByText(/2 perfis de backup e 14 execuções/)).toBeTruthy();
-    expect(screen.getByText(/ainda não migrados.*ERP produção/)).toBeTruthy();
+    expect(screen.getByText(/Destinos de upload importados em: ERP produção/)).toBeTruthy();
     expect(screen.getByText(/NSSM\): Relatório semanal/)).toBeTruthy();
   });
 });

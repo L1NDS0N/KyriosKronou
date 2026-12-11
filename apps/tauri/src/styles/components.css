@@ -101,6 +101,8 @@ textarea.input { resize: vertical; min-height: 56px; }
   padding: 8px 12px; background: var(--glass); border: 1px solid var(--glass-border); border-radius: var(--radius-xs); }
 .checklist-item { display: flex; align-items: center; gap: 8px; font-size: 12px; font-family: var(--mono); color: var(--text2); cursor: pointer; }
 .checklist-item input { accent-color: var(--primary); }
+.subform { margin: 0 0 12px; padding: 12px 14px 2px; border: 1px solid var(--glass-border); border-radius: var(--radius-xs); background: var(--glass); }
+.subform code { font-size: 11px; color: var(--text2); word-break: break-all; }
 .form-section { margin: 18px 0 10px; font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text3); }
 .form-section:first-of-type { margin-top: 0; }
 .inline-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -4px 0 14px; }

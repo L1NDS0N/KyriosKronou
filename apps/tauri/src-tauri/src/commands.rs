@@ -215,3 +215,48 @@ pub fn backup_tools() -> BackupTools {
         seven_zip: s(backup::compress::find_7z(None)),
     }
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetTest {
+    detail: String,
+    /// SFTP: chave vista; a UI mostra para o operador conferir e fixar.
+    host_key: Option<String>,
+}
+
+/// Testa um destino do formulário. Sem senha digitada usa a salva do
+/// destino `target.id` do perfil `profile_id`. Conferir a chave SFTP contra
+/// a fixada vale aqui também: o teste não ensina chave nova sozinho.
+#[tauri::command]
+pub async fn test_upload_target(state: State<'_, AppState>, profile_id: Option<String>, target: backup::TargetInput) -> Result<TargetTest> {
+    let stored = match profile_id {
+        Some(id) => BackupRepo(state.db.conn()).get(&id).await?.targets.into_iter().find(|t| Some(&t.id) == target.id.as_ref()),
+        None => None,
+    };
+    let password = match (&target.password, &stored) {
+        (Some(p), _) => p.clone(),
+        (None, Some(t)) => kyrios_core::secrets::unprotect(&t.password)?,
+        (None, None) => String::new(),
+    };
+    let same = stored.as_ref().is_some_and(|t| t.host == target.host.trim() && t.port == target.port);
+    let t = backup::upload::UploadTarget {
+        id: target.id.clone().unwrap_or_default(),
+        kind: target.kind,
+        host: target.host.trim().into(),
+        port: target.port,
+        user: target.user.trim().into(),
+        password: String::new(),
+        has_password: false,
+        path: target.path.trim().into(),
+        tls: target.tls,
+        host_key: match target.host_key.as_deref() {
+            Some("") => None,
+            Some(k) => Some(k.to_string()),
+            None if same => stored.and_then(|t| t.host_key),
+            None => None,
+        },
+        enabled: true,
+    };
+    let (detail, learned) = backup::upload::test(&t, &password).await.map_err(conn_err)?;
+    Ok(TargetTest { detail, host_key: learned.host_key.or(t.host_key) })
+}

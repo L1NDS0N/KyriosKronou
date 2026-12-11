@@ -33,10 +33,15 @@ export function formatDuration(ms: number): string {
   return `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
 }
 
-/** Mensagem que pode ser chave de i18n (`tool.mysqldumpMissing`) ou texto
- *  cru vindo de fora (`1045 Access denied`, do servidor de banco). */
+/** Mensagem que pode ser chave de i18n (`tool.mysqldumpMissing`), com ou sem
+ *  parâmetros, ou texto cru vindo de fora (`1045 Access denied`, do servidor de banco). */
 export function maybeKey(t: T, message: string): string {
-  return /^[a-z]+\.[A-Za-z.]+$/.test(message) ? t(message as MessageKey) : message;
+  // `chave|a|b`: chave com parâmetros posicionais ({0}, {1}), usado quando o
+  // backend precisa mandar dados junto (ex.: as duas chaves SFTP).
+  const [key, ...args] = message.split('|');
+  if (!/^[a-z]+\.[A-Za-z.]+$/.test(key)) return message;
+  const translated = t(key as MessageKey, Object.fromEntries(args.map((a, i) => [String(i), a])));
+  return translated === key ? message : translated;
 }
 
 /** Erro do backend → texto traduzido pelo `code`. */

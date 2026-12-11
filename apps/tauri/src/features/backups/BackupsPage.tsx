@@ -66,6 +66,22 @@ export function BackupsPage() {
         </div>
       ),
     },
+    {
+      key: 'uploads', header: t('backup.uploadsCol'),
+      render: (r) => {
+        const ups = r.results.flatMap((x) => x.uploads ?? []);
+        if (ups.length === 0) return '—';
+        return (
+          <div className="list-item-meta">
+            {ups.map((u, i) => (
+              <span key={i} title={u.success ? (u.remotePath ?? u.target) : maybeKey(t, u.message)} style={{ color: u.success ? 'var(--green)' : 'var(--red)' }}>
+                {u.target}{u.success ? '' : `: ${maybeKey(t, u.message)}`}
+              </span>
+            ))}
+          </div>
+        );
+      },
+    },
     { key: 'size', header: t('backup.size'), width: '90px', render: (r) => formatBytes(r.totalSize) },
     { key: 'dur', header: t('history.duration'), width: '90px', render: (r) => formatDuration(r.durationMs) },
   ];
@@ -89,7 +105,7 @@ export function BackupsPage() {
                 <Badge tone={p.enabled ? 'green' : 'red'}>{p.enabled ? t('common.enabled') : t('common.disabled')}</Badge>
                 <Badge>{t(`backup.engines.${p.engine}`)}</Badge>
                 {p.lastStatus && <StatusBadge status={p.lastStatus} />}
-                {p.pendingUploads > 0 && <Badge tone="amber" icon={Upload}>{p.pendingUploads}</Badge>}
+                {p.targets.length > 0 && <Badge icon={Upload}>{p.targets.filter((x) => x.enabled).map((x) => t(`backup.targets.kinds.${x.kind}`)).join(' · ') || 0}</Badge>}
               </div>
               <div className="list-item-meta">
                 <span><Database aria-hidden />{p.user}@{p.host}:{p.port} · {p.databases.map(dbLabel).join(', ')}</span>

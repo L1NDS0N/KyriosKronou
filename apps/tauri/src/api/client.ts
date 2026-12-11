@@ -4,7 +4,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { mockBackend } from './mock';
-import type { BackupProfile, BackupProfileInput, BackupRun, BackupTools, ConnectionInput, CronPreview, DashboardStats, HistoryEntry, ImportReport, SchedulerStatus, ServiceAction, ServiceStatus, Task, TaskInput } from './types';
+import type { BackupProfile, BackupProfileInput, BackupRun, BackupTools, ConnectionInput, TargetInput, TargetTest, CronPreview, DashboardStats, HistoryEntry, ImportReport, SchedulerStatus, ServiceAction, ServiceStatus, Task, TaskInput } from './types';
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -48,6 +48,7 @@ export const api = {
     testConnection: (conn: ConnectionInput) => call<string>('test_backup_connection', { conn }),
     listDatabases: (conn: ConnectionInput) => call<string[]>('list_backup_databases', { conn }),
     tools: () => call<BackupTools>('backup_tools'),
+    testTarget: (target: TargetInput, profileId?: string) => call<TargetTest>('test_upload_target', { target, profileId }),
   },
   cron: {
     preview: (expression: string, count = 5) => call<CronPreview>('cron_preview', { expression, count }),

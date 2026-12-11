@@ -18,15 +18,15 @@ const history: HistoryEntry[] = [
 ];
 
 let backups: BackupProfile[] = [
-  bk('b1', 'ERP produção', 'mysql', ['erp', 'financeiro'], 'zip', '0 2 * * *', 'success', 1),
+  bk('b1', 'ERP produção', 'mysql', ['erp', 'financeiro'], 'zip', '0 2 * * *', 'partial', 1),
   bk('b2', 'Vendas (SQL Server)', 'sqlserver', ['Vendas'], 'none', '30 1 * * *', 'partial', 0),
 ];
 const backupRuns: BackupRun[] = [
-  { id: 'r1', profileId: 'b1', profileName: 'ERP produção', startedAt: iso(-600), durationMs: 48_000, status: 'success', totalSize: 1_288_490_188,
-    results: [{ database: 'erp', success: true, message: '1.1 GB', filePath: 'D:\\Backups\\erp_20250601_020000.sql.zip', size: 1_181_116_006, remoteOnly: false },
-      { database: 'financeiro', success: true, message: '102.4 MB', filePath: 'D:\\Backups\\financeiro_20250601_020000.sql.zip', size: 107_374_182, remoteOnly: false }] },
+  { id: 'r1', profileId: 'b1', profileName: 'ERP produção', startedAt: iso(-600), durationMs: 48_000, status: 'partial', totalSize: 1_288_490_188,
+    results: [{ database: 'erp', success: true, message: '1.1 GB', filePath: 'D:\\Backups\\erp_20250601_020000.sql.zip', size: 1_181_116_006, remoteOnly: false, uploads: [{ targetId: 't1', target: 'sftp://nas01:22/volume1/backups', success: true, message: '', remotePath: '/volume1/backups/erp_20250601_020000.sql.zip' }] },
+      { database: 'financeiro', success: true, message: '102.4 MB', filePath: 'D:\\Backups\\financeiro_20250601_020000.sql.zip', size: 107_374_182, remoteOnly: false, uploads: [{ targetId: 't1', target: 'sftp://nas01:22/volume1/backups', success: false, message: 'upload.authFailed', remotePath: null }] }] },
   { id: 'r2', profileId: 'b2', profileName: 'Vendas (SQL Server)', startedAt: iso(-690), durationMs: 9_000, status: 'partial', totalSize: 0,
-    results: [{ database: 'Vendas', success: true, message: 'backup.remoteOnly', filePath: 'E:\\SQLBackup\\Vendas.bak', size: 0, remoteOnly: true }] },
+    results: [{ database: 'Vendas', success: true, message: 'backup.remoteOnly', filePath: 'E:\\SQLBackup\\Vendas.bak', size: 0, remoteOnly: true, uploads: [] }] },
 ];
 
 function bk(id: string, name: string, engine: BackupProfile['engine'], databases: string[], compression: BackupProfile['compression'], cron: string, last: BackupProfile['lastStatus'], uploads: number): BackupProfile {
@@ -34,7 +34,7 @@ function bk(id: string, name: string, engine: BackupProfile['engine'], databases
     id, name, description: '', engine, host: engine === 'mysql' ? 'db01' : 'sql01', port: engine === 'mysql' ? 3306 : 1433, user: engine === 'mysql' ? 'backup' : 'sa',
     hasPassword: true, databases, backupPath: 'D:\\Backups', namingPattern: '{database}_{date}_{time}', compression, compressionLevel: 6,
     extraArgs: engine === 'mysql' ? ['--single-transaction', '--routines', '--triggers', '--events'] : [], sqlserverFormat: 'bak', encrypt: true,
-    cronExpression: cron, enabled: true, timeoutSecs: 21600, pendingUploads: uploads, createdAt: iso(-9999), updatedAt: iso(-9999), lastRun: iso(-600), lastStatus: last,
+    cronExpression: cron, enabled: true, timeoutSecs: 21600, targets: uploads ? [{ id: 't1', kind: 'sftp', host: 'nas01', port: 22, user: 'backup', hasPassword: true, path: '/volume1/backups', tls: false, hostKey: 'SHA256:8diCqHalbGeoTKEe5LGvcB7b5X65KbEm1TKPsz5THa0', enabled: true }] : [], keepLocal: true, createdAt: iso(-9999), updatedAt: iso(-9999), lastRun: iso(-600), lastStatus: last,
   };
 }
 
@@ -43,8 +43,8 @@ function backupFromInput(input: BackupProfileInput, base?: BackupProfile): Backu
   if (input.engine === 'sqlserver' && input.databases.length === 0) throw { code: 'error.validation', message: 'databases' };
   preview(input.cronExpression);
   const b = base ?? bk(crypto.randomUUID(), input.name, input.engine, [], 'none', input.cronExpression, null, 0);
-  const { password, ...rest } = input;
-  return { ...b, ...rest, port: input.port ?? b.port, hasPassword: password === undefined ? b.hasPassword : password !== '', lastRun: base?.lastRun ?? null, lastStatus: base?.lastStatus ?? null } as BackupProfile;
+  const { password, targets, ...rest } = input;
+  return { ...b, ...rest, targets: targets.map((x, i) => ({ id: x.id ?? `t${i}`, kind: x.kind, host: x.host, port: x.port ?? null, user: x.user, hasPassword: x.password ? true : x.password === undefined && !!b.targets.find((o) => o.id === x.id)?.hasPassword, path: x.path, tls: x.tls, hostKey: x.hostKey === '' ? null : x.hostKey ?? b.targets.find((o) => o.id === x.id)?.hostKey ?? null, enabled: x.enabled })), port: input.port ?? b.port, hasPassword: password === undefined ? b.hasPassword : password !== '', lastRun: base?.lastRun ?? null, lastStatus: base?.lastStatus ?? null } as BackupProfile;
 }
 
 let service: ServiceStatus = { name: 'KyriosChronos', state: 'notInstalled', pid: null };
@@ -110,12 +110,13 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
       case 'run_backup_now': {
         const b = backups.find((x) => x.id === id)!;
         const r: BackupRun = { id: crypto.randomUUID(), profileId: b.id, profileName: b.name, startedAt: iso(0), durationMs: 2100, status: 'success', totalSize: 52_428_800,
-          results: b.databases.map((d) => ({ database: d, success: true, message: '50.0 MB', filePath: `${b.backupPath}\\${d}.sql`, size: 52_428_800, remoteOnly: false })) };
+          results: b.databases.map((d) => ({ database: d, success: true, message: '50.0 MB', filePath: `${b.backupPath}\\${d}.sql`, size: 52_428_800, remoteOnly: false, uploads: [] })) };
         b.lastRun = r.startedAt; b.lastStatus = r.status; backupRuns.unshift(r); return r;
       }
       case 'backup_history': return backupRuns.slice(0, (args.limit as number) ?? 200);
       case 'test_backup_connection': return 'MariaDB 10.11.6 (prévia)';
       case 'list_backup_databases': return ['erp', 'financeiro', 'estoque', 'rh'];
+      case 'test_upload_target': { const tg = args.target as { kind: string; host: string }; if (tg.kind !== 'smb' && !tg.host) throw { code: 'error.backupConnection', message: 'upload.authFailed' }; return { detail: '/volume1/backups', hostKey: tg.kind === 'sftp' ? 'SHA256:8diCqHalbGeoTKEe5LGvcB7b5X65KbEm1TKPsz5THa0' : null }; }
       case 'backup_tools': return { mysqldump: 'C:\\Program Files\\MariaDB 10.11\\bin\\mysqldump.exe', sqlpackage: null, sevenZip: 'C:\\Program Files\\7-Zip\\7z.exe' };
       case 'cron_preview': return preview(args.expression as string);
       default: throw { code: 'error.unknown', message: `comando desconhecido: ${cmd}` };

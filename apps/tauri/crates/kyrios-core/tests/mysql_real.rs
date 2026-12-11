@@ -5,7 +5,7 @@ use kyrios_core::backup::*;
 
 const PASSWORD: &str = "Sénh@\"ç#;1";
 
-fn profile(dir: &std::path::Path, compression: Compression) -> BackupProfile {
+pub fn profile(dir: &std::path::Path, compression: Compression) -> BackupProfile {
     let now = chrono::Utc::now();
     BackupProfile {
         id: "p1".into(), name: "erp".into(), description: String::new(), engine: Engine::Mysql,
@@ -13,7 +13,7 @@ fn profile(dir: &std::path::Path, compression: Compression) -> BackupProfile {
         databases: vec!["erp".into()], backup_path: dir.display().to_string(),
         naming_pattern: DEFAULT_NAMING.into(), compression, compression_level: 6, extra_args: vec![],
         sqlserver_format: SqlServerFormat::Bak, encrypt: false, cron_expression: "0 2 * * *".into(),
-        enabled: true, timeout_secs: 600, upload_targets: serde_json::Value::Array(vec![]),
+        enabled: true, timeout_secs: 600, targets: vec![], keep_local: true,
         created_at: now, updated_at: now, last_run: None, last_status: None,
     }
 }
@@ -28,7 +28,7 @@ async fn dump_real_com_senha_nao_ascii() {
     mysql::test_connection(&tool, &conn).await.expect("conexão");
     assert!(mysql::list_databases(&tool, &conn).await.unwrap().contains(&"erp".to_string()));
 
-    let run = run_profile(&p, PASSWORD, &ToolPaths::default(), &NoopBackupObserver).await;
+    let run = run_profile(&p, &Secrets { database: PASSWORD.into(), ..Default::default() }, &ToolPaths::default(), &NoopBackupObserver).await;
     assert_eq!(run.status, BackupStatus::Success, "{:?}", run.results);
     let f = run.results[0].file_path.clone().unwrap();
     assert!(f.ends_with(".sql.zip"));
@@ -39,7 +39,7 @@ async fn dump_real_com_senha_nao_ascii() {
     std::io::Read::read_to_string(&mut z.by_index(0).unwrap(), &mut s).unwrap();
     assert!(s.contains("olá"));
 
-    let bad = run_profile(&p, "errada", &ToolPaths::default(), &NoopBackupObserver).await;
+    let bad = run_profile(&p, &Secrets { database: "errada".into(), ..Default::default() }, &ToolPaths::default(), &NoopBackupObserver).await;
     assert_eq!(bad.status, BackupStatus::Error);
     assert!(bad.results[0].message.contains("1045"), "{}", bad.results[0].message);
     assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1, "falha não deixa .part");

@@ -152,6 +152,18 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX backup_history_started ON backup_history(started_at DESC);
     "#,
+    // 5: destinos de upload dos perfis de backup. Mesma regra do perfil:
+    // dados em JSON, senha cifrada em coluna própria.
+    r#"
+    CREATE TABLE backup_targets (
+        id         TEXT PRIMARY KEY,
+        profile_id TEXT NOT NULL REFERENCES backup_profiles(id) ON DELETE CASCADE,
+        position   INTEGER NOT NULL,
+        data       TEXT NOT NULL,
+        password   TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX backup_targets_profile ON backup_targets(profile_id, position);
+    "#,
 ];
 
 pub(crate) async fn migrate(conn: &Connection) -> Result<()> {

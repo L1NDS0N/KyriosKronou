@@ -125,7 +125,8 @@ export interface BackupProfile {
   cronExpression: string;
   enabled: boolean;
   timeoutSecs: number;
-  pendingUploads: number;
+  targets: UploadTarget[];
+  keepLocal: boolean;
   createdAt: string;
   updatedAt: string;
   lastRun: string | null;
@@ -152,6 +153,49 @@ export interface BackupProfileInput {
   cronExpression: string;
   enabled: boolean;
   timeoutSecs?: number;
+  targets: TargetInput[];
+  keepLocal: boolean;
+}
+
+export type TargetKind = 'ftp' | 'sftp' | 'smb';
+
+/** Destino como a UI recebe: sem senha, só se ela existe. */
+export interface UploadTarget {
+  id: string;
+  kind: TargetKind;
+  host: string;
+  port: number | null;
+  user: string;
+  hasPassword: boolean;
+  path: string;
+  tls: boolean;
+  hostKey: string | null;
+  enabled: boolean;
+}
+
+/** `id` de um existente preserva a senha (`password` ausente) e a chave SFTP
+ *  (`hostKey` ausente, mesmo servidor). `hostKey: ''` desfixa. */
+export interface TargetInput {
+  id?: string;
+  kind: TargetKind;
+  host: string;
+  port?: number;
+  user: string;
+  password?: string;
+  path: string;
+  tls: boolean;
+  hostKey?: string;
+  enabled: boolean;
+}
+
+export interface TargetTest { detail: string; hostKey: string | null }
+
+export interface UploadOutcome {
+  targetId: string;
+  target: string;
+  success: boolean;
+  message: string;
+  remotePath: string | null;
 }
 
 export interface ConnectionInput {
@@ -171,6 +215,7 @@ export interface DbResult {
   filePath: string | null;
   size: number;
   remoteOnly: boolean;
+  uploads: UploadOutcome[];
 }
 
 export interface BackupRun {

@@ -93,12 +93,12 @@ Decisão: **o instalador novo sobrescreve a instalação antiga.** Como
 | `%ProgramData%\KyriosChronos` fica intacto; na 1ª abertura (GUI ou serviço) tarefas e histórico são importados uma vez, e os JSON continuam lá | `legacy.rs` |
 | Tarefas em modo NSSM entram desativadas (o serviço delas continua existindo); cron que o parser novo recusa também | `legacy.rs` |
 | Perfis e histórico de backup são importados; a senha, que estava em claro no JSON, entra cifrada (DPAPI da máquina). Perfis NSSM entram desativados | `legacy.rs` |
-| Destinos de upload (FTP/SFTP/SMB) ficam guardados no perfil, mas ainda não são enviados; o Painel e a tela de Backups avisam | `LegacyNotice.tsx`, `BackupFormModal.tsx` |
+| Destinos de upload (FTP/SFTP/SMB) são importados com senha cifrada; SFTP fixa a chave do servidor na 1ª conexão; FTP continua sem TLS como era (o Painel sugere ligar o FTPS) | `legacy.rs` |
 | Perfis de sincronismo/retenção são contados e o Painel avisa que ainda não rodam | `LegacyNotice.tsx` |
 
 Versão `2.0.0`: substitui o 1.x; um número menor apareceria como downgrade.
 
-> ⚠️ Enquanto uploads de backup, Sincronismo e Retenção não forem portados, **publicar este
+> ⚠️ Enquanto Sincronismo e Retenção não forem portados, **publicar este
 > instalador para quem usa esses recursos faz eles pararem de rodar** (os perfis ficam
 > salvos, mas nada os executa). O aviso no Painel existe para isso não passar calado,
 > mas a liberação ampla deveria esperar a paridade.
@@ -116,6 +116,16 @@ Diferenças deliberadas em relação ao `backupManager.js`:
 - Nome do arquivo saneado (`{database}` não escapa da pasta) e data/hora do mesmo relógio local.
 - `cleanupOldBackups` do Electron não foi portado: era código morto que, ligado, apagaria
   todos os arquivos com o padrão default. Retenção vem pela tela de Retenção.
+- Uploads, sem nada interpolado em comando de shell:
+  - **FTP/FTPS** nativo (`suppaftp`), sempre em modo binário (o padrão da biblioteca é
+    ASCII, que corromperia o `.zip`); FTPS explícito validado pelos certificados do Windows.
+  - **SFTP** (`russh`): a chave do servidor é fixada no primeiro uso; se mudar, o envio é
+    recusado com as duas impressões digitais. "Testar destino" mostra a chave para conferir.
+  - **Pasta de rede**: `WNetAddConnection2W` com a senha em memória (o Electron fazia
+    `net use ... "senha"`), conexão desfeita ao final.
+  - Arquivo remoto enviado como `.part`, tamanho conferido e só então renomeado.
+  - Upload falho com dump bom = execução **parcial**. Sem "manter cópia local", o arquivo
+    local só é apagado se **todos** os envios deram certo (o Electron apagava mesmo com falha).
 - Limitação conhecida: o SqlPackage (`.bacpac`) só aceita a senha por `/SourcePassword` na
   linha de comando.
 
@@ -124,6 +134,9 @@ Teste contra servidor real (ignorado sem a variável):
 ```bash
 KYRIOS_TEST_MYSQL=1 cargo test -p kyrios-core --test mysql_real
 ```
+
+Uploads contra FTP/FTPS/SFTP reais: veja o cabeçalho de `crates/kyrios-core/tests/uploads_real.rs`
+(variáveis `KYRIOS_TEST_UPLOADS`, portas e pastas esperadas).
 
 ## Turso no lugar do SQLite?
 
@@ -150,7 +163,7 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Lease GUI × serviço (no banco, transação `IMMEDIATE`) e serviço Windows nativo (`kyrios-chronos-service`)
 - [ ] Serviço: validar instalação/UAC num Windows real e no instalador NSIS
 - [x] Backups: MySQL/MariaDB (`--defaults-file` UTF-8, testado contra MariaDB real com senha não-ASCII), SQL Server `.bak` (TDS nativo) e `.bacpac` (SqlPackage), `.zip` nativo / `.7z`, agendamento, histórico, senha cifrada
-- [ ] Uploads de backup (FTP/SFTP/SMB) sem senha em linha de comando
+- [x] Uploads de backup: FTP/FTPS, SFTP (chave fixada) e pasta de rede, sem senha em linha de comando (testados contra servidores reais)
 - [ ] Retenção, Sincronismo (Syncthing), Rede
 - [ ] Serviços Windows / NSSM, Logs, Configurações, bandeja, atualização automática
 - [ ] Painel web (login GitHub Device Flow, allowlist, auditoria)

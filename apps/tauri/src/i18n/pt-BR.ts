@@ -50,7 +50,7 @@ export const ptBR = {
     nssm: 'Desativadas porque já rodam como serviço próprio (NSSM): {names}.',
     invalidCron: 'Desativadas porque a expressão cron é inválida: {names}.',
     backups: '{n} perfis de backup e {history} execuções de backup foram trazidos; as senhas agora ficam cifradas.',
-    uploads: 'Uploads (FTP/SFTP/pasta de rede) ainda não migrados — o arquivo fica só na pasta local: {names}.',
+    uploads: 'Destinos de upload importados em: {names}. Para SFTP, a chave do servidor será fixada na primeira conexão; FTP continua sem TLS, como era — considere ligar o FTPS.',
     backupsNssm: 'Perfis de backup desativados porque rodavam via NSSM: {names}.',
   },
   backup: {
@@ -71,7 +71,16 @@ export const ptBR = {
     compression: 'Compressão', compressions: { none: 'Nenhuma', zip: '.zip', '7z': '.7z (exige 7-Zip)' }, level: 'Nível (1–9)',
     extraArgs: 'Argumentos extras do mysqldump', extraArgsHint: 'Um por linha. Não use -p: a senha vai por arquivo de opções.',
     timeout: 'Tempo limite (min)', enabledLabel: 'Habilitado',
-    uploadsPending: 'Este perfil tem {n} destino(s) de upload trazidos da versão anterior. Eles estão salvos, mas o envio ainda não foi migrado: o arquivo fica só na pasta local.',
+    sectionUploads: 'Envio', keepLocal: 'Manter cópia na pasta local', keepLocalHint: 'Desligado, o arquivo local só é apagado se TODOS os envios derem certo.',
+    targets: { kind: 'Tipo', add: 'Adicionar destino', remove: 'Remover destino', none: 'Sem destinos: o backup fica só na pasta local.',
+      kinds: { ftp: 'FTP', sftp: 'SFTP', smb: 'Pasta de rede (SMB)' },
+      host: 'Servidor', port: 'Porta', user: 'Usuário', password: 'Senha', path: 'Pasta remota', smbPath: 'Caminho UNC',
+      smbHint: '\\\\servidor\\compartilhamento\\pasta. Usuário em branco = credenciais da conta que executa (o serviço roda como Sistema Local).',
+      tls: 'FTPS (TLS explícito)', tlsHint: 'Recomendado. O certificado é validado pelos certificados confiáveis do Windows.',
+      hostKey: 'Chave do servidor', hostKeyPending: 'Será fixada na primeira conexão. Teste agora para conferir.',
+      hostKeyAccept: 'Fixar esta chave', hostKeyForget: 'Esquecer chave', hostKeySeen: 'Chave apresentada: {key}',
+      test: 'Testar destino', testOk: 'OK: {detail}', enabled: 'Ativo' },
+    uploadsCol: 'Envios',
     toolMissing: 'Não encontrado nesta máquina: {tool}. Instale ou o backup vai falhar.',
     remoteOnly: 'gravado no servidor', size: 'Tamanho', databasesCol: 'Bancos', profile: 'Perfil',
   },
@@ -86,6 +95,11 @@ export const ptBR = {
   soon: {
     title: 'Em migração',
     text: 'Esta tela ainda está sendo portada do app Electron. Enquanto isso, use a versão atual para {feature}.',
+  },
+  upload: {
+    hostKeyChanged: 'A chave do servidor SFTP MUDOU (fixada {0}, recebida {1}). O envio foi recusado: confirme com o responsável pelo servidor antes de aceitar a nova chave.',
+    authFailed: 'Usuário ou senha recusados pelo destino.',
+    smbPath: 'Use um caminho UNC: \\\\servidor\\compartilhamento\\pasta.',
   },
   error: {
     invalidCron: 'Expressão cron inválida.', taskNotFound: 'Tarefa não encontrada.', validation: 'Preencha os campos obrigatórios.',

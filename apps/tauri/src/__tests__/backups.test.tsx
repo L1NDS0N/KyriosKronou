@@ -19,7 +19,7 @@ describe('BackupsPage (backend de prévia)', () => {
     const spy = vi.spyOn(api.backups, 'update');
     fireEvent.click(screen.getAllByLabelText('Editar')[0]);
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByLabelText('Senha')).toHaveProperty('value', '');
+    expect(within(dialog).getAllByLabelText('Senha')[0]).toHaveProperty('value', '');
     fireEvent.click(within(dialog).getByText('Salvar'));
     await waitFor(() => expect(spy).toHaveBeenCalled());
     expect(spy.mock.calls[0][1].password).toBeUndefined();
@@ -56,9 +56,40 @@ describe('BackupsPage (backend de prévia)', () => {
     expect(within(dialog).getByLabelText('estoque')).toHaveProperty('checked', true);
   });
 
-  it('mostra uploads pendentes e o histórico com .bak remoto', async () => {
+  it('histórico mostra .bak remoto e o erro traduzido do envio', async () => {
     await setup();
     expect(screen.getByText('gravado no servidor', { exact: false })).toBeTruthy();
+    expect(screen.getByText(/Usuário ou senha recusados pelo destino/)).toBeTruthy();
+  });
+
+  it('destino existente: senha mantida, chave fixada não é reenviada', async () => {
+    await setup();
+    const spy = vi.spyOn(api.backups, 'update');
+    fireEvent.click(screen.getAllByLabelText('Editar')[0]);
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('SHA256:8diCqHalbGeoTKEe5LGvcB7b5X65KbEm1TKPsz5THa0')).toBeTruthy();
+    fireEvent.click(within(dialog).getByText('Salvar'));
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    const [tg] = spy.mock.calls[0][1].targets;
+    expect(tg.id).toBe('t1');
+    expect(tg.password).toBeUndefined();
+    expect(tg.hostKey).toBeUndefined();
+  });
+
+  it('novo destino SFTP: testar mostra a chave e “fixar” a envia', async () => {
+    await setup();
+    const spy = vi.spyOn(api.backups, 'update');
+    fireEvent.click(screen.getAllByLabelText('Editar')[1]);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByText('Adicionar destino'));
+    fireEvent.change(within(dialog).getByLabelText('Servidor', { selector: 'fieldset input' }), { target: { value: 'nas01' } });
+    fireEvent.click(within(dialog).getByText('Testar destino'));
+    fireEvent.click(await within(dialog).findByText('Fixar esta chave'));
+    fireEvent.click(within(dialog).getByText('Salvar'));
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    const [tg] = spy.mock.calls[0][1].targets;
+    expect(tg).toMatchObject({ kind: 'sftp', host: 'nas01', password: '', hostKey: 'SHA256:8diCqHalbGeoTKEe5LGvcB7b5X65KbEm1TKPsz5THa0' });
+    expect(tg.id).toBeUndefined();
   });
 });
 
@@ -69,5 +100,19 @@ describe('missingTool', () => {
     expect(missingTool({ engine: 'sqlserver', sqlserverFormat: 'bak', compression: 'none' }, { ...all, sqlpackage: null })).toBeNull();
     expect(missingTool({ engine: 'sqlserver', sqlserverFormat: 'bacpac', compression: 'none' }, { ...all, sqlpackage: null })).toBe('SqlPackage');
     expect(missingTool({ engine: 'mysql', sqlserverFormat: 'bak', compression: '7z' }, { ...all, sevenZip: null })).toBe('7-Zip');
+  });
+});
+
+describe('maybeKey', () => {
+  it('traduz chave com parâmetros e deixa texto cru como está', async () => {
+    const { maybeKey } = await import('../lib/format');
+    const { ptBR } = await import('../i18n/pt-BR');
+    const t = (k: string, v?: Record<string, string | number>) => {
+      const text = k.split('.').reduce<unknown>((o, p) => (o as Record<string, unknown>)?.[p], ptBR);
+      return typeof text === 'string' ? text.replace(/\{(\w+)\}/g, (_, x) => String(v?.[x] ?? `{${x}}`)) : k;
+    };
+    expect(maybeKey(t as never, 'upload.hostKeyChanged|SHA256:a|SHA256:b')).toMatch(/fixada SHA256:a, recebida SHA256:b/);
+    expect(maybeKey(t as never, '530 Login incorrect.')).toBe('530 Login incorrect.');
+    expect(maybeKey(t as never, 'nao.existe')).toBe('nao.existe');
   });
 });

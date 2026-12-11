@@ -50,7 +50,7 @@ export const en: Messages = {
     nssm: 'Disabled because they already run as their own service (NSSM): {names}.',
     invalidCron: 'Disabled because the cron expression is invalid: {names}.',
     backups: '{n} backup profiles and {history} backup runs were brought over; passwords are now stored encrypted.',
-    uploads: 'Uploads (FTP/SFTP/network share) not migrated yet — the file stays in the local folder only: {names}.',
+    uploads: 'Upload targets imported for: {names}. For SFTP, the server key will be pinned on the first connection; FTP stays without TLS, as before — consider enabling FTPS.',
     backupsNssm: 'Backup profiles disabled because they ran via NSSM: {names}.',
   },
   backup: {
@@ -71,7 +71,16 @@ export const en: Messages = {
     compression: 'Compression', compressions: { none: 'None', zip: '.zip', '7z': '.7z (requires 7-Zip)' }, level: 'Level (1–9)',
     extraArgs: 'Extra mysqldump arguments', extraArgsHint: 'One per line. Do not use -p: the password goes through an options file.',
     timeout: 'Timeout (min)', enabledLabel: 'Enabled',
-    uploadsPending: 'This profile has {n} upload target(s) brought from the previous version. They are kept, but uploading has not been migrated yet: the file stays in the local folder only.',
+    sectionUploads: 'Upload', keepLocal: 'Keep a copy in the local folder', keepLocalHint: 'When off, the local file is only deleted if ALL uploads succeed.',
+    targets: { kind: 'Type', add: 'Add target', remove: 'Remove target', none: 'No targets: the backup stays in the local folder only.',
+      kinds: { ftp: 'FTP', sftp: 'SFTP', smb: 'Network share (SMB)' },
+      host: 'Server', port: 'Port', user: 'User', password: 'Password', path: 'Remote folder', smbPath: 'UNC path',
+      smbHint: '\\\\server\\share\\folder. Blank user = credentials of the running account (the service runs as Local System).',
+      tls: 'FTPS (explicit TLS)', tlsHint: 'Recommended. The certificate is validated against the Windows trusted certificates.',
+      hostKey: 'Server key', hostKeyPending: 'Will be pinned on the first connection. Test now to check it.',
+      hostKeyAccept: 'Pin this key', hostKeyForget: 'Forget key', hostKeySeen: 'Key presented: {key}',
+      test: 'Test target', testOk: 'OK: {detail}', enabled: 'Active' },
+    uploadsCol: 'Uploads',
     toolMissing: 'Not found on this machine: {tool}. Install it or the backup will fail.',
     remoteOnly: 'written on the server', size: 'Size', databasesCol: 'Databases', profile: 'Profile',
   },
@@ -86,6 +95,11 @@ export const en: Messages = {
   soon: {
     title: 'Being migrated',
     text: 'This screen is still being ported from the Electron app. Meanwhile, use the current version for {feature}.',
+  },
+  upload: {
+    hostKeyChanged: 'The SFTP server key CHANGED (pinned {0}, received {1}). The upload was refused: check with the server owner before accepting the new key.',
+    authFailed: 'User or password rejected by the target.',
+    smbPath: 'Use a UNC path: \\\\server\\share\\folder.',
   },
   error: {
     invalidCron: 'Invalid cron expression.', taskNotFound: 'Task not found.', validation: 'Fill in the required fields.',

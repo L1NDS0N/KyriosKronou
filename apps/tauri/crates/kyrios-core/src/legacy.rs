@@ -9,9 +9,8 @@
 //!   `IMMEDIATE` dos dados — GUI e serviço subindo juntos não importam em dobro.
 //! - Os JSON não são apagados nem alterados: voltar para o Electron continua
 //!   possível.
-//! - Perfis de backup entram com a senha cifrada; uploads ficam guardados mas
-//!   ainda não são enviados.
-//! - O que esta versão ainda não executa (sincronismo, retenção, uploads) é contado no relatório, para a UI avisar em vez de sumir calado.
+//! - Perfis de backup e seus destinos de upload entram com as senhas cifradas.
+//! - O que esta versão ainda não executa (sincronismo, retenção) é contado no relatório, para a UI avisar em vez de sumir calado.
 
 use std::path::Path;
 
@@ -48,14 +47,15 @@ pub struct ImportReport {
     /// Perfis em modo NSSM: entram desativados (mesmo motivo das tarefas).
     #[serde(default)]
     pub backups_nssm: Vec<String>,
-    /// Perfis com destinos de upload, que esta versão ainda não envia.
+    /// Perfis com destinos de upload importados (chave SFTP será fixada na
+    /// primeira conexão; FTP continua sem TLS como era).
     #[serde(default)]
     pub backups_with_uploads: Vec<String>,
 }
 
 impl ImportReport {
     pub fn has_pending(&self) -> bool {
-        !self.backups_with_uploads.is_empty() || self.pending_backup_profiles + self.pending_sync_profiles + self.pending_retention_profiles > 0
+        self.pending_backup_profiles + self.pending_sync_profiles + self.pending_retention_profiles > 0
     }
 }
 
@@ -253,6 +253,74 @@ struct LegacyBackupProfile {
     updated_at: Option<String>,
     last_run: Option<String>,
     last_status: Option<String>,
+    keep_local: Option<bool>,
+}
+
+/// Destino de upload como o `backupManager.js` grava (camelCase, ao
+/// contrário do resto do JSON).
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct LegacyTarget {
+    #[serde(rename = "type")]
+    kind: String,
+    host: Option<String>,
+    port: Option<serde_json::Value>,
+    user: Option<String>,
+    password: Option<String>,
+    path: Option<String>,
+    url: Option<String>,
+}
+
+/// `ftp://host:21/pasta` → (host, porta, pasta). Perfis antigos só tinham `url`.
+fn split_url(url: &str) -> (String, Option<u16>, String) {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let (hostport, path) = rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p));
+    let (host, port) = hostport.rsplit_once(':').and_then(|(h, p)| p.parse().ok().map(|p| (h, Some(p)))).unwrap_or((hostport, None));
+    (host.to_string(), port, if path.is_empty() { String::new() } else { format!("/{path}") })
+}
+
+fn convert_target(t: LegacyTarget) -> Result<Option<crate::backup::upload::UploadTarget>> {
+    use crate::backup::upload::{TargetKind, UploadTarget};
+    let kind = match t.kind.to_ascii_lowercase().as_str() {
+        "ftp" => TargetKind::Ftp,
+        "sftp" => TargetKind::Sftp,
+        "smb" | "nas" | "network" => TargetKind::Smb,
+        _ => return Ok(None),
+    };
+    // O Electron aceitava porta como número ou texto (`parseInt(target.port)`).
+    let port = t.port.as_ref().and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))).map(|p| p as u16);
+    let (mut host, mut port, mut path) = (t.host.unwrap_or_default(), port, t.path.unwrap_or_default());
+    if kind == TargetKind::Smb {
+        if path.trim().is_empty() {
+            path = t.url.unwrap_or_default();
+        }
+        host.clear();
+    } else if host.trim().is_empty() {
+        if let Some(url) = t.url.filter(|u| !u.trim().is_empty()) {
+            let (h, p, dir) = split_url(url.trim());
+            host = h;
+            port = port.or(p);
+            if path.trim().is_empty() {
+                path = dir;
+            }
+        }
+    }
+    let password = crate::secrets::protect(&t.password.unwrap_or_default())?;
+    Ok(Some(UploadTarget {
+        id: uuid::Uuid::new_v4().to_string(),
+        kind,
+        host: host.trim().into(),
+        port,
+        user: t.user.unwrap_or_default().trim().into(),
+        has_password: !password.is_empty(),
+        password,
+        path: path.trim().into(),
+        // O Electron só fazia FTP sem TLS; ligar aqui quebraria o servidor.
+        tls: false,
+        // Fixada na primeira conexão (o Electron nunca verificou a chave).
+        host_key: None,
+        enabled: true,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -284,7 +352,11 @@ async fn import_backups(tx: &libsql::Transaction, config_dir: &Path, rep: &mut I
         let raw_cron = b.cron_expression.unwrap_or_else(|| "0 2 * * *".into());
         let cron_ok = CronSchedule::parse(&raw_cron).is_ok();
         let nssm = b.management_mode.as_deref() == Some("nssm");
-        let uploads = b.upload_targets.as_array().map_or(0, |a| a.len());
+        let targets = match serde_json::from_value::<Vec<LegacyTarget>>(b.upload_targets.clone()) {
+            Ok(list) => list.into_iter().map(convert_target).collect::<Result<Vec<_>>>()?.into_iter().flatten().collect(),
+            Err(_) => vec![],
+        };
+        let uploads = targets.len();
         if nssm {
             rep.backups_nssm.push(name.clone());
         }
@@ -312,7 +384,8 @@ async fn import_backups(tx: &libsql::Transaction, config_dir: &Path, rep: &mut I
             enabled: b.enabled.unwrap_or(true) && !nssm && cron_ok,
             cron_expression: raw_cron,
             timeout_secs: BK_TIMEOUT,
-            upload_targets: if uploads > 0 { b.upload_targets } else { serde_json::Value::Array(vec![]) },
+            targets,
+            keep_local: b.keep_local != Some(false),
             created_at: parse_time(b.created_at.as_deref()),
             updated_at: parse_time(b.updated_at.as_deref()),
             last_run: b.last_run.as_deref().map(|t| parse_time(Some(t))),
@@ -321,9 +394,18 @@ async fn import_backups(tx: &libsql::Transaction, config_dir: &Path, rep: &mut I
         let n = tx
             .execute(
                 "INSERT OR IGNORE INTO backup_profiles (id, name, enabled, cron_expression, data, password, last_run, last_status) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-                params![p.id.clone(), p.name.clone(), p.enabled as i64, p.cron_expression.clone(), serde_json::to_string(&p)?, p.password.clone(), p.last_run.map(|d| d.to_rfc3339()), p.last_status.clone()],
+                params![p.id.clone(), p.name.clone(), p.enabled as i64, p.cron_expression.clone(), crate::backup::repo::profile_json(&p)?, p.password.clone(), p.last_run.map(|d| d.to_rfc3339()), p.last_status.clone()],
             )
             .await?;
+        if n > 0 {
+            for (i, t) in p.targets.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO backup_targets (id, profile_id, position, data, password) VALUES (?1,?2,?3,?4,?5)",
+                    params![t.id.clone(), p.id.clone(), i as i64, serde_json::to_string(t)?, t.password.clone()],
+                )
+                .await?;
+            }
+        }
         rep.backups_imported += n as u32;
     }
 
@@ -334,7 +416,7 @@ async fn import_backups(tx: &libsql::Transaction, config_dir: &Path, rep: &mut I
             .map(|r| {
                 let s = |k: &str| r.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
                 let path = s("filePath");
-                DbResult { database: s("database"), success: r.get("success").and_then(|v| v.as_bool()).unwrap_or(false), message: s("message"), file_path: (!path.is_empty()).then_some(path), size: r.get("size").and_then(|v| v.as_u64()).unwrap_or(0), remote_only: r.get("remoteOnly").and_then(|v| v.as_bool()).unwrap_or(false) }
+                DbResult { database: s("database"), success: r.get("success").and_then(|v| v.as_bool()).unwrap_or(false), message: s("message"), file_path: (!path.is_empty()).then_some(path), size: r.get("size").and_then(|v| v.as_u64()).unwrap_or(0), remote_only: r.get("remoteOnly").and_then(|v| v.as_bool()).unwrap_or(false), uploads: vec![] }
             })
             .collect();
         let run = BackupRun {
@@ -346,6 +428,7 @@ async fn import_backups(tx: &libsql::Transaction, config_dir: &Path, rep: &mut I
             status: BackupStatus::parse(&h.status.unwrap_or_default().to_ascii_lowercase()),
             total_size: h.total_size.unwrap_or(0),
             results,
+            learned_host_keys: vec![],
         };
         let n = tx
             .execute(
@@ -382,7 +465,9 @@ mod tests {
     const BACKUPS: &str = r#"[
       {"Id":"b1","Name":"ERP","Host":"db","Port":3306,"User":"root","Password":"Sénh@","Databases":["--all-databases"],
        "BackupPath":"D:\\bk","Compression":"zip","CompressionLevel":5,"ExtraArgs":"--single-transaction  --routines",
-       "UploadTargets":[{"Type":"ftp","Host":"f","Password":"x"}],"KeepLocal":true,"KeepDays":7,"CronExpression":"0 2 * * *",
+       "UploadTargets":[{"type":"ftp","url":"ftp://files.local:2121/bk","user":"u","password":"Fé"},
+         {"type":"sftp","host":"s","port":"2222","user":"u","password":"p","path":"/b"},
+         {"type":"nas","host":"nas","user":"d\\u","password":"p","path":"\\\\nas\\bk"},{"type":"dropbox"}],"KeepLocal":false,"KeepDays":7,"CronExpression":"0 2 * * *",
        "Enabled":true,"ManagementMode":"cronmaster","LastRun":null,"LastStatus":null},
       {"Id":"b2","Name":"SQL","Engine":"sqlserver","Host":"sql","User":"sa","Password":"p","Databases":["Vendas"],
        "BackupFormat":"bacpac","Encrypt":false,"CronExpression":"30 1 * * *","Enabled":true},
@@ -426,7 +511,13 @@ mod tests {
         assert_eq!(erp.compression, crate::backup::Compression::Zip);
         assert!(!erp.password.contains("Sénh"), "senha do JSON entra cifrada");
         assert_eq!(crate::secrets::unprotect(&erp.password).unwrap(), "Sénh@");
-        assert_eq!(erp.upload_targets.as_array().unwrap().len(), 1);
+        assert!(!erp.keep_local);
+        let t = &erp.targets;
+        assert_eq!(t.len(), 3, "tipo desconhecido é descartado");
+        assert_eq!((t[0].host.as_str(), t[0].port, t[0].path.as_str(), t[0].tls), ("files.local", Some(2121), "/bk", false));
+        assert_eq!(crate::secrets::unprotect(&t[0].password).unwrap(), "Fé");
+        assert_eq!((t[1].port, t[1].host_key.as_deref()), (Some(2222), None));
+        assert_eq!((t[2].kind, t[2].path.as_str(), t[2].host.as_str()), (crate::backup::upload::TargetKind::Smb, r"\\nas\bk", ""));
         let ss = bk.get("b2").await.unwrap();
         assert_eq!((ss.engine, ss.sqlserver_format, ss.encrypt, ss.port), (crate::backup::Engine::Sqlserver, crate::backup::SqlServerFormat::Bacpac, false, 1433));
         assert!(!bk.get("b3").await.unwrap().enabled);

@@ -1,11 +1,13 @@
 //! Executa um perfil: um arquivo por banco, depois compressão.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Utc};
 use serde::{Deserialize, Serialize};
 
+use super::upload::{self, UploadOutcome};
 use super::{compress, dump_extension, file_stem, human_size, mysql, sqlserver, BackupProfile, Compression, Connection, Engine, SqlServerFormat, ALL_DATABASES};
 
 /// Caminhos de ferramentas configurados (vazio = procurar).
@@ -26,6 +28,8 @@ pub struct DbResult {
     pub size: u64,
     /// `.bak` gravado no host do SQL Server, fora desta máquina.
     pub remote_only: bool,
+    #[serde(default)]
+    pub uploads: Vec<UploadOutcome>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +68,26 @@ pub struct BackupRun {
     pub status: BackupStatus,
     pub total_size: u64,
     pub results: Vec<DbResult>,
+    /// Chaves SFTP vistas pela primeira vez, para fixar (id do destino, chave).
+    #[serde(skip)]
+    pub learned_host_keys: Vec<(String, String)>,
+}
+
+impl BackupRun {
+    /// Sucesso só se todo banco E todo envio deram certo; erro se nenhum
+    /// banco saiu. Upload falho com dump bom é parcial: o arquivo existe,
+    /// mas não chegou aonde devia.
+    pub fn compute_status(results: &[DbResult]) -> BackupStatus {
+        let dumped = results.iter().filter(|r| r.success).count();
+        let all_up = results.iter().all(|r| r.uploads.iter().all(|u| u.success));
+        if dumped == 0 {
+            BackupStatus::Error
+        } else if dumped == results.len() && all_up {
+            BackupStatus::Success
+        } else {
+            BackupStatus::Partial
+        }
+    }
 }
 
 pub trait BackupObserver: Send + Sync {
@@ -89,10 +113,18 @@ impl Drop for Partial {
 }
 
 fn fail(database: &str, message: impl Into<String>) -> DbResult {
-    DbResult { database: database.into(), success: false, message: message.into(), file_path: None, size: 0, remote_only: false }
+    DbResult { database: database.into(), success: false, message: message.into(), file_path: None, size: 0, remote_only: false, uploads: vec![] }
 }
 
-pub async fn run_profile(profile: &BackupProfile, password: &str, tools: &ToolPaths, obs: &dyn BackupObserver) -> BackupRun {
+/// Senhas já decifradas: do banco e de cada destino (por id).
+#[derive(Default)]
+pub struct Secrets {
+    pub database: String,
+    pub targets: HashMap<String, String>,
+}
+
+pub async fn run_profile(profile: &BackupProfile, secrets: &Secrets, tools: &ToolPaths, obs: &dyn BackupObserver) -> BackupRun {
+    let password = secrets.database.as_str();
     let started_at = Utc::now();
     let clock = Instant::now();
     let conn = Connection {
@@ -106,6 +138,7 @@ pub async fn run_profile(profile: &BackupProfile, password: &str, tools: &ToolPa
     let databases: Vec<String> = if profile.databases.is_empty() { vec![ALL_DATABASES.into()] } else { profile.databases.clone() };
 
     let mut results = Vec::new();
+    let mut learned = Vec::new();
     if let Err(e) = std::fs::create_dir_all(&profile.backup_path) {
         // .bak remoto escreve no servidor; a pasta local pode não existir aqui.
         if !(profile.engine == Engine::Sqlserver && profile.sqlserver_format == SqlServerFormat::Bak) {
@@ -115,20 +148,43 @@ pub async fn run_profile(profile: &BackupProfile, password: &str, tools: &ToolPa
     if results.is_empty() {
         for db in &databases {
             obs.step(profile, db);
-            results.push(backup_one(profile, &conn, db, tools, Local::now()).await);
+            let mut r = backup_one(profile, &conn, db, tools, Local::now()).await;
+            send(profile, secrets, &mut r, &mut learned, obs).await;
+            results.push(r);
         }
     }
 
-    let ok = results.iter().filter(|r| r.success).count();
     BackupRun {
         id: uuid::Uuid::new_v4().to_string(),
         profile_id: profile.id.clone(),
         profile_name: profile.name.clone(),
         started_at,
         duration_ms: clock.elapsed().as_millis() as u64,
-        status: if ok == results.len() { BackupStatus::Success } else if ok > 0 { BackupStatus::Partial } else { BackupStatus::Error },
+        status: BackupRun::compute_status(&results),
         total_size: results.iter().map(|r| r.size).sum(),
         results,
+        learned_host_keys: learned,
+    }
+}
+
+/// Envia o arquivo de um banco para cada destino habilitado.
+async fn send(p: &BackupProfile, secrets: &Secrets, r: &mut DbResult, learned: &mut Vec<(String, String)>, obs: &dyn BackupObserver) {
+    let targets: Vec<_> = p.targets.iter().filter(|t| t.enabled).collect();
+    let Some(file) = r.file_path.clone().filter(|_| r.success && !r.remote_only && !targets.is_empty()) else {
+        return;
+    };
+    let timeout = Duration::from_secs(p.timeout_secs.max(60) as u64);
+    for t in targets {
+        obs.step(p, &format!("{} → {}", r.database, t.label()));
+        let pw = secrets.targets.get(&t.id).map(String::as_str).unwrap_or("");
+        let (outcome, l) = upload::upload(t, pw, Path::new(&file), timeout).await;
+        if let Some(k) = l.host_key {
+            learned.push((t.id.clone(), k));
+        }
+        r.uploads.push(outcome);
+    }
+    if !p.keep_local && r.uploads.iter().all(|u| u.success) && std::fs::remove_file(&file).is_ok() {
+        r.file_path = None;
     }
 }
 
@@ -160,7 +216,7 @@ async fn backup_one(p: &BackupProfile, conn: &Connection, db: &str, tools: &Tool
             }
             if !final_dump.exists() {
                 // O SQL Server gravou no disco DELE. Sem arquivo aqui, nada a comprimir.
-                return DbResult { database: db.into(), success: true, message: "backup.remoteOnly".into(), file_path: Some(final_dump.display().to_string()), size: 0, remote_only: true };
+                return DbResult { database: db.into(), success: true, message: "backup.remoteOnly".into(), file_path: Some(final_dump.display().to_string()), size: 0, remote_only: true, uploads: vec![] };
             }
         }
         (Engine::Sqlserver, SqlServerFormat::Bacpac) => {
@@ -183,7 +239,7 @@ async fn backup_one(p: &BackupProfile, conn: &Connection, db: &str, tools: &Tool
         Err(e) => return fail(db, format!("compression: {e}")),
     };
     let size = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
-    DbResult { database: db.into(), success: true, message: human_size(size), file_path: Some(file.display().to_string()), size, remote_only: false }
+    DbResult { database: db.into(), success: true, message: human_size(size), file_path: Some(file.display().to_string()), size, remote_only: false, uploads: vec![] }
 }
 
 /// Comprime e apaga o dump. Se a compressão falhar, o arquivo comprimido pela

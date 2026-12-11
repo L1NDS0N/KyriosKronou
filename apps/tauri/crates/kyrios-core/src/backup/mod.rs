@@ -16,13 +16,14 @@
 pub mod compress;
 pub mod mysql;
 pub mod repo;
+pub mod upload;
 pub mod runner;
 pub mod sqlserver;
 
 use chrono::{DateTime, Local, Utc};
 use serde::{Deserialize, Serialize};
 
-pub use runner::{run_profile, BackupObserver, BackupRun, BackupStatus, DbResult, NoopBackupObserver, ToolPaths};
+pub use runner::{run_profile, BackupObserver, BackupRun, BackupStatus, DbResult, NoopBackupObserver, Secrets, ToolPaths};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -125,8 +126,14 @@ pub struct BackupProfile {
     pub cron_expression: String,
     pub enabled: bool,
     pub timeout_secs: u32,
-    /// Destinos de upload vindos do Electron. Guardados, ainda não executados.
-    pub upload_targets: serde_json::Value,
+    /// Destinos de upload. Moram na tabela `backup_targets` (senha de cada um
+    /// em coluna própria); vêm vazios no JSON do perfil.
+    #[serde(default)]
+    pub targets: Vec<upload::UploadTarget>,
+    /// Manter o arquivo local depois de enviado. Só é apagado se TODOS os
+    /// envios derem certo (o Electron apagava mesmo com upload falho).
+    #[serde(default = "yes")]
+    pub keep_local: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub last_run: Option<DateTime<Utc>>,
@@ -140,14 +147,12 @@ pub struct BackupProfileView {
     #[serde(flatten)]
     pub profile: BackupProfile,
     pub has_password: bool,
-    pub pending_uploads: usize,
 }
 
 impl From<BackupProfile> for BackupProfileView {
     fn from(p: BackupProfile) -> Self {
         Self {
             has_password: !p.password.is_empty(),
-            pending_uploads: p.upload_targets.as_array().map_or(0, |a| a.len()),
             profile: p,
         }
     }
@@ -187,6 +192,38 @@ pub struct BackupProfileInput {
     pub enabled: bool,
     #[serde(default)]
     pub timeout_secs: Option<u32>,
+    #[serde(default)]
+    pub targets: Vec<TargetInput>,
+    #[serde(default = "yes")]
+    pub keep_local: bool,
+}
+
+/// Destino vindo da UI. `id` de um existente preserva a senha (se `password`
+/// for `None`) e a chave SFTP fixada (se servidor e porta não mudaram).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetInput {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub kind: upload::TargetKind,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub tls: bool,
+    /// SFTP: `Some("")` desfixa, `Some(k)` fixa `k` (vista no teste), `None`
+    /// mantém a atual.
+    #[serde(default)]
+    pub host_key: Option<String>,
+    #[serde(default = "yes")]
+    pub enabled: bool,
 }
 
 fn yes() -> bool {
