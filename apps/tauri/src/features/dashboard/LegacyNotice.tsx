@@ -11,7 +11,7 @@ export function LegacyNotice() {
   const { data: r } = useAsync(() => api.legacy.report());
   if (!r) return null;
   const pending = r.pendingSyncProfiles + r.pendingRetentionProfiles;
-  if (r.tasksImported + r.historyImported + r.backupsImported + pending === 0) return null;
+  if (r.tasksImported + r.historyImported + r.backupsImported + (r.retentionImported ?? 0) + pending === 0) return null;
   return (
     <Card title={t('legacy.title')} icon={History}>
       {(r.tasksImported > 0 || r.historyImported > 0) && <Callout>{t('legacy.imported', { tasks: r.tasksImported, history: r.historyImported })}</Callout>}
@@ -21,6 +21,8 @@ export function LegacyNotice() {
         </Callout>
       )}
       {r.backupsImported > 0 && <Callout>{t('legacy.backups', { n: r.backupsImported, history: r.backupHistoryImported })}</Callout>}
+      {(r.retentionImported ?? 0) > 0 && <Callout>{t('legacy.retention', { n: r.retentionImported ?? 0, history: r.retentionHistoryImported ?? 0 })}</Callout>}
+      {(r.retentionDisabled ?? []).length > 0 && <Callout tone="red">{t('legacy.retentionDisabled', { names: (r.retentionDisabled ?? []).join(', ') })}</Callout>}
       {r.backupsWithUploads.length > 0 && <Callout>{t('legacy.uploads', { names: r.backupsWithUploads.join(', ') })}</Callout>}
       {r.backupsNssm.length > 0 && <Callout>{t('legacy.backupsNssm', { names: r.backupsNssm.join(', ') })}</Callout>}
       {r.tasksNssm.length > 0 && <Callout>{t('legacy.nssm', { names: r.tasksNssm.join(', ') })}</Callout>}

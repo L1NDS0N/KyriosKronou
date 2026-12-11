@@ -15,6 +15,7 @@ pub mod secrets;
 pub mod model;
 pub mod paths;
 pub mod repo;
+pub mod retention;
 pub mod scheduler;
 
 pub use error::{Error, Result};

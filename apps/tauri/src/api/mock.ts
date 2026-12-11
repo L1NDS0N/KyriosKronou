@@ -1,5 +1,6 @@
 // Backend falso para `npm run dev` no navegador: permite iterar no visual sem
 // compilar Rust. Nunca é usado dentro do app Tauri.
+import type { RetentionInput, RetentionPolicy, RetentionProfile, RetentionRun } from './types';
 import type { BackupProfile, BackupProfileInput, BackupRun, CronPreview, HistoryEntry, ServiceStatus, Task, TaskInput } from './types';
 
 const now = Date.now();
@@ -28,6 +29,27 @@ const backupRuns: BackupRun[] = [
   { id: 'r2', profileId: 'b2', profileName: 'Vendas (SQL Server)', startedAt: iso(-690), durationMs: 9_000, status: 'partial', totalSize: 0,
     results: [{ database: 'Vendas', success: true, message: 'backup.remoteOnly', filePath: 'E:\\SQLBackup\\Vendas.bak', size: 0, remoteOnly: true, uploads: [] }] },
 ];
+
+export const DEFAULT_POLICY: RetentionPolicy = {
+  enabled: true, dateSource: 'metadata', datePattern: '', extensions: null,
+  byAge: true, keepDays: 30, byCount: false, keepCount: 10, bySize: false, freeGb: 0,
+  byWeekly: false, weeklyKeepWeeks: 8, byBiweekly: false, biweeklyKeepPeriods: 12, byMonthly: false, monthlyKeepMonths: 12, minKeep: 3,
+};
+let retention: RetentionProfile[] = [
+  { id: 'rt1', name: 'Dumps do ERP', description: '', folderPath: 'D:\\Backups\\ERP', policy: { ...DEFAULT_POLICY, dateSource: 'names', byMonthly: true },
+    cronExpression: '0 4 * * *', enabled: true, createdAt: iso(-9999), updatedAt: iso(-9999), lastRun: iso(-500), lastStatus: 'partial' },
+];
+const retentionRuns: RetentionRun[] = [
+  { id: 'rr1', profileId: 'rt1', profileName: 'Dumps do ERP', folderPath: 'D:\\Backups\\ERP', startedAt: iso(-500), durationMs: 640, status: 'partial',
+    deleted: 4, freed: 4_831_838_208, planned: 5, failed: [{ rel: 'erp_20250401.zip', message: 'Acesso negado.' }], removed: [], removedTruncated: false, error: null },
+];
+function retentionFromInput(i: RetentionInput, old?: RetentionProfile): RetentionProfile {
+  if (!i.name.trim()) throw { code: 'error.validation', message: 'name' };
+  if (!/^([a-zA-Z]:\\|\\\\|\/)./.test(i.folderPath)) throw { code: 'error.retention', message: 'retention.folderNotAbsolute' };
+  const p = i.policy;
+  if (p.enabled && !(p.byAge || p.byCount || (p.bySize && p.freeGb > 0) || p.byWeekly || p.byBiweekly || p.byMonthly)) throw { code: 'error.retention', message: 'retention.noCriteria' };
+  return { ...i, id: old?.id ?? crypto.randomUUID(), createdAt: old?.createdAt ?? iso(0), updatedAt: iso(0), lastRun: old?.lastRun ?? null, lastStatus: old?.lastStatus ?? null };
+}
 
 function bk(id: string, name: string, engine: BackupProfile['engine'], databases: string[], compression: BackupProfile['compression'], cron: string, last: BackupProfile['lastStatus'], uploads: number): BackupProfile {
   return {
@@ -102,6 +124,31 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
         service = { ...service, state: a === 'uninstall' ? 'notInstalled' : a === 'stop' ? 'stopped' : 'running', pid: a === 'install' || a === 'start' ? 4242 : null };
         return service;
       }
+      case 'list_retention_profiles': return [...retention].sort((a, b) => a.name.localeCompare(b.name));
+      case 'create_retention_profile': { const r = retentionFromInput(args.input as RetentionInput); retention.push(r); return r; }
+      case 'update_retention_profile': { const r = retentionFromInput(args.input as RetentionInput, retention.find((x) => x.id === id)); retention = retention.map((x) => (x.id === id ? r : x)); return r; }
+      case 'delete_retention_profile': retention = retention.filter((r) => r.id !== id); return undefined;
+      case 'set_retention_enabled': { const r = retention.find((x) => x.id === id)!; r.enabled = args.enabled as boolean; return r; }
+      case 'run_retention_now': {
+        const p = retention.find((x) => x.id === id)!;
+        const r: RetentionRun = { id: crypto.randomUUID(), profileId: p.id, profileName: p.name, folderPath: p.folderPath, startedAt: iso(0), durationMs: 310, status: 'success',
+          deleted: 2, freed: 2_147_483_648, planned: 2, failed: [], removed: [], removedTruncated: false, error: null };
+        p.lastRun = r.startedAt; p.lastStatus = r.status; retentionRuns.unshift(r); return r;
+      }
+      case 'retention_history': return retentionRuns.slice(0, (args.limit as number) ?? 200);
+      case 'preview_retention': return {
+        delete: [
+          { rel: 'erp_20250301.zip', folder: '', reason: 'age', detail: '92d', date: '2025-03-01', size: 1_073_741_824 },
+          { rel: 'erp_20250302.zip', folder: '', reason: 'age', detail: '91d', date: '2025-03-02', size: 1_073_741_824 },
+        ],
+        kept: [{ rel: 'erp_20250331.zip', folder: '', reason: 'monthly', detail: '2025-03', date: '2025-03-31', size: 1_073_741_824 }],
+        totalFiles: 40, totalSnapshots: 40, deleteBytes: 2_147_483_648, minKeep: 3, extensions: ['.7z', '.zip'],
+      };
+      case 'analyze_retention_folder': return {
+        totalFiles: 40, totalBytes: 42_949_672_960,
+        folders: [{ rel: '', isRoot: true, totalFiles: 40, totalBytes: 42_949_672_960, withDates: 40, dateIsh: 1, pattern: 'datedFiles', medianGapDays: 1, ignored: [] }],
+        suggested: { ...DEFAULT_POLICY, keepDays: 7, byCount: true, keepCount: 11, minKeep: 3 },
+      };
       case 'list_backup_profiles': return [...backups].sort((a, b) => a.name.localeCompare(b.name));
       case 'create_backup_profile': { const b = backupFromInput(args.input as BackupProfileInput); backups.push(b); return b; }
       case 'update_backup_profile': { const b = backupFromInput(args.input as BackupProfileInput, backups.find((x) => x.id === id)); backups = backups.map((x) => (x.id === id ? b : x)); return b; }

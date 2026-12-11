@@ -260,3 +260,55 @@ pub async fn test_upload_target(state: State<'_, AppState>, profile_id: Option<S
     let (detail, learned) = backup::upload::test(&t, &password).await.map_err(conn_err)?;
     Ok(TargetTest { detail, host_key: learned.host_key.or(t.host_key) })
 }
+
+use kyrios_core::retention::{self, analyze::Analysis, plan::Plan, policy::Policy, repo::{RetentionInput, RetentionProfile, RetentionRepo, RetentionRun}};
+
+#[tauri::command]
+pub async fn list_retention_profiles(state: State<'_, AppState>) -> Result<Vec<RetentionProfile>> {
+    RetentionRepo(state.db.conn()).list().await
+}
+
+#[tauri::command]
+pub async fn create_retention_profile(state: State<'_, AppState>, input: RetentionInput) -> Result<RetentionProfile> {
+    RetentionRepo(state.db.conn()).create(input).await
+}
+
+#[tauri::command]
+pub async fn update_retention_profile(state: State<'_, AppState>, id: String, input: RetentionInput) -> Result<RetentionProfile> {
+    RetentionRepo(state.db.conn()).update(&id, input).await
+}
+
+#[tauri::command]
+pub async fn delete_retention_profile(state: State<'_, AppState>, id: String) -> Result<()> {
+    RetentionRepo(state.db.conn()).delete(&id).await
+}
+
+#[tauri::command]
+pub async fn set_retention_enabled(state: State<'_, AppState>, id: String, enabled: bool) -> Result<RetentionProfile> {
+    RetentionRepo(state.db.conn()).set_enabled(&id, enabled).await
+}
+
+#[tauri::command]
+pub async fn run_retention_now(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<RetentionRun> {
+    let conn = state.db.conn();
+    let profile = RetentionRepo(conn).get(&id).await?;
+    let run = retention::repo::run_and_record(conn, &profile).await?;
+    kyrios_core::scheduler::SchedulerHooks::on_retention_finished(&WindowHooks(app), &run);
+    Ok(run)
+}
+
+/// Prévia do que o formulário faria: nada é apagado.
+#[tauri::command]
+pub async fn preview_retention(folder: String, policy: Policy) -> Result<Plan> {
+    retention::repo::preview(&folder, &policy).await
+}
+
+#[tauri::command]
+pub async fn analyze_retention_folder(folder: String, policy: Policy) -> Result<Analysis> {
+    retention::repo::analyze_folder(&folder, &policy).await
+}
+
+#[tauri::command]
+pub async fn retention_history(state: State<'_, AppState>, limit: Option<u32>) -> Result<Vec<RetentionRun>> {
+    RetentionRepo(state.db.conn()).history(limit.unwrap_or(200).min(1000)).await
+}

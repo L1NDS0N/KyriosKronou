@@ -51,6 +51,14 @@ pub struct ImportReport {
     /// primeira conexão; FTP continua sem TLS como era).
     #[serde(default)]
     pub backups_with_uploads: Vec<String>,
+    #[serde(default)]
+    pub retention_imported: u32,
+    #[serde(default)]
+    pub retention_history_imported: u32,
+    /// Perfis cuja política ou cron esta versão recusa: entram desativados
+    /// em vez de apagar arquivos com uma interpretação diferente da de antes.
+    #[serde(default)]
+    pub retention_disabled: Vec<String>,
 }
 
 impl ImportReport {
@@ -139,7 +147,6 @@ pub async fn import_once(conn: &Connection, config_dir: &Path) -> Result<Option<
 
     let mut rep = ImportReport {
         pending_sync_profiles: count_array(&config_dir.join("sync-profiles.json")),
-        pending_retention_profiles: count_array(&config_dir.join("retention-profiles.json")),
         ..Default::default()
     };
 
@@ -218,6 +225,7 @@ pub async fn import_once(conn: &Connection, config_dir: &Path) -> Result<Option<
     }
 
     import_backups(&tx, config_dir, &mut rep).await?;
+    import_retention(&tx, config_dir, &mut rep).await?;
 
     tx.execute("INSERT INTO app_meta (key, value) VALUES (?1, ?2)", params![MARKER, serde_json::to_string(&rep)?]).await?;
     tx.commit().await?;
@@ -339,6 +347,130 @@ struct LegacyBackupRun {
 
 /// Perfis de backup do Electron. A senha estava em claro no JSON; aqui entra
 /// cifrada. O JSON continua lá (veja o cabeçalho do módulo).
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct LegacyRetentionProfile {
+    id: Option<String>,
+    name: Option<String>,
+    description: Option<String>,
+    folder_path: Option<String>,
+    cron_expression: Option<String>,
+    enabled: Option<bool>,
+    #[serde(default)]
+    retention: serde_json::Value,
+    created_at: Option<String>,
+    last_run: Option<String>,
+    last_status: Option<String>,
+    #[serde(default)]
+    history: Vec<LegacyRetentionHistory>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct LegacyRetentionHistory {
+    timestamp: Option<String>,
+    status: Option<String>,
+    deleted: Option<usize>,
+    freed: Option<u64>,
+    planned: Option<usize>,
+    error: Option<String>,
+}
+
+/// A política do Electron é o mesmo conjunto de campos em PascalCase, com
+/// dois nomes diferentes. Campo ausente pega o padrão, como lá.
+fn convert_policy(v: &serde_json::Value) -> Option<crate::retention::policy::Policy> {
+    let obj = v.as_object()?;
+    let mut out = serde_json::Map::new();
+    for (k, val) in obj {
+        let key = match k.as_str() {
+            "DatePatternRegex" => "datePattern".to_string(),
+            "FileExtensions" => "extensions".to_string(),
+            other => {
+                let mut c = other.chars();
+                c.next().map(|f| f.to_lowercase().collect::<String>() + c.as_str()).unwrap_or_default()
+            }
+        };
+        out.insert(key, val.clone());
+    }
+    serde_json::from_value(serde_json::Value::Object(out)).ok()
+}
+
+fn legacy_retention_status(s: Option<&str>) -> String {
+    match s {
+        Some("Success") => "success",
+        Some("Partial") => "partial",
+        _ => "error",
+    }
+    .into()
+}
+
+async fn import_retention(tx: &libsql::Transaction, config_dir: &Path, rep: &mut ImportReport) -> Result<()> {
+    use crate::retention::policy::{compile, Policy};
+    use crate::retention::repo::{RetentionProfile, RetentionRun};
+
+    for r in read_array::<LegacyRetentionProfile>(&config_dir.join("retention-profiles.json")) {
+        let (Some(name), Some(folder)) = (r.name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()), r.folder_path.filter(|f| !f.trim().is_empty())) else {
+            rep.pending_retention_profiles += 1;
+            continue;
+        };
+        let raw_cron = r.cron_expression.unwrap_or_else(|| "0 3 * * *".into());
+        let converted = convert_policy(&r.retention);
+        let valid = converted.as_ref().is_some_and(|p| compile(p).is_ok()) && CronSchedule::parse(&raw_cron).is_ok();
+        let mut enabled = r.enabled.unwrap_or(true);
+        if !valid {
+            rep.retention_disabled.push(name.clone());
+            enabled = false;
+        }
+        let created = parse_time(r.created_at.as_deref());
+        let p = RetentionProfile {
+            id: r.id.filter(|s| !s.is_empty()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            name: name.clone(),
+            description: r.description.unwrap_or_default(),
+            folder_path: folder.trim().into(),
+            policy: converted.unwrap_or_else(|| Policy { enabled: false, ..Default::default() }),
+            cron_expression: raw_cron.split_whitespace().collect::<Vec<_>>().join(" "),
+            enabled,
+            created_at: created,
+            updated_at: created,
+            last_run: r.last_run.as_deref().map(|t| parse_time(Some(t))),
+            last_status: r.last_status.as_deref().map(|s| legacy_retention_status(Some(s))),
+        };
+        let n = tx
+            .execute(
+                "INSERT OR IGNORE INTO retention_profiles (id, name, enabled, cron_expression, data, last_run, last_status) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                params![p.id.clone(), p.name.clone(), p.enabled as i64, p.cron_expression.clone(), serde_json::to_string(&p)?, p.last_run.map(|d| d.to_rfc3339()), p.last_status.clone()],
+            )
+            .await?;
+        rep.retention_imported += n as u32;
+        for h in r.history {
+            let run = RetentionRun {
+                id: uuid::Uuid::new_v4().to_string(),
+                profile_id: p.id.clone(),
+                profile_name: p.name.clone(),
+                folder_path: p.folder_path.clone(),
+                started_at: parse_time(h.timestamp.as_deref()),
+                duration_ms: 0,
+                status: legacy_retention_status(h.status.as_deref()),
+                deleted: h.deleted.unwrap_or(0),
+                freed: h.freed.unwrap_or(0),
+                planned: h.planned.unwrap_or(0),
+                failed: vec![],
+                removed: vec![],
+                removed_truncated: false,
+                error: h.error,
+            };
+            let n = tx
+                .execute(
+                    "INSERT OR IGNORE INTO retention_history (id, profile_id, profile_name, started_at, status, data) VALUES (?1,?2,?3,?4,?5,?6)",
+                    params![run.id.clone(), run.profile_id.clone(), run.profile_name.clone(), run.started_at.to_rfc3339(), run.status.clone(), serde_json::to_string(&run)?],
+                )
+                .await?;
+            rep.retention_history_imported += n as u32;
+        }
+    }
+    Ok(())
+}
+
 async fn import_backups(tx: &libsql::Transaction, config_dir: &Path, rep: &mut ImportReport) -> Result<()> {
     use crate::backup::{BackupProfile, BackupRun, BackupStatus, Compression, DbResult, Engine, SqlServerFormat, ALL_DATABASES, DEFAULT_NAMING, DEFAULT_TIMEOUT_SECS as BK_TIMEOUT};
 
@@ -541,6 +673,36 @@ mod tests {
         // Os JSON continuam lá, intactos.
         assert!(std::fs::read_to_string(dir.path().join("config/tasks.json")).unwrap().contains("Backup diário"));
         assert_eq!(report(db.conn()).await.unwrap(), Some(rep));
+    }
+
+    const RETENTION: &str = r#"[
+      {"Id":"r1","Name":"Backups ERP","FolderPath":"D:\\Backups","CronExpression":"0  4 * * *","Enabled":true,
+       "Retention":{"Enabled":true,"DateSource":"names","DatePatternRegex":"bk_(\\d{4})(\\d{2})(\\d{2})","FileExtensions":[".zip"],
+                    "ByAge":true,"KeepDays":45,"ByWeekly":true,"WeeklyKeepWeeks":6,"MinKeep":2},
+       "LastRun":"2026-01-02T04:00:00.000Z","LastStatus":"Partial",
+       "History":[{"Timestamp":"2026-01-02T04:00:00.000Z","Status":"Partial","Deleted":3,"Freed":900,"Planned":4,"Failed":[{"file":"x"}]}]},
+      {"Id":"r2","Name":"Sem critério","FolderPath":"D:\\Outro","Retention":{"Enabled":true}},
+      {"Id":"r3","Name":"","FolderPath":"D:\\X"}
+    ]"#;
+
+    #[tokio::test]
+    async fn importa_perfis_de_retencao_do_electron() {
+        let (dir, db) = setup(&[("retention-profiles.json", RETENTION)]).await;
+        let rep = import_once(db.conn(), &dir.path().join("config")).await.unwrap().unwrap();
+        assert_eq!((rep.retention_imported, rep.retention_history_imported, rep.pending_retention_profiles), (2, 1, 1));
+        assert_eq!(rep.retention_disabled, vec!["Sem critério"]);
+        let repo = crate::retention::repo::RetentionRepo(db.conn());
+        let p = repo.get("r1").await.unwrap();
+        assert!(p.enabled);
+        assert_eq!(p.cron_expression, "0 4 * * *");
+        assert_eq!((p.policy.keep_days, p.policy.weekly_keep_weeks, p.policy.min_keep, p.policy.keep_count), (45, 6, 2, 10));
+        assert_eq!(p.policy.date_pattern, r"bk_(\d{4})(\d{2})(\d{2})");
+        assert_eq!(p.policy.date_source, crate::retention::policy::DateSource::Names);
+        assert_eq!(p.policy.extensions.as_deref(), Some(&[".zip".to_string()][..]));
+        assert_eq!(p.last_status.as_deref(), Some("partial"));
+        assert!(!repo.get("r2").await.unwrap().enabled, "política sem critério não pode rodar");
+        let h = repo.history(10).await.unwrap();
+        assert_eq!((h[0].status.as_str(), h[0].deleted, h[0].freed, h[0].planned), ("partial", 3, 900, 4));
     }
 
     #[tokio::test]

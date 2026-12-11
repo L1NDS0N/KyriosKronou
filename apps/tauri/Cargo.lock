@@ -2713,6 +2713,7 @@ dependencies = [
  "chrono",
  "libc",
  "libsql",
+ "regex",
  "russh",
  "russh-sftp",
  "rustls-native-certs 0.8.5",

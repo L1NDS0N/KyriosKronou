@@ -16,6 +16,11 @@ pub enum Error {
     /// servidor (`1045 Access denied`...) e a UI a mostra crua.
     #[error("{0}")]
     BackupConnection(String),
+    #[error("perfil de retenção não encontrado: {0}")]
+    RetentionProfileNotFound(String),
+    /// Código de i18n da retenção (`retention.*`), às vezes com `|parâmetros`.
+    #[error("{0}")]
+    Retention(String),
     #[error("dados inválidos: {0}")]
     Validation(String),
     #[error("banco de dados: {0}")]
@@ -34,6 +39,8 @@ impl Error {
             Error::BackupProfileNotFound(_) => "error.backupProfileNotFound",
             Error::Secret(_) => "error.secret",
             Error::BackupConnection(_) => "error.backupConnection",
+            Error::RetentionProfileNotFound(_) => "error.retentionProfileNotFound",
+            Error::Retention(_) => "error.retention",
             Error::Validation(_) => "error.validation",
             Error::Db(_) => "error.database",
             Error::Io(_) => "error.io",

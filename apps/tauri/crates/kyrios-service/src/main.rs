@@ -31,6 +31,9 @@ impl SchedulerHooks for ServiceHooks {
     fn on_backup_finished(&self, r: &BackupRun) {
         tracing::info!(profile = %r.profile_name, status = r.status.as_str(), ms = r.duration_ms, bytes = r.total_size, "backup concluído");
     }
+    fn on_retention_finished(&self, r: &kyrios_core::retention::repo::RetentionRun) {
+        tracing::info!(profile = %r.profile_name, folder = %r.folder_path, status = %r.status, deleted = r.deleted, freed = r.freed, "retenção concluída");
+    }
     fn on_finished(&self, e: &HistoryEntry) {
         tracing::info!(task = %e.task_name, status = e.status.as_str(), ms = e.duration_ms, "execução concluída");
     }

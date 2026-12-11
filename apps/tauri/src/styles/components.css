@@ -168,3 +168,6 @@ textarea.input { resize: vertical; min-height: 56px; }
 /* ── Log ── */
 .log { max-height: 380px; overflow: auto; margin: 0; padding: 16px; border-radius: var(--radius-xs); background: rgba(0,0,0,.3); color: var(--text); font-family: var(--mono); font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; }
 .log [data-stream="stderr"] { color: var(--red); }
+
+/* Prévia da retenção: lista de arquivos, um por linha, rolável. */
+.plan-list { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; max-height: 220px; overflow: auto; margin: 6px 0; padding-left: 16px; }

@@ -90,6 +90,9 @@ export interface ImportReport {
   pendingBackupProfiles: number;
   pendingSyncProfiles: number;
   pendingRetentionProfiles: number;
+  retentionImported?: number;
+  retentionHistoryImported?: number;
+  retentionDisabled?: string[];
   backupsImported: number;
   backupHistoryImported: number;
   backupsNssm: string[];
@@ -231,3 +234,94 @@ export interface BackupRun {
 
 export interface BackupTools { mysqldump: string | null; sqlpackage: string | null; sevenZip: string | null }
 export interface BackupStepEvent { profileId: string; database: string }
+
+// ---- Retenção ----
+export type DateSource = 'names' | 'metadata';
+export type RetentionStatus = 'success' | 'partial' | 'error' | 'busy';
+
+export interface RetentionPolicy {
+  enabled: boolean;
+  dateSource: DateSource;
+  datePattern: string;
+  /** null = padrão (.7z, .zip); [] = todos os formatos. */
+  extensions: string[] | null;
+  byAge: boolean; keepDays: number;
+  byCount: boolean; keepCount: number;
+  bySize: boolean; freeGb: number;
+  byWeekly: boolean; weeklyKeepWeeks: number;
+  byBiweekly: boolean; biweeklyKeepPeriods: number;
+  byMonthly: boolean; monthlyKeepMonths: number;
+  minKeep: number;
+}
+
+export interface RetentionProfile {
+  id: string;
+  name: string;
+  description: string;
+  folderPath: string;
+  policy: RetentionPolicy;
+  cronExpression: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastRun: string | null;
+  lastStatus: RetentionStatus | null;
+}
+
+export type RetentionInput = Pick<RetentionProfile, 'name' | 'description' | 'folderPath' | 'policy' | 'cronExpression' | 'enabled'>;
+
+export interface RetentionRun {
+  id: string;
+  profileId: string;
+  profileName: string;
+  folderPath: string;
+  startedAt: string;
+  durationMs: number;
+  status: RetentionStatus;
+  deleted: number;
+  freed: number;
+  planned: number;
+  failed: { rel: string; message: string }[];
+  removed: { rel: string; size: number; reason: string; detail: string }[];
+  removedTruncated: boolean;
+  error: string | null;
+}
+
+export interface Verdict {
+  rel: string;
+  folder: string;
+  /** age, count, size, notPeriodic (apaga) · minKeep, weekly, biweekly, monthly (protege). */
+  reason: string;
+  detail: string;
+  date: string | null;
+  size: number;
+}
+
+export interface RetentionPlan {
+  delete: Verdict[];
+  kept: Verdict[];
+  totalFiles: number;
+  totalSnapshots: number;
+  deleteBytes: number;
+  minKeep: number;
+  extensions: string[];
+}
+
+export interface FolderAnalysis {
+  rel: string;
+  isRoot: boolean;
+  totalFiles: number;
+  totalBytes: number;
+  withDates: number;
+  dateIsh: number;
+  pattern: 'datedFolders' | 'datedFiles' | 'mixed' | 'flat';
+  medianGapDays: number | null;
+  ignored: string[];
+}
+
+export interface RetentionAnalysis {
+  totalFiles: number;
+  totalBytes: number;
+  folders: FolderAnalysis[];
+  suggested: RetentionPolicy;
+}

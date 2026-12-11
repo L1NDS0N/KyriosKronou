@@ -94,11 +94,12 @@ Decisão: **o instalador novo sobrescreve a instalação antiga.** Como
 | Tarefas em modo NSSM entram desativadas (o serviço delas continua existindo); cron que o parser novo recusa também | `legacy.rs` |
 | Perfis e histórico de backup são importados; a senha, que estava em claro no JSON, entra cifrada (DPAPI da máquina). Perfis NSSM entram desativados | `legacy.rs` |
 | Destinos de upload (FTP/SFTP/SMB) são importados com senha cifrada; SFTP fixa a chave do servidor na 1ª conexão; FTP continua sem TLS como era (o Painel sugere ligar o FTPS) | `legacy.rs` |
-| Perfis de sincronismo/retenção são contados e o Painel avisa que ainda não rodam | `LegacyNotice.tsx` |
+| Perfis e histórico de retenção são importados (política PascalCase → camelCase); política ou cron recusados entram desativados, nunca com outra interpretação | `legacy.rs` |
+| Perfis de sincronismo são contados e o Painel avisa que ainda não rodam | `LegacyNotice.tsx` |
 
 Versão `2.0.0`: substitui o 1.x; um número menor apareceria como downgrade.
 
-> ⚠️ Enquanto Sincronismo e Retenção não forem portados, **publicar este
+> ⚠️ Enquanto o Sincronismo não for portado, **publicar este
 > instalador para quem usa esses recursos faz eles pararem de rodar** (os perfis ficam
 > salvos, mas nada os executa). O aviso no Painel existe para isso não passar calado,
 > mas a liberação ampla deveria esperar a paridade.
@@ -138,6 +139,21 @@ KYRIOS_TEST_MYSQL=1 cargo test -p kyrios-core --test mysql_real
 Uploads contra FTP/FTPS/SFTP reais: veja o cabeçalho de `crates/kyrios-core/tests/uploads_real.rs`
 (variáveis `KYRIOS_TEST_UPLOADS`, portas e pastas esperadas).
 
+## Retenção
+
+`crates/kyrios-core/src/retention/` porta `sync/retention.js` + `retentionManager.js`, com os
+mesmos cenários de teste (incluindo o incidente das 180+17 cópias sobreviventes).
+
+- Regras de exclusão (idade, contagem, espaço) e de proteção (semanal, quinzenal, mensal),
+  mais "mínimo por subpasta". Cada subpasta é um grupo; a regra de espaço é global.
+- A data vem do nome (padrões embutidos ou regex do usuário) ou da modificação do arquivo.
+  O `regex` do Rust é de tempo linear: as heurísticas anti-ReDoS do Electron não fazem falta.
+- Antes de apagar, cada caminho é revalidado: precisa estar dentro da pasta, ser arquivo
+  comum e não ser link/junção. Raiz de disco e caminho relativo são recusados.
+- Uma execução por pasta, entre processos (GUI e serviço), por trava no banco; dono morto
+  ou trava com mais de 6 h libera. Concorrente vira execução `busy`, sem tocar em nada.
+- "Aplicar agora" mostra a prévia (quantos arquivos, quantos bytes) e pede confirmação.
+
 ## Turso no lugar do SQLite?
 
 **Sim, via libSQL** — e sem perder desempenho em escrita recorrente, desde que o banco
@@ -164,10 +180,12 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [ ] Serviço: validar instalação/UAC num Windows real e no instalador NSIS
 - [x] Backups: MySQL/MariaDB (`--defaults-file` UTF-8, testado contra MariaDB real com senha não-ASCII), SQL Server `.bak` (TDS nativo) e `.bacpac` (SqlPackage), `.zip` nativo / `.7z`, agendamento, histórico, senha cifrada
 - [x] Uploads de backup: FTP/FTPS, SFTP (chave fixada) e pasta de rede, sem senha em linha de comando (testados contra servidores reais)
-- [ ] Retenção, Sincronismo (Syncthing), Rede
+- [x] Retenção: políticas, análise da pasta com sugestão, prévia, agenda, histórico
+- [ ] Sincronismo (Syncthing), Rede
 - [ ] Serviços Windows / NSSM, Logs, Configurações, bandeja, atualização automática
 - [ ] Painel web (login GitHub Device Flow, allowlist, auditoria)
 - [x] Substituir o Electron no instalador e importar tarefas/histórico (JSON → libSQL)
 - [x] Importar perfis e histórico de backup
-- [ ] Importar perfis de sincronismo/retenção (junto com cada tela)
+- [x] Importar perfis e histórico de retenção
+- [ ] Importar perfis de sincronismo (junto com a tela)
 - [ ] Limpeza de RAM por tempo/consumo — [issue #7](https://github.com/L1NDS0N/KyriosKronou/issues/7)

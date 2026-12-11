@@ -164,6 +164,35 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX backup_targets_profile ON backup_targets(profile_id, position);
     "#,
+    // 6: retenção. Política em JSON; colunas para o que o agendador filtra.
+    // `retention_locks`: uma execução por pasta entre GUI e serviço (o
+    // Electron usava arquivo .lock; aqui vale a mesma transação IMMEDIATE
+    // do lease).
+    r#"
+    CREATE TABLE retention_profiles (
+        id              TEXT PRIMARY KEY,
+        name            TEXT NOT NULL,
+        enabled         INTEGER NOT NULL DEFAULT 1,
+        cron_expression TEXT NOT NULL,
+        data            TEXT NOT NULL,
+        last_run        TEXT,
+        last_status     TEXT
+    );
+    CREATE TABLE retention_history (
+        id           TEXT PRIMARY KEY,
+        profile_id   TEXT NOT NULL,
+        profile_name TEXT NOT NULL,
+        started_at   TEXT NOT NULL,
+        status       TEXT NOT NULL,
+        data         TEXT NOT NULL
+    );
+    CREATE INDEX retention_history_started ON retention_history(started_at DESC);
+    CREATE TABLE retention_locks (
+        folder_key TEXT PRIMARY KEY,
+        pid        INTEGER NOT NULL,
+        ts         INTEGER NOT NULL
+    );
+    "#,
 ];
 
 pub(crate) async fn migrate(conn: &Connection) -> Result<()> {

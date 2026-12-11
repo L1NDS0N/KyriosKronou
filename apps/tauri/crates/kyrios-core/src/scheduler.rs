@@ -12,6 +12,7 @@ use chrono::{DateTime, Local, Timelike};
 use libsql::Connection;
 
 use crate::backup::repo::BackupRepo;
+use crate::retention::repo::{self as retention_repo, RetentionProfile, RetentionRepo, RetentionRun};
 use crate::backup::{self, BackupObserver, BackupProfile, BackupRun, BackupStatus, DbResult, ToolPaths};
 use crate::cron::CronSchedule;
 use crate::executor::{self, RunObserver};
@@ -76,10 +77,19 @@ pub fn due_backups<'a>(profiles: &'a [BackupProfile], now: &DateTime<Local>) -> 
         .collect()
 }
 
+pub fn due_retention<'a>(profiles: &'a [RetentionProfile], now: &DateTime<Local>) -> Vec<&'a RetentionProfile> {
+    profiles
+        .iter()
+        .filter(|p| p.enabled)
+        .filter(|p| CronSchedule::parse(&p.cron_expression).map(|c| c.matches(now)).unwrap_or(false))
+        .collect()
+}
+
 /// Quem quer saber o que o agendador fez (janela, log do serviço).
 pub trait SchedulerHooks: RunObserver + BackupObserver {
     fn on_finished(&self, _entry: &HistoryEntry) {}
     fn on_backup_finished(&self, _run: &BackupRun) {}
+    fn on_retention_finished(&self, _run: &RetentionRun) {}
     fn on_ownership_change(&self, _owns: bool, _owner: Option<&Owner>) {}
 }
 
@@ -155,6 +165,20 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
                 match run_backup_and_record(&conn, &profile, &ToolPaths::default(), hooks.as_ref()).await {
                     Ok(run) => hooks.on_backup_finished(&run),
                     Err(e) => tracing::error!("falha ao registrar backup {}: {e}", profile.name),
+                }
+                guard.lock().unwrap().finish(&key);
+            });
+        }
+        for profile in due_retention(&RetentionRepo(&self.conn).list().await?, &now).into_iter().cloned() {
+            let key = format!("retention:{}", profile.id);
+            if !self.guard.lock().unwrap().try_start(&key, now) {
+                continue;
+            }
+            let (conn, hooks, guard) = (self.conn.clone(), self.hooks.clone(), self.guard.clone());
+            tokio::spawn(async move {
+                match retention_repo::run_and_record(&conn, &profile).await {
+                    Ok(run) => hooks.on_retention_finished(&run),
+                    Err(e) => tracing::error!("falha ao registrar retenção {}: {e}", profile.name),
                 }
                 guard.lock().unwrap().finish(&key);
             });
