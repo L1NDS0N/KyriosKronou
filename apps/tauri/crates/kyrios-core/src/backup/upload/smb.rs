@@ -58,7 +58,7 @@ mod wnet {
     }
 }
 
-fn connect(t: &UploadTarget, password: &str) -> Result<impl Sized, String> {
+pub(crate) fn connect(t: &UploadTarget, password: &str) -> Result<impl Sized + Send, String> {
     #[cfg(windows)]
     {
         let root = share_root(&t.path).ok_or("upload.smbPath")?;

@@ -6,13 +6,13 @@ use suppaftp::types::FileType;
 
 use super::{remote_dir, remote_join, Learned, UploadTarget};
 
-type Ftp = AsyncRustlsFtpStream;
+pub(crate) type Ftp = AsyncRustlsFtpStream;
 
 fn e(err: impl std::fmt::Display) -> String {
     err.to_string()
 }
 
-async fn connect(t: &UploadTarget, password: &str) -> Result<Ftp, String> {
+pub(crate) async fn connect(t: &UploadTarget, password: &str) -> Result<Ftp, String> {
     let addr = format!("{}:{}", t.host.trim(), t.port());
     let mut ftp = Ftp::connect(addr.as_str()).await.map_err(e)?;
     if t.tls {
@@ -34,7 +34,7 @@ async fn connect(t: &UploadTarget, password: &str) -> Result<Ftp, String> {
 }
 
 /// Entra na pasta remota criando o que faltar (equivalente a `mkdir -p`).
-async fn enter_dir(ftp: &mut Ftp, dir: &str) -> Result<(), String> {
+pub(crate) async fn enter_dir(ftp: &mut Ftp, dir: &str) -> Result<(), String> {
     if dir.is_empty() {
         return Ok(());
     }

@@ -93,6 +93,10 @@ export interface ImportReport {
   retentionImported?: number;
   retentionHistoryImported?: number;
   retentionDisabled?: string[];
+  syncsImported?: number;
+  syncHistoryImported?: number;
+  syncsDisabled?: string[];
+  syncsWatch?: string[];
   backupsImported: number;
   backupHistoryImported: number;
   backupsNssm: string[];
@@ -325,3 +329,81 @@ export interface RetentionAnalysis {
   folders: FolderAnalysis[];
   suggested: RetentionPolicy;
 }
+
+// ---- Sincronismo ----
+export type SyncEngine = 'local' | 'smb' | 'ftp' | 'sftp';
+export type SyncMode = 'incremental' | 'full';
+export type SyncStatus = 'success' | 'partial' | 'error' | 'busy';
+
+export interface SyncDestination {
+  engine: SyncEngine;
+  path: string;
+  host: string;
+  port: number | null;
+  user: string;
+  tls: boolean;
+  hostKey: string | null;
+}
+
+export interface SyncProfile {
+  id: string;
+  name: string;
+  description: string;
+  sourcePath: string;
+  dest: SyncDestination;
+  hasPassword: boolean;
+  mode: SyncMode;
+  mirror: boolean;
+  excludes: string[];
+  retention: RetentionPolicy;
+  cronExpression: string;
+  triggerTaskId: string | null;
+  triggerOnFailure: boolean;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastRun: string | null;
+  lastStatus: SyncStatus | null;
+}
+
+export type SyncInput = Omit<SyncProfile, 'id' | 'hasPassword' | 'createdAt' | 'updatedAt' | 'lastRun' | 'lastStatus'> & {
+  /** undefined = manter a salva; '' = apagar. */
+  password?: string;
+};
+
+export interface SyncRun {
+  id: string;
+  profileId: string;
+  profileName: string;
+  dest: string;
+  startedAt: string;
+  durationMs: number;
+  trigger: 'schedule' | 'manual' | 'task';
+  status: SyncStatus;
+  copied: number;
+  copiedBytes: number;
+  deleted: number;
+  skipped: number;
+  totalSource: number;
+  failed: { rel: string; message: string }[];
+  failedTruncated: boolean;
+  retentionDeleted: number;
+  retentionFreed: number;
+  retentionError: string | null;
+  error: string | null;
+}
+
+export interface SyncPreview {
+  plan: {
+    copy: { rel: string; reason: 'new' | 'changed' | 'full'; size: number; mtimeMs: number }[];
+    delete: { rel: string; size: number; mtimeMs: number }[];
+    skipped: number;
+    totalSource: number;
+    totalBytes: number;
+    copyBytes: number;
+  };
+  retention: Verdict[];
+  retentionBytes: number;
+}
+
+export interface SyncProgressEvent { profileId: string; done: number; total: number; rel: string }

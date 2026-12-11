@@ -15,7 +15,7 @@ fn e(err: impl std::fmt::Display) -> String {
 /// Confere a chave do servidor contra a fixada. Sem chave fixada aceita e
 /// anota (confiança no primeiro uso): é o que o operador já fazia ao aceitar
 /// o servidor no Electron, só que agora uma troca posterior é detectada.
-struct Checker {
+pub struct Checker {
     pinned: Option<String>,
     seen: Arc<Mutex<Option<String>>>,
 }
@@ -33,7 +33,7 @@ impl client::Handler for Checker {
     }
 }
 
-async fn connect(t: &UploadTarget, password: &str) -> Result<(SftpSession, client::Handle<Checker>, Learned), String> {
+pub(crate) async fn connect(t: &UploadTarget, password: &str) -> Result<(SftpSession, client::Handle<Checker>, Learned), String> {
     let seen = Arc::new(Mutex::new(None));
     let checker = Checker { pinned: t.host_key.clone().filter(|k| !k.is_empty()), seen: seen.clone() };
     let cfg = Arc::new(client::Config { inactivity_timeout: Some(std::time::Duration::from_secs(120)), ..Default::default() });
@@ -61,7 +61,7 @@ async fn connect(t: &UploadTarget, password: &str) -> Result<(SftpSession, clien
     Ok((sftp, session, learned))
 }
 
-async fn ensure_dir(sftp: &SftpSession, dir: &str) -> Result<(), String> {
+pub(crate) async fn ensure_dir(sftp: &SftpSession, dir: &str) -> Result<(), String> {
     let mut cur = String::new();
     for part in dir.split('/').filter(|p| !p.is_empty()) {
         cur = format!("{cur}/{part}");

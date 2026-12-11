@@ -27,7 +27,11 @@ impl BackupObserver for ServiceHooks {
         tracing::info!(profile = %p.name, database, "backup em andamento");
     }
 }
+impl kyrios_core::sync::run::SyncObserver for ServiceHooks {}
 impl SchedulerHooks for ServiceHooks {
+    fn on_sync_finished(&self, r: &kyrios_core::sync::SyncRun) {
+        tracing::info!(profile = %r.profile_name, dest = %r.dest, trigger = %r.trigger, status = %r.status, copied = r.copied, deleted = r.deleted, failed = r.failed.len(), error = ?r.error, "sincronismo concluído");
+    }
     fn on_backup_finished(&self, r: &BackupRun) {
         tracing::info!(profile = %r.profile_name, status = r.status.as_str(), ms = r.duration_ms, bytes = r.total_size, "backup concluído");
     }

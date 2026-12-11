@@ -59,6 +59,18 @@ pub struct ImportReport {
     /// em vez de apagar arquivos com uma interpretação diferente da de antes.
     #[serde(default)]
     pub retention_disabled: Vec<String>,
+    #[serde(default)]
+    pub syncs_imported: u32,
+    #[serde(default)]
+    pub sync_history_imported: u32,
+    /// Perfis que esta versão recusa (caminho inexistente nesta máquina,
+    /// destino dentro da origem, cron inválido...): entram desativados.
+    #[serde(default)]
+    pub syncs_disabled: Vec<String>,
+    /// Perfis que reagiam a mudanças na pasta (watcher): por ora rodam só
+    /// pelo cron, pela tarefa ou manualmente.
+    #[serde(default)]
+    pub syncs_watch: Vec<String>,
 }
 
 impl ImportReport {
@@ -108,10 +120,6 @@ fn read_array<T: for<'de> Deserialize<'de>>(path: &Path) -> Vec<T> {
     items.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect()
 }
 
-fn count_array(path: &Path) -> u32 {
-    read_array::<serde_json::Value>(path).len() as u32
-}
-
 fn parse_time(s: Option<&str>) -> DateTime<Utc> {
     s.and_then(|s| DateTime::parse_from_rfc3339(s).ok()).map(|d| d.with_timezone(&Utc)).unwrap_or_else(Utc::now)
 }
@@ -146,7 +154,6 @@ pub async fn import_once(conn: &Connection, config_dir: &Path) -> Result<Option<
     }
 
     let mut rep = ImportReport {
-        pending_sync_profiles: count_array(&config_dir.join("sync-profiles.json")),
         ..Default::default()
     };
 
@@ -226,6 +233,7 @@ pub async fn import_once(conn: &Connection, config_dir: &Path) -> Result<Option<
 
     import_backups(&tx, config_dir, &mut rep).await?;
     import_retention(&tx, config_dir, &mut rep).await?;
+    import_syncs(&tx, config_dir, &mut rep).await?;
 
     tx.execute("INSERT INTO app_meta (key, value) VALUES (?1, ?2)", params![MARKER, serde_json::to_string(&rep)?]).await?;
     tx.commit().await?;
@@ -471,6 +479,170 @@ async fn import_retention(tx: &libsql::Transaction, config_dir: &Path, rep: &mut
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct LegacySync {
+    id: Option<String>,
+    name: Option<String>,
+    description: Option<String>,
+    source_path: Option<String>,
+    engine: Option<String>,
+    dest_path: Option<String>,
+    host: Option<String>,
+    #[serde(default, deserialize_with = "port_any")]
+    port: Option<u16>,
+    user: Option<String>,
+    password: Option<String>,
+    mode: Option<String>,
+    mirror: Option<bool>,
+    #[serde(default)]
+    excludes: Vec<String>,
+    #[serde(default)]
+    retention: serde_json::Value,
+    cron_expression: Option<String>,
+    enabled: Option<bool>,
+    watch_enabled: Option<bool>,
+    trigger_task_id: Option<String>,
+    trigger_on_failure: Option<bool>,
+    created_at: Option<String>,
+    last_run: Option<String>,
+    last_status: Option<String>,
+}
+
+/// O Electron gravava a porta como número ou como texto do formulário.
+fn port_any<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<u16>, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::Number(n) => n.as_u64().and_then(|n| u16::try_from(n).ok()),
+        serde_json::Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct LegacySyncHistory {
+    id: Option<String>,
+    profile_id: Option<String>,
+    profile_name: Option<String>,
+    timestamp: Option<String>,
+    status: Option<String>,
+    duration: Option<String>,
+    copied: Option<usize>,
+    deleted: Option<usize>,
+    total_source: Option<usize>,
+    message: Option<String>,
+    retention_deleted: Option<usize>,
+}
+
+async fn import_syncs(tx: &libsql::Transaction, config_dir: &Path, rep: &mut ImportReport) -> Result<()> {
+    use crate::sync::repo::check_paths;
+    use crate::sync::{Destination, EngineKind, Mode, SyncProfile, SyncRun};
+
+    let mut names = std::collections::HashMap::new();
+    for l in read_array::<LegacySync>(&config_dir.join("sync-profiles.json")) {
+        let (Some(name), Some(source)) = (l.name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()), l.source_path.filter(|p| !p.trim().is_empty())) else {
+            rep.pending_sync_profiles += 1;
+            continue;
+        };
+        let engine = EngineKind::parse(l.engine.as_deref().unwrap_or("local"));
+        let dest = Destination {
+            engine,
+            path: l.dest_path.unwrap_or_default().trim().into(),
+            host: if engine.is_fs() { String::new() } else { l.host.unwrap_or_default().trim().into() },
+            port: l.port.filter(|_| !engine.is_fs()),
+            user: l.user.unwrap_or_default().trim().into(),
+            // O FTP do Electron era sempre sem TLS; continua assim até a
+            // pessoa ligar o FTPS na tela.
+            tls: false,
+            host_key: None,
+        };
+        let retention = convert_policy(&l.retention).unwrap_or_default();
+        let raw_cron = l.cron_expression.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+        let source = source.trim().to_string();
+        let valid = crate::retention::fs::validate_folder(&source).is_ok()
+            && check_paths(&source, &dest).is_ok()
+            && (raw_cron.is_empty() || CronSchedule::parse(&raw_cron).is_ok())
+            && (!retention.enabled || crate::retention::policy::compile(&retention).is_ok());
+        let mut enabled = l.enabled.unwrap_or(true);
+        if !valid {
+            rep.syncs_disabled.push(name.clone());
+            enabled = false;
+        }
+        if l.watch_enabled == Some(true) {
+            rep.syncs_watch.push(name.clone());
+        }
+        let password = match l.password.filter(|p| !p.is_empty()) {
+            Some(p) => crate::secrets::protect(&p)?,
+            None => String::new(),
+        };
+        let created = parse_time(l.created_at.as_deref());
+        let p = SyncProfile {
+            id: l.id.filter(|s| !s.is_empty()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            name: name.clone(),
+            description: l.description.unwrap_or_default(),
+            source_path: source,
+            dest,
+            has_password: !password.is_empty(),
+            password,
+            mode: if l.mode.as_deref() == Some("full") { Mode::Full } else { Mode::Incremental },
+            mirror: l.mirror.unwrap_or(true),
+            excludes: l.excludes.into_iter().map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).collect(),
+            retention,
+            cron_expression: raw_cron,
+            trigger_task_id: l.trigger_task_id.filter(|t| !t.is_empty()),
+            trigger_on_failure: l.trigger_on_failure.unwrap_or(false),
+            enabled,
+            created_at: created,
+            updated_at: created,
+            last_run: l.last_run.as_deref().map(|t| parse_time(Some(t))),
+            last_status: l.last_status.as_deref().map(|s| legacy_retention_status(Some(s))),
+        };
+        let n = tx
+            .execute(
+                "INSERT OR IGNORE INTO sync_profiles (id, name, enabled, cron_expression, trigger_task_id, data, password, last_run, last_status) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                params![p.id.clone(), p.name.clone(), p.enabled as i64, p.cron_expression.clone(), p.trigger_task_id.clone(), serde_json::to_string(&p)?, p.password.clone(), p.last_run.map(|d| d.to_rfc3339()), p.last_status.clone()],
+            )
+            .await?;
+        rep.syncs_imported += n as u32;
+        names.insert(p.id.clone(), p.dest.label());
+    }
+
+    for h in read_array::<LegacySyncHistory>(&config_dir.join("sync-history.json")).into_iter().take(crate::sync::repo::HISTORY_KEEP as usize) {
+        let profile_id = h.profile_id.unwrap_or_default();
+        let status = legacy_retention_status(h.status.as_deref());
+        let run = SyncRun {
+            id: h.id.filter(|s| !s.is_empty()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            dest: names.get(&profile_id).cloned().unwrap_or_default(),
+            profile_id,
+            profile_name: h.profile_name.unwrap_or_default(),
+            started_at: parse_time(h.timestamp.as_deref()),
+            // "12.3s" no Electron.
+            duration_ms: h.duration.as_deref().and_then(|d| d.trim_end_matches('s').parse::<f64>().ok()).map_or(0, |s| (s * 1000.0) as u64),
+            trigger: "schedule".into(),
+            error: (status == "error").then(|| h.message.clone().unwrap_or_default()).filter(|m| !m.is_empty()),
+            status,
+            copied: h.copied.unwrap_or(0),
+            copied_bytes: 0,
+            deleted: h.deleted.unwrap_or(0),
+            skipped: 0,
+            total_source: h.total_source.unwrap_or(0),
+            failed: vec![],
+            failed_truncated: false,
+            retention_deleted: h.retention_deleted.unwrap_or(0),
+            retention_freed: 0,
+            retention_error: None,
+        };
+        let n = tx
+            .execute(
+                "INSERT OR IGNORE INTO sync_history (id, profile_id, profile_name, started_at, status, data) VALUES (?1,?2,?3,?4,?5,?6)",
+                params![run.id.clone(), run.profile_id.clone(), run.profile_name.clone(), run.started_at.to_rfc3339(), run.status.clone(), serde_json::to_string(&run)?],
+            )
+            .await?;
+        rep.sync_history_imported += n as u32;
+    }
+    Ok(())
+}
+
 async fn import_backups(tx: &libsql::Transaction, config_dir: &Path, rep: &mut ImportReport) -> Result<()> {
     use crate::backup::{BackupProfile, BackupRun, BackupStatus, Compression, DbResult, Engine, SqlServerFormat, ALL_DATABASES, DEFAULT_NAMING, DEFAULT_TIMEOUT_SECS as BK_TIMEOUT};
 
@@ -631,7 +803,7 @@ mod tests {
         assert_eq!(rep.history_imported, 2);
         assert_eq!(rep.tasks_nssm, vec!["Serviço NSSM"]);
         assert_eq!(rep.tasks_invalid_cron, vec!["Cron estranho"]);
-        assert_eq!((rep.pending_backup_profiles, rep.pending_sync_profiles, rep.pending_retention_profiles), (1, 1, 0));
+        assert_eq!((rep.pending_backup_profiles, rep.pending_sync_profiles, rep.pending_retention_profiles), (1, 1, 0), "sincronismo sem nome/origem fica pendente");
         assert_eq!((rep.backups_imported, rep.backup_history_imported), (3, 1));
         assert_eq!(rep.backups_nssm, vec!["Via NSSM"]);
         assert_eq!(rep.backups_with_uploads, vec!["ERP"]);
@@ -703,6 +875,38 @@ mod tests {
         assert!(!repo.get("r2").await.unwrap().enabled, "política sem critério não pode rodar");
         let h = repo.history(10).await.unwrap();
         assert_eq!((h[0].status.as_str(), h[0].deleted, h[0].freed, h[0].planned), ("partial", 3, 900, 4));
+    }
+
+    #[tokio::test]
+    async fn importa_sincronismos_do_electron() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let (s, d) = (src.path().display().to_string().replace('\\', "/"), dst.path().display().to_string().replace('\\', "/"));
+        let profiles = format!(r#"[
+          {{"Id":"s1","Name":"Docs","SourcePath":"{s}","Engine":"local","DestPath":"{d}","Mode":"incremental","Mirror":true,
+            "Excludes":["*.tmp"," "],"CronExpression":"0  1 * * *","Enabled":true,"WatchEnabled":true,"TriggerTaskId":"t1",
+            "Retention":{{"Enabled":true,"ByAge":true,"KeepDays":10,"DateSource":"names","FileExtensions":[".zip"],"Extensions":[".zip"]}}}},
+          {{"Id":"s2","Name":"FTP","SourcePath":"{s}","Engine":"ftp","DestPath":"/bk","Host":"ftp.local","Port":"2121","User":"u","Password":"Fé"}},
+          {{"Id":"s3","Name":"Dentro","SourcePath":"{s}","Engine":"local","DestPath":"{s}/sub"}}
+        ]"#);
+        let history = r#"[{"Id":"h1","ProfileId":"s1","ProfileName":"Docs","Timestamp":"2026-01-01T01:00:00Z","Status":"Success","Duration":"2.5s","Copied":3,"Deleted":1,"TotalSource":9}]"#;
+        let (dir, db) = setup(&[("sync-profiles.json", &profiles), ("sync-history.json", history)]).await;
+        let rep = import_once(db.conn(), &dir.path().join("config")).await.unwrap().unwrap();
+        assert_eq!((rep.syncs_imported, rep.sync_history_imported, rep.pending_sync_profiles), (3, 1, 0));
+        assert_eq!(rep.syncs_disabled, vec!["Dentro"]);
+        assert_eq!(rep.syncs_watch, vec!["Docs"]);
+        let repo = crate::sync::SyncRepo(db.conn());
+        let p = repo.get("s1").await.unwrap();
+        assert!(p.enabled && p.mirror);
+        assert_eq!((p.cron_expression.as_str(), p.excludes.clone(), p.trigger_task_id.as_deref()), ("0 1 * * *", vec!["*.tmp".to_string()], Some("t1")));
+        assert_eq!((p.retention.keep_days, p.retention.extensions.clone()), (10, Some(vec![".zip".to_string()])));
+        let f = repo.get("s2").await.unwrap();
+        assert_eq!((f.dest.engine, f.dest.port, f.dest.host.as_str()), (crate::sync::EngineKind::Ftp, Some(2121), "ftp.local"));
+        assert_eq!(crate::secrets::unprotect(&f.password).unwrap(), "Fé");
+        assert!(!serde_json::to_string(&f).unwrap().contains("Fé"));
+        assert!(!repo.get("s3").await.unwrap().enabled, "destino dentro da origem nunca roda");
+        let h = repo.history(5).await.unwrap();
+        assert_eq!((h[0].status.as_str(), h[0].duration_ms, h[0].copied, h[0].dest.as_str()), ("success", 2500, 3, d.as_str()));
     }
 
     #[tokio::test]

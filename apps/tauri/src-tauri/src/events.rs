@@ -14,6 +14,8 @@ pub const OWNERSHIP: &str = "scheduler://ownership";
 pub const BACKUP_STEP: &str = "backup://step";
 pub const BACKUP_FINISHED: &str = "backup://finished";
 pub const RETENTION_FINISHED: &str = "retention://finished";
+pub const SYNC_FINISHED: &str = "sync://finished";
+pub const SYNC_PROGRESS: &str = "sync://progress";
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -44,7 +46,25 @@ impl BackupObserver for WindowHooks {
     }
 }
 
+#[derive(serde::Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct SyncProgress<'a> {
+    profile_id: &'a str,
+    done: usize,
+    total: usize,
+    rel: &'a str,
+}
+
+impl kyrios_core::sync::run::SyncObserver for WindowHooks {
+    fn progress(&self, p: &kyrios_core::sync::SyncProfile, done: usize, total: usize, rel: &str) {
+        let _ = self.0.emit(SYNC_PROGRESS, SyncProgress { profile_id: &p.id, done, total, rel });
+    }
+}
+
 impl SchedulerHooks for WindowHooks {
+    fn on_sync_finished(&self, run: &kyrios_core::sync::SyncRun) {
+        let _ = self.0.emit(SYNC_FINISHED, run);
+    }
     fn on_backup_finished(&self, run: &BackupRun) {
         let _ = self.0.emit(BACKUP_FINISHED, run);
     }

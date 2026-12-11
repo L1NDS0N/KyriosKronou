@@ -20,7 +20,8 @@ use serde::Serialize;
 use super::dates::{calendar_day, iso, parse_date_from_name, Day, DAY_MS};
 use super::policy::{Compiled, DateSource, Period, Rule};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FileEntry {
     /// Relativo à pasta da política, com `/`.
     pub rel: String,

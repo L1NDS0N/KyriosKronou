@@ -95,14 +95,13 @@ Decisão: **o instalador novo sobrescreve a instalação antiga.** Como
 | Perfis e histórico de backup são importados; a senha, que estava em claro no JSON, entra cifrada (DPAPI da máquina). Perfis NSSM entram desativados | `legacy.rs` |
 | Destinos de upload (FTP/SFTP/SMB) são importados com senha cifrada; SFTP fixa a chave do servidor na 1ª conexão; FTP continua sem TLS como era (o Painel sugere ligar o FTPS) | `legacy.rs` |
 | Perfis e histórico de retenção são importados (política PascalCase → camelCase); política ou cron recusados entram desativados, nunca com outra interpretação | `legacy.rs` |
-| Perfis de sincronismo são contados e o Painel avisa que ainda não rodam | `LegacyNotice.tsx` |
+| Perfis e histórico de sincronismo são importados com senha cifrada; configuração recusada (pasta inexistente, destino dentro da origem…) entra desativada; FTP continua sem TLS como era | `legacy.rs` |
+| Sincronismos com "vigiar a pasta" passam a rodar só por agenda/tarefa/manual (o Painel avisa) | `LegacyNotice.tsx` |
 
 Versão `2.0.0`: substitui o 1.x; um número menor apareceria como downgrade.
 
-> ⚠️ Enquanto o Sincronismo não for portado, **publicar este
-> instalador para quem usa esses recursos faz eles pararem de rodar** (os perfis ficam
-> salvos, mas nada os executa). O aviso no Painel existe para isso não passar calado,
-> mas a liberação ampla deveria esperar a paridade.
+> ⚠️ Ainda sem paridade: a tela **Rede** (Syncthing) e o "vigiar a pasta" do Sincronismo.
+> Quem depende deles deveria esperar antes de receber este instalador.
 
 ## Backups
 
@@ -154,6 +153,28 @@ mesmos cenários de teste (incluindo o incidente das 180+17 cópias sobrevivente
   ou trava com mais de 6 h libera. Concorrente vira execução `busy`, sem tocar em nada.
 - "Aplicar agora" mostra a prévia (quantos arquivos, quantos bytes) e pede confirmação.
 
+## Sincronismo
+
+`crates/kyrios-core/src/sync/` porta `syncManager.js`, `filePlanner.js` e `sync/engines/*`.
+
+- Destinos: pasta local, pasta de rede (autenticada por `WNetAddConnection2W`), FTP/FTPS e
+  SFTP com chave fixada, reaproveitando a conexão dos uploads de backup.
+- **Uma conexão por execução** (o Electron abria uma por arquivo).
+- O planejador compara com a listagem real do destino. No Electron ele lia o destino pelo
+  disco local, então para FTP/SFTP o incremental copiava tudo sempre e o espelho nunca apagava.
+- Recusas que evitam destruição: destino dentro da origem, origem dentro do destino (o espelho
+  apagaria a origem), raiz de disco/compartilhamento como destino, e **espelho com origem
+  vazia** (disco desmontado não pode esvaziar o destino).
+- Cópia via arquivo temporário + renomear, conferindo tamanho; data da origem preservada.
+- Limpeza opcional do destino depois da cópia, com a política da tela de Retenção.
+- Agenda por cron e/ou "ao fim da tarefa" (só se ela deu certo, salvo opção contrária).
+- "Sincronizar agora" pergunta antes só quando a execução vai apagar algo no destino.
+- Ainda não portado: "vigiar a pasta" (watcher). Perfis importados com ele ligado rodam pela
+  agenda/tarefa e o Painel avisa.
+
+Destinos remotos contra servidores reais: `crates/kyrios-core/tests/sync_real.rs` (mesmas
+variáveis de `uploads_real.rs`).
+
 ## Turso no lugar do SQLite?
 
 **Sim, via libSQL** — e sem perder desempenho em escrita recorrente, desde que o banco
@@ -181,11 +202,13 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Backups: MySQL/MariaDB (`--defaults-file` UTF-8, testado contra MariaDB real com senha não-ASCII), SQL Server `.bak` (TDS nativo) e `.bacpac` (SqlPackage), `.zip` nativo / `.7z`, agendamento, histórico, senha cifrada
 - [x] Uploads de backup: FTP/FTPS, SFTP (chave fixada) e pasta de rede, sem senha em linha de comando (testados contra servidores reais)
 - [x] Retenção: políticas, análise da pasta com sugestão, prévia, agenda, histórico
-- [ ] Sincronismo (Syncthing), Rede
+- [x] Sincronismo: local, rede, FTP/FTPS, SFTP; incremental/completo, espelho, exclusões, limpeza do destino, agenda e gatilho por tarefa, simulação
+- [ ] Sincronismo: vigiar a pasta
+- [ ] Rede (Syncthing)
 - [ ] Serviços Windows / NSSM, Logs, Configurações, bandeja, atualização automática
 - [ ] Painel web (login GitHub Device Flow, allowlist, auditoria)
 - [x] Substituir o Electron no instalador e importar tarefas/histórico (JSON → libSQL)
 - [x] Importar perfis e histórico de backup
 - [x] Importar perfis e histórico de retenção
-- [ ] Importar perfis de sincronismo (junto com a tela)
+- [x] Importar perfis e histórico de sincronismo
 - [ ] Limpeza de RAM por tempo/consumo — [issue #7](https://github.com/L1NDS0N/KyriosKronou/issues/7)

@@ -12,6 +12,8 @@ use chrono::{DateTime, Local, Timelike};
 use libsql::Connection;
 
 use crate::backup::repo::BackupRepo;
+use crate::sync::run::SyncObserver;
+use crate::sync::{SyncProfile, SyncRepo, SyncRun};
 use crate::retention::repo::{self as retention_repo, RetentionProfile, RetentionRepo, RetentionRun};
 use crate::backup::{self, BackupObserver, BackupProfile, BackupRun, BackupStatus, DbResult, ToolPaths};
 use crate::cron::CronSchedule;
@@ -85,11 +87,30 @@ pub fn due_retention<'a>(profiles: &'a [RetentionProfile], now: &DateTime<Local>
         .collect()
 }
 
+/// Sem cron = só por tarefa ou manual.
+pub fn due_syncs<'a>(profiles: &'a [SyncProfile], now: &DateTime<Local>) -> Vec<&'a SyncProfile> {
+    profiles
+        .iter()
+        .filter(|p| p.enabled && !p.cron_expression.is_empty())
+        .filter(|p| CronSchedule::parse(&p.cron_expression).map(|c| c.matches(now)).unwrap_or(false))
+        .collect()
+}
+
+/// Roda os sincronismos presos à tarefa e avisa cada um. Erro de banco só
+/// vai para o log: a tarefa em si já foi registrada.
+pub async fn run_task_syncs<H: SchedulerHooks>(conn: &Connection, entry: &HistoryEntry, hooks: &H) {
+    match crate::sync::run::after_task(conn, entry, hooks).await {
+        Ok(runs) => runs.iter().for_each(|r| hooks.on_sync_finished(r)),
+        Err(e) => tracing::error!("sincronismo após {}: {e}", entry.task_name),
+    }
+}
+
 /// Quem quer saber o que o agendador fez (janela, log do serviço).
-pub trait SchedulerHooks: RunObserver + BackupObserver {
+pub trait SchedulerHooks: RunObserver + BackupObserver + SyncObserver {
     fn on_finished(&self, _entry: &HistoryEntry) {}
     fn on_backup_finished(&self, _run: &BackupRun) {}
     fn on_retention_finished(&self, _run: &RetentionRun) {}
+    fn on_sync_finished(&self, _run: &SyncRun) {}
     fn on_ownership_change(&self, _owns: bool, _owner: Option<&Owner>) {}
 }
 
@@ -149,7 +170,10 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
             let (conn, hooks, guard) = (self.conn.clone(), self.hooks.clone(), self.guard.clone());
             tokio::spawn(async move {
                 match run_and_record(&conn, &task, hooks.as_ref()).await {
-                    Ok(entry) => hooks.on_finished(&entry),
+                    Ok(entry) => {
+                        hooks.on_finished(&entry);
+                        run_task_syncs(&conn, &entry, hooks.as_ref()).await;
+                    }
                     Err(e) => tracing::error!("falha ao registrar {}: {e}", task.name),
                 }
                 guard.lock().unwrap().finish(&task.id);
@@ -179,6 +203,20 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
                 match retention_repo::run_and_record(&conn, &profile).await {
                     Ok(run) => hooks.on_retention_finished(&run),
                     Err(e) => tracing::error!("falha ao registrar retenção {}: {e}", profile.name),
+                }
+                guard.lock().unwrap().finish(&key);
+            });
+        }
+        for profile in due_syncs(&SyncRepo(&self.conn).list().await?, &now).into_iter().cloned() {
+            let key = format!("sync:{}", profile.id);
+            if !self.guard.lock().unwrap().try_start(&key, now) {
+                continue;
+            }
+            let (conn, hooks, guard) = (self.conn.clone(), self.hooks.clone(), self.guard.clone());
+            tokio::spawn(async move {
+                match crate::sync::run::run_and_record(&conn, &profile, "schedule", hooks.as_ref()).await {
+                    Ok(run) => hooks.on_sync_finished(&run),
+                    Err(e) => tracing::error!("falha ao registrar sincronismo {}: {e}", profile.name),
                 }
                 guard.lock().unwrap().finish(&key);
             });
@@ -258,6 +296,7 @@ mod tests {
     struct Quiet;
     impl RunObserver for Quiet {}
     impl crate::backup::BackupObserver for Quiet {}
+    impl crate::sync::run::SyncObserver for Quiet {}
     impl SchedulerHooks for Quiet {}
 
     #[tokio::test]

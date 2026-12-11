@@ -17,5 +17,6 @@ pub mod paths;
 pub mod repo;
 pub mod retention;
 pub mod scheduler;
+pub mod sync;
 
 pub use error::{Error, Result};

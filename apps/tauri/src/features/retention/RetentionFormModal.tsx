@@ -1,19 +1,15 @@
 import { useState, type FormEvent } from 'react';
 import { Eye, Pencil, ScanSearch, Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
-import type { DateSource, RetentionInput, RetentionPlan, RetentionPolicy, RetentionProfile } from '../../api/types';
-import { Button, Callout, Field, Input, Modal, Select, Textarea, Toggle } from '../../components/ui';
+import type { RetentionInput, RetentionPlan, RetentionPolicy, RetentionProfile } from '../../api/types';
+import { Button, Callout, Field, Input, Modal, Textarea, Toggle } from '../../components/ui';
 import { useI18n } from '../../i18n';
 import { errorText, formatBytes } from '../../lib/format';
 import { CronField } from '../tasks/CronField';
 import { PlanView } from './PlanView';
+import { NEW_POLICY, PolicyFields, withExtensions } from './PolicyFields';
 
-/** Perfil novo começa conservador: só idade, e sempre 3 cópias de reserva. */
-export const NEW_POLICY: RetentionPolicy = {
-  enabled: true, dateSource: 'metadata', datePattern: '', extensions: null,
-  byAge: true, keepDays: 30, byCount: false, keepCount: 10, bySize: false, freeGb: 0,
-  byWeekly: false, weeklyKeepWeeks: 8, byBiweekly: false, biweeklyKeepPeriods: 12, byMonthly: false, monthlyKeepMonths: 12, minKeep: 3,
-};
+export { NEW_POLICY };
 
 type Form = RetentionInput & { extText: string };
 
@@ -24,20 +20,7 @@ function toForm(p?: RetentionProfile): Form {
   return { ...base, extText: (base.policy.extensions ?? []).join(', ') };
 }
 
-/** `[]` quer dizer "todos os formatos" no backend; campo em branco com o
- *  interruptor desligado volta ao padrão (null), nunca a `[]` sem querer. */
-export function toPolicy(f: Form): RetentionPolicy {
-  if (f.policy.extensions !== null && f.policy.extensions.length === 0) return f.policy;
-  const list = f.extText.split(/[,\s;]+/).map((e) => e.trim()).filter(Boolean);
-  return { ...f.policy, extensions: list.length ? list : null };
-}
-
-type NumKey = 'keepDays' | 'keepCount' | 'freeGb' | 'weeklyKeepWeeks' | 'biweeklyKeepPeriods' | 'monthlyKeepMonths';
-type FlagKey = 'byAge' | 'byCount' | 'bySize' | 'byWeekly' | 'byBiweekly' | 'byMonthly';
-const RULES: [FlagKey, NumKey][] = [
-  ['byAge', 'keepDays'], ['byCount', 'keepCount'], ['bySize', 'freeGb'],
-  ['byWeekly', 'weeklyKeepWeeks'], ['byBiweekly', 'biweeklyKeepPeriods'], ['byMonthly', 'monthlyKeepMonths'],
-];
+export const toPolicy = (f: Form): RetentionPolicy => withExtensions(f.policy, f.extText);
 
 export function RetentionFormModal({ profile, onClose, onSaved }: { profile?: RetentionProfile; onClose(): void; onSaved(): void }) {
   const { t } = useI18n();
@@ -49,7 +32,6 @@ export function RetentionFormModal({ profile, onClose, onSaved }: { profile?: Re
   const [plan, setPlan] = useState<RetentionPlan | null>(null);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
   const setP = <K extends keyof RetentionPolicy>(k: K, v: RetentionPolicy[K]) => { setPlan(null); setForm((f) => ({ ...f, policy: { ...f.policy, [k]: v } })); };
-  const allFormats = form.policy.extensions !== null && form.policy.extensions.length === 0;
 
   async function probe(kind: 'analyze' | 'preview') {
     setBusy(true); setError(null); setNote(null); setPlan(null);
@@ -86,8 +68,6 @@ export function RetentionFormModal({ profile, onClose, onSaved }: { profile?: Re
     }
   }
 
-  const sourceOptions = (['metadata', 'names'] as const).map((v) => ({ value: v, label: t(`retention.dateSources.${v}`) }));
-
   return (
     <Modal
       title={profile ? t('retention.editTitle') : t('retention.new')}
@@ -114,39 +94,7 @@ export function RetentionFormModal({ profile, onClose, onSaved }: { profile?: Re
         {plan && <PlanView plan={plan} />}
 
         <h4 className="form-section">{t('retention.sectionPolicy')}</h4>
-        <Field label={t('retention.policyEnabled')} hint={t('retention.policyEnabledHint')}>
-          {() => <Toggle label={t('retention.policyEnabled')} checked={form.policy.enabled} onChange={(v) => setP('enabled', v)} />}
-        </Field>
-        <div className="form-row">
-          <Field label={t('retention.dateSource')}>{(id) => <Select id={id} value={form.policy.dateSource} options={sourceOptions} onChange={(v: DateSource) => setP('dateSource', v)} />}</Field>
-          <Field label={t('retention.minKeep')} hint={t('retention.minKeepHint')}>
-            {(id, d) => <Input id={id} aria-describedby={d} type="number" min={0} value={form.policy.minKeep} onChange={(e) => setP('minKeep', Number(e.target.value))} />}
-          </Field>
-        </div>
-        {form.policy.dateSource === 'names' && (
-          <Field label={t('retention.datePattern')} hint={t('retention.datePatternHint')}>
-            {(id, d) => <Input id={id} aria-describedby={d} className="input mono" value={form.policy.datePattern} onChange={(e) => setP('datePattern', e.target.value)} />}
-          </Field>
-        )}
-        <Field label={t('retention.allFormats')}>
-          {() => <Toggle label={t('retention.allFormats')} checked={allFormats} onChange={(v) => setP('extensions', v ? [] : null)} />}
-        </Field>
-        {!allFormats && (
-          <Field label={t('retention.extensions')} hint={t('retention.extensionsHint')}>
-            {(id, d) => <Input id={id} aria-describedby={d} className="input mono" placeholder=".7z, .zip" value={form.extText} onChange={(e) => { setPlan(null); set('extText', e.target.value); }} />}
-          </Field>
-        )}
-        {RULES.map(([flag, num]) => (
-          <div className="form-row" key={flag}>
-            <Field label={t(`retention.${flag}`)}>{() => <Toggle label={t(`retention.${flag}`)} checked={form.policy[flag]} onChange={(v) => setP(flag, v)} />}</Field>
-            {form.policy[flag] && (
-              <Field label={t(`retention.${num}`)}>
-                {(id) => <Input id={id} type="number" min={num === 'freeGb' ? 0 : 1} step={num === 'freeGb' ? 0.5 : 1} value={form.policy[num]} onChange={(e) => setP(num, Number(e.target.value))} />}
-              </Field>
-            )}
-          </div>
-        ))}
-
+        <PolicyFields policy={form.policy} extText={form.extText} onChange={setP} onExtText={(v) => { setPlan(null); set('extText', v); }} />
         <h4 className="form-section">{t('retention.sectionSchedule')}</h4>
         <CronField value={form.cronExpression} onChange={(v) => set('cronExpression', v)} />
         <Field label={t('retention.enabledLabel')}>{() => <Toggle label={t('retention.enabledLabel')} checked={form.enabled} onChange={(v) => set('enabled', v)} />}</Field>

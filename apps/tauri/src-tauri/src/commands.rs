@@ -44,6 +44,10 @@ pub async fn run_task_now(app: AppHandle, state: State<'_, AppState>, id: String
     let task = TaskRepo(conn).get(&id).await?;
     let entry = scheduler::run_and_record(conn, &task, &WindowHooks(app.clone())).await?;
     events::emit_finished(&app, &entry);
+    // Sincronismos presos à tarefa rodam em segundo plano: a resposta do
+    // "executar agora" não espera a cópia.
+    let (conn2, e2) = (conn.clone(), entry.clone());
+    tauri::async_runtime::spawn(async move { scheduler::run_task_syncs(&conn2, &e2, &WindowHooks(app)).await });
     Ok(entry)
 }
 
@@ -311,4 +315,66 @@ pub async fn analyze_retention_folder(folder: String, policy: Policy) -> Result<
 #[tauri::command]
 pub async fn retention_history(state: State<'_, AppState>, limit: Option<u32>) -> Result<Vec<RetentionRun>> {
     RetentionRepo(state.db.conn()).history(limit.unwrap_or(200).min(1000)).await
+}
+
+use kyrios_core::sync::{self as ksync, dest::Destination, run::SyncPreview, SyncInput, SyncProfile, SyncRepo, SyncRun};
+
+#[tauri::command]
+pub async fn list_sync_profiles(state: State<'_, AppState>) -> Result<Vec<SyncProfile>> {
+    SyncRepo(state.db.conn()).list().await
+}
+
+#[tauri::command]
+pub async fn create_sync_profile(state: State<'_, AppState>, input: SyncInput) -> Result<SyncProfile> {
+    SyncRepo(state.db.conn()).create(input).await
+}
+
+#[tauri::command]
+pub async fn update_sync_profile(state: State<'_, AppState>, id: String, input: SyncInput) -> Result<SyncProfile> {
+    SyncRepo(state.db.conn()).update(&id, input).await
+}
+
+#[tauri::command]
+pub async fn delete_sync_profile(state: State<'_, AppState>, id: String) -> Result<()> {
+    SyncRepo(state.db.conn()).delete(&id).await
+}
+
+#[tauri::command]
+pub async fn set_sync_enabled(state: State<'_, AppState>, id: String, enabled: bool) -> Result<SyncProfile> {
+    SyncRepo(state.db.conn()).set_enabled(&id, enabled).await
+}
+
+#[tauri::command]
+pub async fn run_sync_now(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<SyncRun> {
+    let conn = state.db.conn();
+    let profile = SyncRepo(conn).get(&id).await?;
+    let hooks = WindowHooks(app);
+    let run = ksync::run::run_and_record(conn, &profile, "manual", &hooks).await?;
+    kyrios_core::scheduler::SchedulerHooks::on_sync_finished(&hooks, &run);
+    Ok(run)
+}
+
+/// Simulação do perfil SALVO: a prévia descreve exatamente o que a próxima
+/// execução faria (o formulário salva antes de simular).
+#[tauri::command]
+pub async fn preview_sync(state: State<'_, AppState>, id: String) -> Result<SyncPreview> {
+    ksync::run::preview(&SyncRepo(state.db.conn()).get(&id).await?).await
+}
+
+#[tauri::command]
+pub async fn sync_history(state: State<'_, AppState>, limit: Option<u32>) -> Result<Vec<SyncRun>> {
+    SyncRepo(state.db.conn()).history(limit.unwrap_or(200).min(1000)).await
+}
+
+/// Testa o destino do formulário. Sem senha digitada usa a do perfil
+/// `profile_id` (a UI nunca recebe a senha salva).
+#[tauri::command]
+pub async fn test_sync_destination(state: State<'_, AppState>, dest: Destination, password: Option<String>, profile_id: Option<String>) -> Result<TargetTest> {
+    let pw = match (password, profile_id) {
+        (Some(p), _) => p,
+        (None, Some(id)) => kyrios_core::secrets::unprotect(&SyncRepo(state.db.conn()).get(&id).await?.password)?,
+        (None, None) => String::new(),
+    };
+    let (detail, learned) = ksync::dest::test(&dest, &pw).await.map_err(kyrios_core::Error::Sync)?;
+    Ok(TargetTest { detail, host_key: learned.host_key.or(dest.host_key) })
 }

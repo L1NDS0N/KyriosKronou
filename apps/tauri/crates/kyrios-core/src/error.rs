@@ -21,6 +21,11 @@ pub enum Error {
     /// Código de i18n da retenção (`retention.*`), às vezes com `|parâmetros`.
     #[error("{0}")]
     Retention(String),
+    #[error("perfil de sincronismo não encontrado: {0}")]
+    SyncProfileNotFound(String),
+    /// Código de i18n do sincronismo (`sync.*`, `retention.*`, `upload.*`).
+    #[error("{0}")]
+    Sync(String),
     #[error("dados inválidos: {0}")]
     Validation(String),
     #[error("banco de dados: {0}")]
@@ -41,6 +46,8 @@ impl Error {
             Error::BackupConnection(_) => "error.backupConnection",
             Error::RetentionProfileNotFound(_) => "error.retentionProfileNotFound",
             Error::Retention(_) => "error.retention",
+            Error::SyncProfileNotFound(_) => "error.syncProfileNotFound",
+            Error::Sync(_) => "error.sync",
             Error::Validation(_) => "error.validation",
             Error::Db(_) => "error.database",
             Error::Io(_) => "error.io",

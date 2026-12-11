@@ -1,5 +1,6 @@
 // Backend falso para `npm run dev` no navegador: permite iterar no visual sem
 // compilar Rust. Nunca é usado dentro do app Tauri.
+import type { SyncInput, SyncProfile, SyncRun } from './types';
 import type { RetentionInput, RetentionPolicy, RetentionProfile, RetentionRun } from './types';
 import type { BackupProfile, BackupProfileInput, BackupRun, CronPreview, HistoryEntry, ServiceStatus, Task, TaskInput } from './types';
 
@@ -49,6 +50,29 @@ function retentionFromInput(i: RetentionInput, old?: RetentionProfile): Retentio
   const p = i.policy;
   if (p.enabled && !(p.byAge || p.byCount || (p.bySize && p.freeGb > 0) || p.byWeekly || p.byBiweekly || p.byMonthly)) throw { code: 'error.retention', message: 'retention.noCriteria' };
   return { ...i, id: old?.id ?? crypto.randomUUID(), createdAt: old?.createdAt ?? iso(0), updatedAt: iso(0), lastRun: old?.lastRun ?? null, lastStatus: old?.lastStatus ?? null };
+}
+
+let syncs: SyncProfile[] = [
+  { id: 's1', name: 'Documentos → NAS', description: '', sourcePath: 'D:\\Documentos', dest: { engine: 'smb', path: '\\\\nas01\\docs', host: '', port: null, user: 'backup', tls: false, hostKey: null },
+    hasPassword: true, mode: 'incremental', mirror: true, excludes: ['*.tmp', 'node_modules'], retention: { ...DEFAULT_POLICY, enabled: false },
+    cronExpression: '0 */2 * * *', triggerTaskId: null, triggerOnFailure: false, enabled: true, createdAt: iso(-9999), updatedAt: iso(-9999), lastRun: iso(-80), lastStatus: 'success' },
+  { id: 's2', name: 'Artefatos do build', description: '', sourcePath: 'C:\\Build\\out', dest: { engine: 'sftp', path: '/srv/artefatos', host: 'deploy01', port: 22, user: 'ci', tls: false, hostKey: 'SHA256:8diCqHalbGeoTKEe5LGvcB7b5X65KbEm1TKPsz5THa0' },
+    hasPassword: true, mode: 'incremental', mirror: false, excludes: [], retention: { ...DEFAULT_POLICY, byAge: false, byCount: true, keepCount: 20 },
+    cronExpression: '', triggerTaskId: '3', triggerOnFailure: false, enabled: true, createdAt: iso(-9999), updatedAt: iso(-9999), lastRun: iso(-300), lastStatus: 'partial' },
+];
+const syncRuns: SyncRun[] = [
+  { id: 'sr1', profileId: 's1', profileName: 'Documentos → NAS', dest: '\\\\nas01\\docs', startedAt: iso(-80), durationMs: 3_400, trigger: 'schedule', status: 'success',
+    copied: 12, copiedBytes: 48_234_496, deleted: 2, skipped: 1_830, totalSource: 1_842, failed: [], failedTruncated: false, retentionDeleted: 0, retentionFreed: 0, retentionError: null, error: null },
+  { id: 'sr2', profileId: 's2', profileName: 'Artefatos do build', dest: 'sftp://deploy01:22/srv/artefatos', startedAt: iso(-300), durationMs: 9_100, trigger: 'task', status: 'partial',
+    copied: 3, copiedBytes: 310_378_496, deleted: 0, skipped: 40, totalSource: 43, failed: [{ rel: 'app-1.4.2.msi', message: 'size mismatch' }], failedTruncated: false, retentionDeleted: 1, retentionFreed: 104_857_600, retentionError: null, error: null },
+];
+function syncFromInput(i: SyncInput, old?: SyncProfile): SyncProfile {
+  if (!i.name.trim()) throw { code: 'error.validation', message: 'name' };
+  if (!/^([a-zA-Z]:\\|\\\\|\/)./.test(i.sourcePath)) throw { code: 'error.sync', message: 'sync.sourceNotAbsolute' };
+  if ((i.dest.engine === 'ftp' || i.dest.engine === 'sftp') && !i.dest.host.trim()) throw { code: 'error.sync', message: 'sync.hostRequired' };
+  const { password, ...rest } = i;
+  return { ...rest, id: old?.id ?? crypto.randomUUID(), hasPassword: password === undefined ? (old?.hasPassword ?? false) : password !== '',
+    createdAt: old?.createdAt ?? iso(0), updatedAt: iso(0), lastRun: old?.lastRun ?? null, lastStatus: old?.lastStatus ?? null };
 }
 
 function bk(id: string, name: string, engine: BackupProfile['engine'], databases: string[], compression: BackupProfile['compression'], cron: string, last: BackupProfile['lastStatus'], uploads: number): BackupProfile {
@@ -124,6 +148,27 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
         service = { ...service, state: a === 'uninstall' ? 'notInstalled' : a === 'stop' ? 'stopped' : 'running', pid: a === 'install' || a === 'start' ? 4242 : null };
         return service;
       }
+      case 'list_sync_profiles': return [...syncs].sort((a, b) => a.name.localeCompare(b.name));
+      case 'create_sync_profile': { const p = syncFromInput(args.input as SyncInput); syncs.push(p); return p; }
+      case 'update_sync_profile': { const p = syncFromInput(args.input as SyncInput, syncs.find((x) => x.id === id)); syncs = syncs.map((x) => (x.id === id ? p : x)); return p; }
+      case 'delete_sync_profile': syncs = syncs.filter((p) => p.id !== id); return undefined;
+      case 'set_sync_enabled': { const p = syncs.find((x) => x.id === id)!; p.enabled = args.enabled as boolean; return p; }
+      case 'run_sync_now': {
+        const p = syncs.find((x) => x.id === id)!;
+        const r: SyncRun = { ...syncRuns[0], id: crypto.randomUUID(), profileId: p.id, profileName: p.name, startedAt: iso(0), trigger: 'manual', copied: 3, deleted: p.mirror ? 1 : 0 };
+        p.lastRun = r.startedAt; p.lastStatus = r.status; syncRuns.unshift(r); return r;
+      }
+      case 'preview_sync': {
+        const p = syncs.find((x) => x.id === id)!;
+        return {
+          plan: { copy: [{ rel: 'contratos/2025/acordo.pdf', reason: 'new', size: 2_097_152, mtimeMs: now }, { rel: 'planilha.xlsx', reason: 'changed', size: 524_288, mtimeMs: now }],
+            delete: p.mirror ? [{ rel: 'rascunho-antigo.docx', size: 40_960, mtimeMs: now - 9e8 }] : [], skipped: 1_830, totalSource: 1_832, totalBytes: 9_663_676_416, copyBytes: 2_621_440 },
+          retention: p.retention.enabled ? [{ rel: 'app-1.0.0.msi', folder: '', reason: 'count', detail: '>20', date: null, size: 104_857_600 }] : [],
+          retentionBytes: p.retention.enabled ? 104_857_600 : 0,
+        };
+      }
+      case 'sync_history': return syncRuns.slice(0, (args.limit as number) ?? 200);
+      case 'test_sync_destination': { const d = args.dest as { engine: string; host: string; path: string }; if (d.engine !== 'local' && d.engine !== 'smb' && !d.host) throw { code: 'error.sync', message: 'sync.hostRequired' }; return { detail: d.path || '/', hostKey: d.engine === 'sftp' ? 'SHA256:8diCqHalbGeoTKEe5LGvcB7b5X65KbEm1TKPsz5THa0' : null }; }
       case 'list_retention_profiles': return [...retention].sort((a, b) => a.name.localeCompare(b.name));
       case 'create_retention_profile': { const r = retentionFromInput(args.input as RetentionInput); retention.push(r); return r; }
       case 'update_retention_profile': { const r = retentionFromInput(args.input as RetentionInput, retention.find((x) => x.id === id)); retention = retention.map((x) => (x.id === id ? r : x)); return r; }

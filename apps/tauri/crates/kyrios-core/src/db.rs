@@ -193,6 +193,32 @@ const MIGRATIONS: &[&str] = &[
         ts         INTEGER NOT NULL
     );
     "#,
+    // 7: sincronismo de pastas. Senha do destino cifrada (DPAPI) em coluna
+    // própria, fora do JSON que a UI recebe. A trava de execução reaproveita
+    // `retention_locks` com chave `sync:<id>`.
+    r#"
+    CREATE TABLE sync_profiles (
+        id              TEXT PRIMARY KEY,
+        name            TEXT NOT NULL,
+        enabled         INTEGER NOT NULL DEFAULT 1,
+        cron_expression TEXT NOT NULL DEFAULT '',
+        trigger_task_id TEXT,
+        data            TEXT NOT NULL,
+        password        TEXT NOT NULL DEFAULT '',
+        last_run        TEXT,
+        last_status     TEXT
+    );
+    CREATE INDEX sync_profiles_trigger ON sync_profiles(trigger_task_id);
+    CREATE TABLE sync_history (
+        id           TEXT PRIMARY KEY,
+        profile_id   TEXT NOT NULL,
+        profile_name TEXT NOT NULL,
+        started_at   TEXT NOT NULL,
+        status       TEXT NOT NULL,
+        data         TEXT NOT NULL
+    );
+    CREATE INDEX sync_history_started ON sync_history(started_at DESC);
+    "#,
 ];
 
 pub(crate) async fn migrate(conn: &Connection) -> Result<()> {

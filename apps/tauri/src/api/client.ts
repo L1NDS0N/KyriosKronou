@@ -4,6 +4,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { mockBackend } from './mock';
+import type { SyncDestination, SyncInput, SyncPreview, SyncProfile, SyncRun } from './types';
 import type { RetentionAnalysis, RetentionInput, RetentionPlan, RetentionPolicy, RetentionProfile, RetentionRun } from './types';
 import type { BackupProfile, BackupProfileInput, BackupRun, BackupTools, ConnectionInput, TargetInput, TargetTest, CronPreview, DashboardStats, HistoryEntry, ImportReport, SchedulerStatus, ServiceAction, ServiceStatus, Task, TaskInput } from './types';
 
@@ -38,6 +39,17 @@ export const api = {
     /** Pede elevação (UAC) no Windows. */
     control: (action: ServiceAction) => call<ServiceStatus>('service_control', { action }),
   },
+  sync: {
+    list: () => call<SyncProfile[]>('list_sync_profiles'),
+    create: (input: SyncInput) => call<SyncProfile>('create_sync_profile', { input }),
+    update: (id: string, input: SyncInput) => call<SyncProfile>('update_sync_profile', { id, input }),
+    remove: (id: string) => call<void>('delete_sync_profile', { id }),
+    setEnabled: (id: string, enabled: boolean) => call<SyncProfile>('set_sync_enabled', { id, enabled }),
+    runNow: (id: string) => call<SyncRun>('run_sync_now', { id }),
+    preview: (id: string) => call<SyncPreview>('preview_sync', { id }),
+    history: (limit?: number) => call<SyncRun[]>('sync_history', { limit }),
+    testDestination: (dest: SyncDestination, password?: string, profileId?: string) => call<TargetTest>('test_sync_destination', { dest, password, profileId }),
+  },
   retention: {
     list: () => call<RetentionProfile[]>('list_retention_profiles'),
     create: (input: RetentionInput) => call<RetentionProfile>('create_retention_profile', { input }),
@@ -68,7 +80,7 @@ export const api = {
 };
 
 // Nomes espelhados em src-tauri/src/events.rs.
-export const EVENTS = { runOutput: 'run://output', runFinished: 'run://finished', ownership: 'scheduler://ownership', backupStep: 'backup://step', backupFinished: 'backup://finished', retentionFinished: 'retention://finished' } as const;
+export const EVENTS = { runOutput: 'run://output', runFinished: 'run://finished', ownership: 'scheduler://ownership', backupStep: 'backup://step', backupFinished: 'backup://finished', retentionFinished: 'retention://finished', syncFinished: 'sync://finished', syncProgress: 'sync://progress' } as const;
 
 export interface RunOutputEvent {
   taskId: string;
