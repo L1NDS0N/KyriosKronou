@@ -38,6 +38,11 @@ pub struct SyncProfile {
     /// Roda ao fim desta tarefa (só se ela deu certo, salvo `trigger_on_failure`).
     pub trigger_task_id: Option<String>,
     pub trigger_on_failure: bool,
+    /// Sincroniza logo após mudanças na origem (só no dono do lease).
+    #[serde(default)]
+    pub watch_enabled: bool,
+    #[serde(default = "default_debounce")]
+    pub watch_debounce_ms: u64,
     pub enabled: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -70,11 +75,18 @@ pub struct SyncInput {
     pub trigger_task_id: Option<String>,
     #[serde(default)]
     pub trigger_on_failure: bool,
+    #[serde(default)]
+    pub watch_enabled: bool,
+    #[serde(default = "default_debounce")]
+    pub watch_debounce_ms: u64,
     #[serde(default = "yes")]
     pub enabled: bool,
 }
 fn yes() -> bool {
     true
+}
+fn default_debounce() -> u64 {
+    super::watch::DEFAULT_DEBOUNCE_MS
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -210,6 +222,8 @@ fn validate(i: SyncInput, id: String, old: Option<&SyncProfile>) -> Result<SyncP
         cron_expression: cron,
         trigger_task_id: i.trigger_task_id.filter(|t| !t.trim().is_empty()),
         trigger_on_failure: i.trigger_on_failure,
+        watch_enabled: i.watch_enabled,
+        watch_debounce_ms: i.watch_debounce_ms.clamp(super::watch::MIN_DEBOUNCE_MS, super::watch::MAX_DEBOUNCE_MS),
         enabled: i.enabled,
         created_at: old.map_or(now, |o| o.created_at),
         updated_at: now,

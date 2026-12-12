@@ -96,11 +96,10 @@ Decisão: **o instalador novo sobrescreve a instalação antiga.** Como
 | Destinos de upload (FTP/SFTP/SMB) são importados com senha cifrada; SFTP fixa a chave do servidor na 1ª conexão; FTP continua sem TLS como era (o Painel sugere ligar o FTPS) | `legacy.rs` |
 | Perfis e histórico de retenção são importados (política PascalCase → camelCase); política ou cron recusados entram desativados, nunca com outra interpretação | `legacy.rs` |
 | Perfis e histórico de sincronismo são importados com senha cifrada; configuração recusada (pasta inexistente, destino dentro da origem…) entra desativada; FTP continua sem TLS como era | `legacy.rs` |
-| Sincronismos com "vigiar a pasta" passam a rodar só por agenda/tarefa/manual (o Painel avisa) | `LegacyNotice.tsx` |
 
 Versão `2.0.0`: substitui o 1.x; um número menor apareceria como downgrade.
 
-> ⚠️ Ainda sem paridade: a tela **Rede** (Syncthing) e o "vigiar a pasta" do Sincronismo.
+> ⚠️ Ainda sem paridade: a tela **Rede** (Syncthing).
 > Quem depende deles deveria esperar antes de receber este instalador.
 
 ## Backups
@@ -169,8 +168,10 @@ mesmos cenários de teste (incluindo o incidente das 180+17 cópias sobrevivente
 - Limpeza opcional do destino depois da cópia, com a política da tela de Retenção.
 - Agenda por cron e/ou "ao fim da tarefa" (só se ela deu certo, salvo opção contrária).
 - "Sincronizar agora" pergunta antes só quando a execução vai apagar algo no destino.
-- Ainda não portado: "vigiar a pasta" (watcher). Perfis importados com ele ligado rodam pela
-  agenda/tarefa e o Painel avisa.
+- "Vigiar a pasta" (crate `notify`): só o dono do lease vigia, então GUI e serviço nunca
+  disparam o mesmo sincronismo. Uma rajada de mudanças vira uma execução depois de N ms sem
+  novidade; leitura e arquivos ignorados não disparam. Mudança que chega com o sincronismo
+  rodando é reagendada (no Electron ela era descartada até o próximo evento).
 
 Destinos remotos contra servidores reais: `crates/kyrios-core/tests/sync_real.rs` (mesmas
 variáveis de `uploads_real.rs`).
@@ -203,7 +204,7 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Uploads de backup: FTP/FTPS, SFTP (chave fixada) e pasta de rede, sem senha em linha de comando (testados contra servidores reais)
 - [x] Retenção: políticas, análise da pasta com sugestão, prévia, agenda, histórico
 - [x] Sincronismo: local, rede, FTP/FTPS, SFTP; incremental/completo, espelho, exclusões, limpeza do destino, agenda e gatilho por tarefa, simulação
-- [ ] Sincronismo: vigiar a pasta
+- [x] Sincronismo: vigiar a pasta
 - [ ] Rede (Syncthing)
 - [ ] Serviços Windows / NSSM, Logs, Configurações, bandeja, atualização automática
 - [ ] Painel web (login GitHub Device Flow, allowlist, auditoria)

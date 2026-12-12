@@ -96,7 +96,6 @@ export interface ImportReport {
   syncsImported?: number;
   syncHistoryImported?: number;
   syncsDisabled?: string[];
-  syncsWatch?: string[];
   backupsImported: number;
   backupHistoryImported: number;
   backupsNssm: string[];
@@ -359,6 +358,8 @@ export interface SyncProfile {
   cronExpression: string;
   triggerTaskId: string | null;
   triggerOnFailure: boolean;
+  watchEnabled: boolean;
+  watchDebounceMs: number;
   enabled: boolean;
   createdAt: string;
   updatedAt: string;
@@ -378,7 +379,7 @@ export interface SyncRun {
   dest: string;
   startedAt: string;
   durationMs: number;
-  trigger: 'schedule' | 'manual' | 'task';
+  trigger: 'schedule' | 'manual' | 'task' | 'watch';
   status: SyncStatus;
   copied: number;
   copiedBytes: number;

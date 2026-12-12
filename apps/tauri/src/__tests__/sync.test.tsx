@@ -73,6 +73,25 @@ describe('SyncPage (backend de prévia)', () => {
   });
 });
 
+describe('vigiar a pasta', () => {
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  it('ligar o vigia envia a espera em milissegundos e a lista mostra o perfil vigiado', async () => {
+    await setup();
+    expect(screen.getByText('vigiando a pasta')).toBeTruthy();
+    const spy = vi.spyOn(api.sync, 'create');
+    fireEvent.click(screen.getByText('Novo Sincronismo'));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Nome'), { target: { value: 'X' } });
+    fireEvent.change(within(dialog).getByLabelText('Pasta de origem'), { target: { value: 'D:\\Dados' } });
+    fireEvent.click(within(dialog).getByLabelText('Vigiar a pasta de origem'));
+    fireEvent.change(within(dialog).getByLabelText('Esperar sem mudanças (s)'), { target: { value: '5' } });
+    fireEvent.click(within(dialog).getByText('Criar'));
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    expect([spy.mock.calls[0][0].watchEnabled, spy.mock.calls[0][0].watchDebounceMs]).toEqual([true, 5000]);
+  });
+});
+
 describe('formulário de sincronismo', () => {
   it('senha só-escrita, exclusões por linha e formatos da limpeza', async () => {
     const [p] = await api.sync.list();

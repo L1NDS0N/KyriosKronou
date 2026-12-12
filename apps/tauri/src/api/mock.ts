@@ -55,10 +55,10 @@ function retentionFromInput(i: RetentionInput, old?: RetentionProfile): Retentio
 let syncs: SyncProfile[] = [
   { id: 's1', name: 'Documentos → NAS', description: '', sourcePath: 'D:\\Documentos', dest: { engine: 'smb', path: '\\\\nas01\\docs', host: '', port: null, user: 'backup', tls: false, hostKey: null },
     hasPassword: true, mode: 'incremental', mirror: true, excludes: ['*.tmp', 'node_modules'], retention: { ...DEFAULT_POLICY, enabled: false },
-    cronExpression: '0 */2 * * *', triggerTaskId: null, triggerOnFailure: false, enabled: true, createdAt: iso(-9999), updatedAt: iso(-9999), lastRun: iso(-80), lastStatus: 'success' },
+    cronExpression: '0 */2 * * *', triggerTaskId: null, triggerOnFailure: false, watchEnabled: true, watchDebounceMs: 1500, enabled: true, createdAt: iso(-9999), updatedAt: iso(-9999), lastRun: iso(-80), lastStatus: 'success' },
   { id: 's2', name: 'Artefatos do build', description: '', sourcePath: 'C:\\Build\\out', dest: { engine: 'sftp', path: '/srv/artefatos', host: 'deploy01', port: 22, user: 'ci', tls: false, hostKey: 'SHA256:8diCqHalbGeoTKEe5LGvcB7b5X65KbEm1TKPsz5THa0' },
     hasPassword: true, mode: 'incremental', mirror: false, excludes: [], retention: { ...DEFAULT_POLICY, byAge: false, byCount: true, keepCount: 20 },
-    cronExpression: '', triggerTaskId: '3', triggerOnFailure: false, enabled: true, createdAt: iso(-9999), updatedAt: iso(-9999), lastRun: iso(-300), lastStatus: 'partial' },
+    cronExpression: '', triggerTaskId: '3', triggerOnFailure: false, watchEnabled: false, watchDebounceMs: 1500, enabled: true, createdAt: iso(-9999), updatedAt: iso(-9999), lastRun: iso(-300), lastStatus: 'partial' },
 ];
 const syncRuns: SyncRun[] = [
   { id: 'sr1', profileId: 's1', profileName: 'Documentos → NAS', dest: '\\\\nas01\\docs', startedAt: iso(-80), durationMs: 3_400, trigger: 'schedule', status: 'success',

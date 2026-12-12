@@ -18,7 +18,7 @@ export function toForm(p?: SyncProfile): Form {
     return {
       name: '', description: '', sourcePath: '', dest: { engine: 'local', path: '', host: '', port: null, user: '', tls: false, hostKey: null },
       mode: 'incremental', mirror: false, excludesText: '', retention: { ...NEW_POLICY, enabled: false }, extText: '',
-      cronExpression: '0 * * * *', triggerTaskId: null, triggerOnFailure: false, enabled: true, password: '', clearPassword: false,
+      cronExpression: '0 * * * *', triggerTaskId: null, triggerOnFailure: false, watchEnabled: false, watchDebounceMs: 1500, enabled: true, password: '', clearPassword: false,
     };
   }
   const { id: _i, hasPassword: _h, createdAt: _c, updatedAt: _u, lastRun: _l, lastStatus: _s, excludes, ...rest } = p;
@@ -172,6 +172,14 @@ export function SyncFormModal({ profile, onClose, onSaved }: { profile?: SyncPro
           <Field label={t('sync.triggerTask')}>{(id) => <Select id={id} value={form.triggerTaskId ?? ''} options={taskOptions} onChange={(v: string) => set('triggerTaskId', v || null)} />}</Field>
           {form.triggerTaskId && (
             <Field label={t('sync.triggerOnFailure')}>{() => <Toggle label={t('sync.triggerOnFailure')} checked={form.triggerOnFailure} onChange={(v) => set('triggerOnFailure', v)} />}</Field>
+          )}
+        </div>
+        <div className="form-row">
+          <Field label={t('sync.watch')} hint={t('sync.watchHint')}>{() => <Toggle label={t('sync.watch')} checked={form.watchEnabled} onChange={(v) => set('watchEnabled', v)} />}</Field>
+          {form.watchEnabled && (
+            <Field label={t('sync.watchDebounce')}>
+              {(id) => <Input id={id} type="number" min={0.25} step={0.25} value={form.watchDebounceMs / 1000} onChange={(e) => set('watchDebounceMs', Math.round(Number(e.target.value) * 1000))} />}
+            </Field>
           )}
         </div>
         <Field label={t('sync.enabledLabel')}>{() => <Toggle label={t('sync.enabledLabel')} checked={form.enabled} onChange={(v) => set('enabled', v)} />}</Field>

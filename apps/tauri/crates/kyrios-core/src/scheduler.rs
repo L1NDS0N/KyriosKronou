@@ -130,6 +130,11 @@ impl FireGuard {
         self.running.insert(task_id.to_string());
         true
     }
+    /// Para o vigia de pasta: sem trava por minuto (várias mudanças no mesmo
+    /// minuto são execuções legítimas), só impede sobreposição.
+    pub fn try_start_now(&mut self, key: &str) -> bool {
+        self.running.insert(key.to_string())
+    }
     pub fn finish(&mut self, task_id: &str) {
         self.running.remove(task_id);
     }
@@ -141,11 +146,13 @@ pub struct Scheduler<H: SchedulerHooks + 'static> {
     hooks: Arc<H>,
     guard: Arc<Mutex<FireGuard>>,
     owns: bool,
+    /// Criado no primeiro tique (precisa do runtime para o despachante).
+    watchers: Option<crate::sync::watch::Watchers>,
 }
 
 impl<H: SchedulerHooks + 'static> Scheduler<H> {
     pub fn new(conn: Connection, role: Role, hooks: Arc<H>) -> Self {
-        Self { conn, role, hooks, guard: Default::default(), owns: false }
+        Self { conn, role, hooks, guard: Default::default(), owns: false, watchers: None }
     }
 
     /// Um tique: renova o lease e, se for o dono, dispara o que venceu.
@@ -159,6 +166,9 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
             self.hooks.on_ownership_change(owns, owner.as_ref());
         }
         if !owns {
+            if let Some(w) = &mut self.watchers {
+                w.stop_all();
+            }
             return Ok(false);
         }
         let now = Local::now().with_second(0).and_then(|t| t.with_nanosecond(0)).expect("minuto válido");
@@ -207,7 +217,14 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
                 guard.lock().unwrap().finish(&key);
             });
         }
-        for profile in due_syncs(&SyncRepo(&self.conn).list().await?, &now).into_iter().cloned() {
+        let syncs = SyncRepo(&self.conn).list().await?;
+        if self.watchers.is_none() {
+            self.watchers = Some(self.spawn_watch_dispatcher());
+        }
+        if let Some(w) = &mut self.watchers {
+            w.reconcile(&syncs, true);
+        }
+        for profile in due_syncs(&syncs, &now).into_iter().cloned() {
             let key = format!("sync:{}", profile.id);
             if !self.guard.lock().unwrap().try_start(&key, now) {
                 continue;
@@ -222,6 +239,33 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
             });
         }
         Ok(true)
+    }
+
+    /// Despachante do vigia: dispara o sincronismo com gatilho `watch` se o
+    /// perfil não estiver rodando (senão o vigia reagenda).
+    fn spawn_watch_dispatcher(&self) -> crate::sync::watch::Watchers {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let (conn, hooks, guard) = (self.conn.clone(), self.hooks.clone(), self.guard.clone());
+        tokio::spawn(crate::sync::watch::dispatch(rx, move |id| {
+            let key = format!("sync:{id}");
+            if !guard.lock().unwrap().try_start_now(&key) {
+                return false;
+            }
+            let (conn, hooks, guard, id) = (conn.clone(), hooks.clone(), guard.clone(), id.to_string());
+            tokio::spawn(async move {
+                // Relê o perfil: pode ter sido desligado ou editado desde o aviso.
+                match SyncRepo(&conn).get(&id).await {
+                    Ok(p) if p.enabled && p.watch_enabled => match crate::sync::run::run_and_record(&conn, &p, "watch", hooks.as_ref()).await {
+                        Ok(run) => hooks.on_sync_finished(&run),
+                        Err(e) => tracing::error!("falha ao registrar sincronismo {}: {e}", p.name),
+                    },
+                    _ => {}
+                }
+                guard.lock().unwrap().finish(&key);
+            });
+            true
+        }));
+        crate::sync::watch::Watchers::new(tx)
     }
 
     /// Laço até `shutdown` resolver; solta o lease na saída para o outro
@@ -312,4 +356,32 @@ mod tests {
         let mut service = Scheduler::new(db.conn().clone(), Role::Service, Arc::new(Quiet));
         assert!(!service.tick().await.unwrap(), "segundo serviço também espera");
     }
+
+    #[tokio::test]
+    async fn dono_do_lease_vigia_a_pasta_e_sincroniza_sozinho() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&DbConfig::Local { path: dir.path().join("k.db") }).await.unwrap();
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        std::fs::create_dir_all(&src).unwrap();
+        let input: crate::sync::SyncInput = serde_json::from_value(serde_json::json!({
+            "name": "Vigiado", "sourcePath": src.display().to_string(), "dest": {"engine": "local", "path": dst.display().to_string()},
+            "watchEnabled": true, "watchDebounceMs": 300
+        })).unwrap();
+        SyncRepo(db.conn()).create(input).await.unwrap();
+        let mut s = Scheduler::new(db.conn().clone(), Role::Service, Arc::new(Quiet));
+        assert!(s.tick().await.unwrap());
+        std::fs::write(src.join("novo.txt"), b"oi").unwrap();
+        let mut ok = false;
+        for _ in 0..80 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            if dst.join("novo.txt").exists() {
+                ok = true;
+                break;
+            }
+        }
+        assert!(ok, "mudança na origem chegou ao destino sem agenda");
+        let h = SyncRepo(db.conn()).history(5).await.unwrap();
+        assert_eq!(h[0].trigger, "watch");
+    }
+
 }

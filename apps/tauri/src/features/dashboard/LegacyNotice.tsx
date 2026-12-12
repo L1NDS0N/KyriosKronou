@@ -25,7 +25,6 @@ export function LegacyNotice() {
       {(r.retentionDisabled ?? []).length > 0 && <Callout tone="red">{t('legacy.retentionDisabled', { names: (r.retentionDisabled ?? []).join(', ') })}</Callout>}
       {(r.syncsImported ?? 0) > 0 && <Callout>{t('legacy.syncs', { n: r.syncsImported ?? 0, history: r.syncHistoryImported ?? 0 })}</Callout>}
       {(r.syncsDisabled ?? []).length > 0 && <Callout tone="red">{t('legacy.syncsDisabled', { names: (r.syncsDisabled ?? []).join(', ') })}</Callout>}
-      {(r.syncsWatch ?? []).length > 0 && <Callout>{t('legacy.syncsWatch', { names: (r.syncsWatch ?? []).join(', ') })}</Callout>}
       {r.backupsWithUploads.length > 0 && <Callout>{t('legacy.uploads', { names: r.backupsWithUploads.join(', ') })}</Callout>}
       {r.backupsNssm.length > 0 && <Callout>{t('legacy.backupsNssm', { names: r.backupsNssm.join(', ') })}</Callout>}
       {r.tasksNssm.length > 0 && <Callout>{t('legacy.nssm', { names: r.tasksNssm.join(', ') })}</Callout>}

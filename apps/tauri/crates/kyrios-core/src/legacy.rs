@@ -67,9 +67,8 @@ pub struct ImportReport {
     /// destino dentro da origem, cron inválido...): entram desativados.
     #[serde(default)]
     pub syncs_disabled: Vec<String>,
-    /// Perfis que reagiam a mudanças na pasta (watcher): por ora rodam só
-    /// pelo cron, pela tarefa ou manualmente.
-    #[serde(default)]
+    /// Obsoleto: o vigia foi portado. Mantido para relatórios já gravados.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub syncs_watch: Vec<String>,
 }
 
@@ -502,6 +501,8 @@ struct LegacySync {
     cron_expression: Option<String>,
     enabled: Option<bool>,
     watch_enabled: Option<bool>,
+    #[serde(default, deserialize_with = "port_any_u64")]
+    watch_debounce_ms: Option<u64>,
     trigger_task_id: Option<String>,
     trigger_on_failure: Option<bool>,
     created_at: Option<String>,
@@ -513,6 +514,14 @@ struct LegacySync {
 fn port_any<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<u16>, D::Error> {
     Ok(match serde_json::Value::deserialize(d)? {
         serde_json::Value::Number(n) => n.as_u64().and_then(|n| u16::try_from(n).ok()),
+        serde_json::Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    })
+}
+
+fn port_any_u64<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<u64>, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::Number(n) => n.as_u64(),
         serde_json::Value::String(s) => s.trim().parse().ok(),
         _ => None,
     })
@@ -568,9 +577,6 @@ async fn import_syncs(tx: &libsql::Transaction, config_dir: &Path, rep: &mut Imp
             rep.syncs_disabled.push(name.clone());
             enabled = false;
         }
-        if l.watch_enabled == Some(true) {
-            rep.syncs_watch.push(name.clone());
-        }
         let password = match l.password.filter(|p| !p.is_empty()) {
             Some(p) => crate::secrets::protect(&p)?,
             None => String::new(),
@@ -591,6 +597,8 @@ async fn import_syncs(tx: &libsql::Transaction, config_dir: &Path, rep: &mut Imp
             cron_expression: raw_cron,
             trigger_task_id: l.trigger_task_id.filter(|t| !t.is_empty()),
             trigger_on_failure: l.trigger_on_failure.unwrap_or(false),
+            watch_enabled: l.watch_enabled.unwrap_or(false),
+            watch_debounce_ms: l.watch_debounce_ms.unwrap_or(crate::sync::watch::DEFAULT_DEBOUNCE_MS).clamp(crate::sync::watch::MIN_DEBOUNCE_MS, crate::sync::watch::MAX_DEBOUNCE_MS),
             enabled,
             created_at: created,
             updated_at: created,
@@ -894,10 +902,11 @@ mod tests {
         let rep = import_once(db.conn(), &dir.path().join("config")).await.unwrap().unwrap();
         assert_eq!((rep.syncs_imported, rep.sync_history_imported, rep.pending_sync_profiles), (3, 1, 0));
         assert_eq!(rep.syncs_disabled, vec!["Dentro"]);
-        assert_eq!(rep.syncs_watch, vec!["Docs"]);
+        assert!(rep.syncs_watch.is_empty(), "vigia portado: nada a avisar");
         let repo = crate::sync::SyncRepo(db.conn());
         let p = repo.get("s1").await.unwrap();
-        assert!(p.enabled && p.mirror);
+        assert!(p.enabled && p.mirror && p.watch_enabled);
+        assert_eq!(p.watch_debounce_ms, 1500);
         assert_eq!((p.cron_expression.as_str(), p.excludes.clone(), p.trigger_task_id.as_deref()), ("0 1 * * *", vec!["*.tmp".to_string()], Some("t1")));
         assert_eq!((p.retention.keep_days, p.retention.extensions.clone()), (10, Some(vec![".zip".to_string()])));
         let f = repo.get("s2").await.unwrap();

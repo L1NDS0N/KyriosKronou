@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, CalendarClock, Eye, FolderOpen, FolderSync, History, Link2, Pencil, Play, Plus, Trash2 } from 'lucide-react';
+import { ArrowRight, CalendarClock, Eye, Radar, FolderOpen, FolderSync, History, Link2, Pencil, Play, Plus, Trash2 } from 'lucide-react';
 import { api, EVENTS } from '../../api/client';
 import type { SyncPreview, SyncProfile, SyncProgressEvent, SyncRun } from '../../api/types';
 import { Badge, Button, Callout, Card, DataTable, EmptyState, Modal, SearchInput, Toggle, Toolbar, type Column } from '../../components/ui';
@@ -119,6 +119,7 @@ export function SyncPage() {
               <div className="list-item-meta">
                 <span><FolderOpen aria-hidden />{p.sourcePath}<ArrowRight aria-hidden />{destLabel(p)}</span>
                 <span><CalendarClock aria-hidden />{p.cronExpression || t('sync.cronOff')}</span>
+                {p.watchEnabled && <span><Radar aria-hidden />{t('sync.watching')}</span>}
                 {trigger && <span><Link2 aria-hidden />{t('sync.triggerTask')}: {trigger}</span>}
                 <span><History aria-hidden />{p.lastRun ? t('sync.lastRun', { when: formatDateTime(lang, p.lastRun) }) : t('sync.never')}</span>
               </div>

@@ -7,6 +7,7 @@ pub mod dest;
 pub mod planner;
 pub mod repo;
 pub mod run;
+pub mod watch;
 
 pub use dest::{Destination, EngineKind};
 pub use planner::Mode;
