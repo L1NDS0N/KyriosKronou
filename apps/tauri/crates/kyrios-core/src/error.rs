@@ -26,6 +26,9 @@ pub enum Error {
     /// Código de i18n do sincronismo (`sync.*`, `retention.*`, `upload.*`).
     #[error("{0}")]
     Sync(String),
+    /// Código de i18n da rede Syncthing (`network.*`), às vezes com `|detalhe`.
+    #[error("{0}")]
+    Network(String),
     #[error("dados inválidos: {0}")]
     Validation(String),
     #[error("banco de dados: {0}")]
@@ -48,6 +51,7 @@ impl Error {
             Error::Retention(_) => "error.retention",
             Error::SyncProfileNotFound(_) => "error.syncProfileNotFound",
             Error::Sync(_) => "error.sync",
+            Error::Network(_) => "error.network",
             Error::Validation(_) => "error.validation",
             Error::Db(_) => "error.database",
             Error::Io(_) => "error.io",

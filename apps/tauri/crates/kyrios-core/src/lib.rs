@@ -18,5 +18,6 @@ pub mod repo;
 pub mod retention;
 pub mod scheduler;
 pub mod sync;
+pub mod syncthing;
 
 pub use error::{Error, Result};

@@ -408,3 +408,41 @@ export interface SyncPreview {
 }
 
 export interface SyncProgressEvent { profileId: string; done: number; total: number; rel: string }
+
+// ─── Rede (Syncthing) ───
+export interface NetworkVersion { major: number; minor: number; patch: number; text: string }
+export interface NetworkStatus {
+  installed: boolean; running: boolean; generated: boolean;
+  path: string | null; version: NetworkVersion | null; home: string; port: number | null;
+  deviceId: string;
+  /** Código i18n do que falta (`network.notInstalled`...). */
+  reason: string | null;
+}
+export interface NetworkOverview {
+  deviceID: string; version: string; os: string; arch: string; uptimeSecs: number;
+  inRate: number; outRate: number; inBytes: number; outBytes: number;
+  localFiles: number; localDirs: number; localBytes: number;
+  listenersOk: number; listenersTotal: number;
+  discoveryEnabled: boolean; discoveryOk: number; discoveryTotal: number; connections: number;
+}
+export type FolderType = 'sendreceive' | 'sendonly' | 'receiveonly' | 'receiveencrypted';
+export type VersioningType = '' | 'trashcan' | 'simple' | 'staggered';
+/** Objeto do Syncthing: os campos abaixo são os que a tela edita; os demais
+ *  atravessam intactos no salvar. */
+export interface StFolder {
+  id: string; label: string; path: string; type: FolderType;
+  devices: { deviceID: string; [k: string]: unknown }[];
+  fsWatcherEnabled: boolean; rescanIntervalS: number;
+  ignorePerms: boolean; syncOwnership: boolean; sendOwnership: boolean; syncXattrs: boolean; sendXattrs: boolean;
+  versioning: { type: VersioningType; params: Record<string, string>; [k: string]: unknown };
+  [k: string]: unknown;
+}
+export interface FolderView { folder: StFolder; authorized: boolean; completion: number | null; state: string }
+export interface DeviceAuth { deviceID: string; githubId: number; githubLogin: string; name: string; authorizedBy: string; authorizedAt: string }
+export interface DeviceView {
+  device: { deviceID: string; name?: string; [k: string]: unknown };
+  authorized: boolean; auth: DeviceAuth | null; connected: boolean; lastSeen: string; isSelf: boolean;
+}
+export interface GithubActor { githubId: number; githubLogin: string; githubName: string; githubAvatar: string }
+export interface DeviceFlow { deviceCode: string; userCode: string; verificationUri: string; expiresIn: number; interval: number }
+export type LoginPoll = { status: 'pending'; interval: number } | { status: 'done'; actor: GithubActor } | { status: 'expired' } | { status: 'denied' };

@@ -219,6 +219,18 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX sync_history_started ON sync_history(started_at DESC);
     "#,
+    // 8: dispositivos autorizados na rede Syncthing. github_id é o id
+    // numérico do GitHub (imutável); o login é só para exibir.
+    r#"
+    CREATE TABLE syncthing_devices (
+        device_id     TEXT PRIMARY KEY,
+        github_id     INTEGER NOT NULL CHECK (github_id > 0),
+        github_login  TEXT NOT NULL,
+        name          TEXT NOT NULL DEFAULT '',
+        authorized_by TEXT NOT NULL,
+        authorized_at TEXT NOT NULL
+    );
+    "#,
 ];
 
 pub(crate) async fn migrate(conn: &Connection) -> Result<()> {

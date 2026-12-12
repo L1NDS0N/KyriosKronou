@@ -144,6 +144,9 @@ pub async fn report(conn: &Connection) -> Result<Option<ImportReport>> {
 
 /// Importa uma vez. `None` se já tinha sido feito (por este ou outro processo).
 pub async fn import_once(conn: &Connection, config_dir: &Path) -> Result<Option<ImportReport>> {
+    // Marcador próprio: a tabela chegou depois, e bancos que já importaram o
+    // resto também precisam trazer os dispositivos autorizados.
+    import_network_devices(conn, config_dir).await?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).await?;
     {
         let mut rows = tx.query("SELECT 1 FROM app_meta WHERE key = ?1", params![MARKER]).await?;
@@ -934,5 +937,84 @@ mod tests {
         let rep = import_once(db.conn(), &dir.path().join("config")).await.unwrap().unwrap();
         assert_eq!(rep, ImportReport::default());
         assert!(import_once(db.conn(), &dir.path().join("config")).await.unwrap().is_none());
+    }
+}
+
+const DEVICES_MARKER: &str = "legacy_syncthing_devices";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LegacyDeviceAuth {
+    #[serde(rename = "deviceID")]
+    device_id: Option<String>,
+    github_id: Option<serde_json::Value>,
+    github_login: Option<String>,
+    name: Option<String>,
+    authorized_by: Option<String>,
+    authorized_at: Option<String>,
+}
+
+/// Dispositivos autorizados no Electron (`SyncNetworkDevices` do perfil de
+/// configuração). Entrada sem id numérico do GitHub não conta como
+/// autorizada lá e não entra aqui.
+pub async fn import_network_devices(conn: &Connection, config_dir: &Path) -> Result<u32> {
+    use crate::syncthing::auth::{is_valid_device_id, normalize_device_id};
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).await?;
+    if tx.query("SELECT 1 FROM app_meta WHERE key = ?1", params![DEVICES_MARKER]).await?.next().await?.is_some() {
+        return Ok(0);
+    }
+    let settings: serde_json::Value = std::fs::read_to_string(config_dir.join("profiles").join("default.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
+        .unwrap_or_default();
+    let list: Vec<LegacyDeviceAuth> = settings.get("SyncNetworkDevices").cloned().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    let mut n = 0u32;
+    for d in list {
+        let id = normalize_device_id(d.device_id.as_deref().unwrap_or(""));
+        // Number.isInteger no Electron: 7 vale, 7.5 e "7" não.
+        let gid = d.github_id.as_ref().and_then(serde_json::Value::as_i64).filter(|g| *g > 0);
+        let (true, Some(gid)) = (is_valid_device_id(&id), gid) else { continue };
+        let login = d.github_login.unwrap_or_default().trim().to_string();
+        n += tx
+            .execute(
+                "INSERT OR IGNORE INTO syncthing_devices (device_id, github_id, github_login, name, authorized_by, authorized_at) VALUES (?1,?2,?3,?4,?5,?6)",
+                params![
+                    id,
+                    gid,
+                    login.clone(),
+                    d.name.unwrap_or_default().trim().to_string(),
+                    d.authorized_by.filter(|s| !s.is_empty()).unwrap_or_else(|| format!("{login}#{gid}")),
+                    parse_time(d.authorized_at.as_deref()).to_rfc3339(),
+                ],
+            )
+            .await? as u32;
+    }
+    tx.execute("INSERT INTO app_meta (key, value) VALUES (?1, ?2)", params![DEVICES_MARKER, n.to_string()]).await?;
+    tx.commit().await?;
+    Ok(n)
+}
+
+#[cfg(test)]
+mod device_tests {
+    use super::*;
+    use crate::db::{Db, DbConfig};
+
+    #[tokio::test]
+    async fn importa_so_dispositivos_com_id_numerico() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("profiles")).unwrap();
+        let ok = "MFZWI3D-BONSGYC-YLTMRWG-C43ENR5-QXGZDMM-FZWI3DP-BONSGYY-LTMRWAD";
+        let sem_id = ok.replace("MFZWI3D", "AAAAAAA");
+        let json = serde_json::json!({"SyncNetworkDevices": [
+            {"deviceID": ok.to_lowercase(), "githubId": 9, "githubLogin": "ana", "name": "PC"},
+            {"deviceID": sem_id, "githubLogin": "ana"},
+            {"deviceID": "lixo", "githubId": 3}
+        ]});
+        std::fs::write(dir.path().join("profiles/default.json"), json.to_string()).unwrap();
+        let db = Db::open(&DbConfig::Memory).await.unwrap();
+        assert_eq!(import_network_devices(db.conn(), dir.path()).await.unwrap(), 1);
+        assert_eq!(import_network_devices(db.conn(), dir.path()).await.unwrap(), 0, "roda uma vez só");
+        let reg = crate::syncthing::auth::AuthRepo(db.conn()).list().await.unwrap();
+        assert_eq!((reg.len(), reg[0].device_id.as_str(), reg[0].authorized_by.as_str()), (1, ok, "ana#9"));
     }
 }

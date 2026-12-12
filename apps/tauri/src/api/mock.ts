@@ -1,5 +1,6 @@
 // Backend falso para `npm run dev` no navegador: permite iterar no visual sem
 // compilar Rust. Nunca é usado dentro do app Tauri.
+import type { DeviceView, FolderView, GithubActor, NetworkStatus, StFolder } from './types';
 import type { SyncInput, SyncProfile, SyncRun } from './types';
 import type { RetentionInput, RetentionPolicy, RetentionProfile, RetentionRun } from './types';
 import type { BackupProfile, BackupProfileInput, BackupRun, CronPreview, HistoryEntry, ServiceStatus, Task, TaskInput } from './types';
@@ -125,11 +126,65 @@ function fromInput(input: TaskInput, base?: Task): Task {
   return { ...mk(base?.id ?? crypto.randomUUID(), input.name, input.cronExpression, input.scriptPath, input.enabled), ...input, workingDirectory: input.workingDirectory ?? null, timeoutSecs: input.timeoutSecs ?? 300 } as Task;
 }
 
+// ─── Rede (prévia) ───
+const ME = 'O3EYZX7-VLYIYE3-U7Q73UO-UBCVXMO-TIUWMOQ-OTRN52Q-4YRUUCA-RAKU5A3';
+export const MOCK_PEER = 'MFZWI3D-BONSGYC-YLTMRWG-C43ENR5-QXGZDMM-FZWI3DP-BONSGYY-LTMRWAD';
+let net: NetworkStatus = { installed: true, running: true, generated: true, path: 'C:\\ProgramData\\chocolatey\\bin\\syncthing.exe', version: { major: 2, minor: 1, patch: 4, text: '2.1.4' }, home: 'C:\\ProgramData\\KyriosChronos\\syncthing', port: 8384, deviceId: ME, reason: null };
+let netActor: GithubActor | null = null;
+function stFolder(id: string, label: string, path: string, devices: string[]): StFolder {
+  return { id, label, path, type: 'sendreceive', devices: devices.map((deviceID) => ({ deviceID })), fsWatcherEnabled: true, rescanIntervalS: 3600, ignorePerms: false, syncOwnership: false, sendOwnership: false, syncXattrs: false, sendXattrs: false, versioning: { type: '', params: {} } };
+}
+let netFolders: FolderView[] = [
+  { folder: stFolder('docs-fin', 'Financeiro', 'D:\\Dados\\Financeiro', [ME, MOCK_PEER]), authorized: true, completion: 100, state: 'idle' },
+  { folder: stFolder('fotos', 'Fotos', 'D:\\Fotos', [ME]), authorized: true, completion: 62.5, state: 'syncing' },
+];
+let netDevices: DeviceView[] = [
+  { device: { deviceID: ME, name: 'SRV01' }, authorized: false, auth: null, connected: false, lastSeen: '', isSelf: true },
+  { device: { deviceID: MOCK_PEER, name: 'Notebook' }, authorized: true, auth: { deviceID: MOCK_PEER, githubId: 1001, githubLogin: 'ana', name: 'Notebook', authorizedBy: 'ana#1001', authorizedAt: iso(-3000) }, connected: true, lastSeen: iso(-1), isSelf: false },
+];
+let netIgnores: Record<string, string[]> = { 'docs-fin': ['*.tmp'] };
+const netErr = (message: string) => ({ code: 'error.network', message });
+
 export async function mockBackend<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   await new Promise((r) => setTimeout(r, 120));
   const id = args.id as string;
   const result: unknown = (() => {
     switch (cmd) {
+      case 'network_status': return net;
+      case 'network_start': { const was = net.running; net = { ...net, running: true, port: 8384, deviceId: ME }; return was; }
+      case 'network_stop': net = { ...net, running: false, port: null }; return true;
+      case 'network_overview':
+        if (!net.running) throw netErr('network.notRunning');
+        return { deviceID: ME, version: 'v2.1.4', os: 'windows', arch: 'amd64', uptimeSecs: 93_784, inRate: 12_800, outRate: 2_048, inBytes: 734_003_200, outBytes: 52_428_800, localFiles: 18_402, localDirs: 1_204, localBytes: 48_318_382_080, listenersOk: 3, listenersTotal: 3, discoveryEnabled: true, discoveryOk: 4, discoveryTotal: 5, connections: 1 };
+      case 'network_folders': if (!net.running) throw netErr('network.notRunning'); return netFolders;
+      case 'network_save_folder': {
+        const f = args.folder as StFolder;
+        if (!f.id) throw netErr('network.folderNeedsId');
+        if (!/^([A-Za-z]:\\|\/)/.test(f.path)) throw netErr('network.folderPathNotAbsolute');
+        const blocked = f.devices.map((d) => d.deviceID).filter((d) => d !== ME && !netDevices.some((x) => x.device.deviceID === d && x.authorized));
+        if (blocked.length) throw netErr(`network.deviceNotAuthorized|${blocked.join(', ')}`);
+        const v: FolderView = { folder: f, authorized: true, completion: 100, state: 'idle' };
+        netFolders = netFolders.some((x) => x.folder.id === f.id) ? netFolders.map((x) => (x.folder.id === f.id ? v : x)) : [...netFolders, v];
+        return f;
+      }
+      case 'network_delete_folder': netFolders = netFolders.filter((x) => x.folder.id !== id); return undefined;
+      case 'network_rescan': return undefined;
+      case 'network_ignores': return netIgnores[id] ?? [];
+      case 'network_save_ignores': netIgnores = { ...netIgnores, [id]: args.lines as string[] }; return undefined;
+      case 'network_devices': return netDevices;
+      case 'network_identity': return netActor;
+      case 'network_login_start': return { deviceCode: 'dc', userCode: 'ABCD-1234', verificationUri: 'https://github.com/login/device', expiresIn: 900, interval: 1 };
+      case 'network_login_poll': netActor = { githubId: 1001, githubLogin: 'ana', githubName: 'Ana', githubAvatar: '' }; return { status: 'done', actor: netActor };
+      case 'network_logout': netActor = null; return undefined;
+      case 'network_authorize': {
+        if (!netActor) throw netErr('network.loginRequired');
+        const dev = (args.deviceId as string).trim().toUpperCase();
+        if (!/^[A-Z2-7]{7}(-[A-Z2-7]{7}){7}$/.test(dev)) throw netErr('network.invalidDeviceId');
+        const auth = { deviceID: dev, githubId: netActor.githubId, githubLogin: netActor.githubLogin, name: args.name as string, authorizedBy: `${netActor.githubLogin}#${netActor.githubId}`, authorizedAt: iso(0) };
+        netDevices = [...netDevices.filter((d) => d.device.deviceID !== dev), { device: { deviceID: dev, name: auth.name }, authorized: true, auth, connected: false, lastSeen: '', isSelf: false }];
+        return auth;
+      }
+      case 'network_revoke': netDevices = netDevices.filter((d) => d.device.deviceID !== args.deviceId); return undefined;
       case 'list_tasks': return [...tasks].sort((a, b) => a.name.localeCompare(b.name));
       case 'create_task': { const t = fromInput(args.input as TaskInput); tasks.push(t); return t; }
       case 'update_task': { const t = fromInput(args.input as TaskInput, tasks.find((x) => x.id === id)); tasks = tasks.map((x) => (x.id === id ? t : x)); return t; }

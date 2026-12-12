@@ -3,6 +3,7 @@
 
 mod commands;
 mod events;
+mod network;
 mod service;
 
 use std::sync::Arc;
@@ -15,6 +16,9 @@ use tauri::{Manager, RunEvent};
 
 pub struct AppState {
     pub db: Db,
+    pub network: kyrios_core::syncthing::Network,
+    /// Conta GitHub verificada pelo Device Flow nesta sessão da janela.
+    pub actor: std::sync::Mutex<Option<kyrios_core::syncthing::auth::Actor>>,
 }
 
 pub fn run() {
@@ -30,7 +34,8 @@ pub fn run() {
             if let Err(e) = tauri::async_runtime::block_on(legacy::import_once(&conn, &legacy::legacy_config_dir(&paths::data_dir()))) {
                 tracing::error!("importação do Electron falhou: {e}");
             }
-            app.manage(AppState { db });
+            let network = kyrios_core::syncthing::Network::new(conn.clone(), kyrios_core::syncthing::daemon::Daemon::new(kyrios_core::syncthing::home()));
+            app.manage(AppState { db, network, actor: std::sync::Mutex::new(None) });
 
             // A GUI disputa o lease como `Gui`: executa só se não houver serviço
             // vivo, e fica passiva no instante em que o serviço aparece.
@@ -79,6 +84,23 @@ pub fn run() {
             commands::preview_sync,
             commands::sync_history,
             commands::test_sync_destination,
+            network::network_status,
+            network::network_start,
+            network::network_stop,
+            network::network_overview,
+            network::network_folders,
+            network::network_save_folder,
+            network::network_delete_folder,
+            network::network_rescan,
+            network::network_ignores,
+            network::network_save_ignores,
+            network::network_devices,
+            network::network_identity,
+            network::network_login_start,
+            network::network_login_poll,
+            network::network_logout,
+            network::network_authorize,
+            network::network_revoke,
             service::service_status,
             service::service_control,
         ])

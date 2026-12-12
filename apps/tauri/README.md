@@ -96,11 +96,12 @@ Decisão: **o instalador novo sobrescreve a instalação antiga.** Como
 | Destinos de upload (FTP/SFTP/SMB) são importados com senha cifrada; SFTP fixa a chave do servidor na 1ª conexão; FTP continua sem TLS como era (o Painel sugere ligar o FTPS) | `legacy.rs` |
 | Perfis e histórico de retenção são importados (política PascalCase → camelCase); política ou cron recusados entram desativados, nunca com outra interpretação | `legacy.rs` |
 | Perfis e histórico de sincronismo são importados com senha cifrada; configuração recusada (pasta inexistente, destino dentro da origem…) entra desativada; FTP continua sem TLS como era | `legacy.rs` |
+| Dispositivos autorizados na Rede (`SyncNetworkDevices`) são importados; entrada sem id numérico do GitHub não era autorizada lá e não entra aqui | `legacy.rs` |
 
 Versão `2.0.0`: substitui o 1.x; um número menor apareceria como downgrade.
 
-> ⚠️ Ainda sem paridade: a tela **Rede** (Syncthing).
-> Quem depende deles deveria esperar antes de receber este instalador.
+> ⚠️ A Rede ainda não tem instâncias extras, tarefa pós-sincronismo, compressão de pasta nem
+> instalação do Syncthing pelo Chocolatey (veja "Rede"). Quem depende disso deveria esperar.
 
 ## Backups
 
@@ -176,6 +177,31 @@ mesmos cenários de teste (incluindo o incidente das 180+17 cópias sobrevivente
 Destinos remotos contra servidores reais: `crates/kyrios-core/tests/sync_real.rs` (mesmas
 variáveis de `uploads_real.rs`).
 
+## Rede (Syncthing)
+
+`crates/kyrios-core/src/syncthing/`: um daemon Syncthing local, controlado pela API REST, e
+a política de autorização de dispositivos do Kyrios.
+
+- **Só loopback** (`client.rs`): a API key é o único controle de acesso do Syncthing; o
+  cliente recusa outro host (`0.0.0.0` inclusive) e ignora `HTTPS_PROXY`.
+- **Daemon** (`daemon.rs`): home em `%ProgramData%\KyriosChronos\syncthing`; argumentos
+  por versão (v1 `-home=`, v2 `serve --home`); primeiro procura o NOSSO daemon nas portas
+  8384–8395, só depois porta livre; start/stop serializados; API muda em 30 s → processo
+  encerrado. `-no-console` só no Windows (o 1.27 do Linux recusa a flag — medido).
+- **Autorização** (`auth.rs`, tabela `syncthing_devices`): vínculo pelo id numérico do
+  GitHub. O ator é a conta do Device Flow guardada no backend; o comando de autorizar
+  não recebe `githubId`. Pasta compartilhada com dispositivo não autorizado é recusada.
+- **Revogar** apaga o registro **e** tira o dispositivo do Syncthing (no Electron ficava
+  configurado e as pastas já compartilhadas continuavam trocando dados com ele).
+- **Caminho de pasta**: absoluto, normalizado (`..` não escapa) e fora do home do Syncthing,
+  da pasta de dados e da instalação.
+
+Teste contra um daemon real: `KYRIOS_TEST_SYNCTHING=/usr/bin/syncthing cargo test -p kyrios-core --test syncthing_real`
+(validado com o 1.27; a v2 só pelos argumentos medidos no Electron).
+
+Fica para a fase 2: instâncias extras (cópia local), tarefa antes/depois do sincronismo da
+pasta, compressão 7z da pasta e instalação do Syncthing pelo Chocolatey com hash fixo.
+
 ## Turso no lugar do SQLite?
 
 **Sim, via libSQL** — e sem perder desempenho em escrita recorrente, desde que o banco
@@ -205,7 +231,8 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Retenção: políticas, análise da pasta com sugestão, prévia, agenda, histórico
 - [x] Sincronismo: local, rede, FTP/FTPS, SFTP; incremental/completo, espelho, exclusões, limpeza do destino, agenda e gatilho por tarefa, simulação
 - [x] Sincronismo: vigiar a pasta
-- [ ] Rede (Syncthing)
+- [x] Rede (Syncthing): daemon, métricas, pastas (tipo, avançado, versionamento, filtros), dispositivos com autorização GitHub
+- [ ] Rede: instâncias, pré/pós-sincronismo, compressão, instalação pelo Chocolatey
 - [ ] Serviços Windows / NSSM, Logs, Configurações, bandeja, atualização automática
 - [ ] Painel web (login GitHub Device Flow, allowlist, auditoria)
 - [x] Substituir o Electron no instalador e importar tarefas/histórico (JSON → libSQL)

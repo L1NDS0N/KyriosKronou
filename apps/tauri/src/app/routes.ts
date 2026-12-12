@@ -1,3 +1,4 @@
+import { NetworkPage } from '../features/network/NetworkPage';
 import type { ComponentType } from 'react';
 import {
   ClipboardList, Clock3, FileText, FolderSync, HardDriveDownload, LayoutDashboard, Network, Server, Settings, Trash2,
@@ -29,7 +30,7 @@ export const ROUTES = [
   { id: 'backup', label: 'nav.backups', icon: HardDriveDownload, component: BackupsPage },
   { id: 'sync', label: 'nav.sync', icon: FolderSync, component: SyncPage },
   { id: 'retention', label: 'nav.retention', icon: Trash2, component: RetentionPage },
-  { id: 'network', label: 'nav.network', icon: Network, component: placeholder('nav.network') },
+  { id: 'network', label: 'nav.network', icon: Network, component: NetworkPage },
   { id: 'services', label: 'nav.services', icon: Server, component: placeholder('nav.services') },
   { id: 'history', label: 'nav.history', icon: ClipboardList, component: HistoryPage, dividerBefore: true },
   { id: 'logs', label: 'nav.logs', icon: FileText, component: placeholder('nav.logs') },

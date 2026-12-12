@@ -4,6 +4,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { mockBackend } from './mock';
+import type { DeviceAuth, DeviceFlow, DeviceView, FolderView, GithubActor, LoginPoll, NetworkOverview, NetworkStatus, StFolder } from './types';
 import type { SyncDestination, SyncInput, SyncPreview, SyncProfile, SyncRun } from './types';
 import type { RetentionAnalysis, RetentionInput, RetentionPlan, RetentionPolicy, RetentionProfile, RetentionRun } from './types';
 import type { BackupProfile, BackupProfileInput, BackupRun, BackupTools, ConnectionInput, TargetInput, TargetTest, CronPreview, DashboardStats, HistoryEntry, ImportReport, SchedulerStatus, ServiceAction, ServiceStatus, Task, TaskInput } from './types';
@@ -38,6 +39,27 @@ export const api = {
     status: () => call<ServiceStatus>('service_status'),
     /** Pede elevação (UAC) no Windows. */
     control: (action: ServiceAction) => call<ServiceStatus>('service_control', { action }),
+  },
+  network: {
+    status: () => call<NetworkStatus>('network_status'),
+    /** `true` = já estava de pé. */
+    start: () => call<boolean>('network_start'),
+    stop: () => call<boolean>('network_stop'),
+    overview: () => call<NetworkOverview>('network_overview'),
+    folders: () => call<FolderView[]>('network_folders'),
+    saveFolder: (folder: StFolder) => call<StFolder>('network_save_folder', { folder }),
+    deleteFolder: (id: string) => call<void>('network_delete_folder', { id }),
+    rescan: (id: string) => call<void>('network_rescan', { id }),
+    ignores: (id: string) => call<string[]>('network_ignores', { id }),
+    saveIgnores: (id: string, lines: string[]) => call<void>('network_save_ignores', { id, lines }),
+    devices: () => call<DeviceView[]>('network_devices'),
+    identity: () => call<GithubActor | null>('network_identity'),
+    loginStart: () => call<DeviceFlow>('network_login_start'),
+    loginPoll: (deviceCode: string) => call<LoginPoll>('network_login_poll', { deviceCode }),
+    logout: () => call<void>('network_logout'),
+    /** Sem githubId: o backend vincula à conta da sessão. */
+    authorize: (deviceId: string, name: string) => call<DeviceAuth>('network_authorize', { deviceId, name }),
+    revoke: (deviceId: string) => call<void>('network_revoke', { deviceId }),
   },
   sync: {
     list: () => call<SyncProfile[]>('list_sync_profiles'),
