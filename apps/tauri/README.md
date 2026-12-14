@@ -177,6 +177,15 @@ mesmos cenários de teste (incluindo o incidente das 180+17 cópias sobrevivente
 Destinos remotos contra servidores reais: `crates/kyrios-core/tests/sync_real.rs` (mesmas
 variáveis de `uploads_real.rs`).
 
+## Logs
+
+GUI e serviço gravam no mesmo arquivo diário `%ProgramData%\KyriosChronos\logs\kyrios-AAAA-MM-DD.jsonl`
+(`kyrios-core::logs::FileLayer`, uma linha JSON por evento, append numa escrita só). Assim a
+tela Logs mostra o que o serviço executou — só memória deixava a GUI cega, como no Electron.
+Auditoria é `tracing::info!(target: "audit", …)`; erros são WARN/ERROR. INFO de bibliotecas
+fica fora; 30 dias de retenção. Exportar gera CSV (fórmulas neutralizadas) ou JSON em
+`logs\exports` e mostra o caminho. Os `.log` do Electron não são importados.
+
 ## Rede (Syncthing)
 
 `crates/kyrios-core/src/syncthing/`: um daemon Syncthing local, controlado pela API REST, e
@@ -233,7 +242,8 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Sincronismo: vigiar a pasta
 - [x] Rede (Syncthing): daemon, métricas, pastas (tipo, avançado, versionamento, filtros), dispositivos com autorização GitHub
 - [ ] Rede: instâncias, pré/pós-sincronismo, compressão, instalação pelo Chocolatey
-- [ ] Serviços Windows / NSSM, Logs, Configurações, bandeja, atualização automática
+- [x] Logs: arquivo compartilhado GUI × serviço, abas logs/erros/auditoria, filtros, exportação
+- [ ] Serviços Windows / NSSM, bandeja, atualização automática
 - [ ] Painel web (login GitHub Device Flow, allowlist, auditoria)
 - [x] Substituir o Electron no instalador e importar tarefas/histórico (JSON → libSQL)
 - [x] Importar perfis e histórico de backup

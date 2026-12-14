@@ -8,6 +8,7 @@ pub mod db;
 pub mod error;
 pub mod executor;
 pub mod lease;
+pub mod logs;
 pub mod legacy;
 pub mod backup;
 pub mod process;

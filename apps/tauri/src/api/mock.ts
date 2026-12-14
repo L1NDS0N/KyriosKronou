@@ -1,5 +1,6 @@
 // Backend falso para `npm run dev` no navegador: permite iterar no visual sem
 // compilar Rust. Nunca é usado dentro do app Tauri.
+import type { LogEntry } from './types';
 import type { DeviceView, FolderView, GithubActor, NetworkStatus, StFolder } from './types';
 import type { SyncInput, SyncProfile, SyncRun } from './types';
 import type { RetentionInput, RetentionPolicy, RetentionProfile, RetentionRun } from './types';
@@ -126,6 +127,15 @@ function fromInput(input: TaskInput, base?: Task): Task {
   return { ...mk(base?.id ?? crypto.randomUUID(), input.name, input.cronExpression, input.scriptPath, input.enabled), ...input, workingDirectory: input.workingDirectory ?? null, timeoutSecs: input.timeoutSecs ?? 300 } as Task;
 }
 
+// ─── Logs (prévia) ───
+const mockLogs: LogEntry[] = [
+  { ts: iso(-2), level: 'INFO', target: 'kyrios_core::scheduler', message: 'execução concluída', source: 'service', pid: 4242, fields: { task: 'Backup ERP', status: 'success', ms: '8123' } },
+  { ts: iso(-15), level: 'WARN', target: 'kyrios_core::sync::run', message: 'arquivo em uso, tentará de novo', source: 'service', pid: 4242, fields: { profile: 'Documentos → NAS', rel: 'planilha.xlsx' } },
+  { ts: iso(-50), level: 'ERROR', target: 'kyrios_core::backup', message: 'backup falhou', source: 'service', pid: 4242, fields: { profile: 'ERP produção', error: '1045 Access denied' } },
+  { ts: iso(-70), level: 'INFO', target: 'audit', message: 'dispositivo autorizado na rede', source: 'gui', pid: 1, fields: { actor: 'ana#1001', device: 'MFZWI3D-…' } },
+  { ts: iso(-3000), level: 'INFO', target: 'kyrios_chronos_lib', message: 'janela aberta', source: 'gui', pid: 1 },
+];
+
 // ─── Rede (prévia) ───
 const ME = 'O3EYZX7-VLYIYE3-U7Q73UO-UBCVXMO-TIUWMOQ-OTRN52Q-4YRUUCA-RAKU5A3';
 export const MOCK_PEER = 'MFZWI3D-BONSGYC-YLTMRWG-C43ENR5-QXGZDMM-FZWI3DP-BONSGYY-LTMRWAD';
@@ -150,6 +160,12 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
   const id = args.id as string;
   const result: unknown = (() => {
     switch (cmd) {
+      case 'read_logs': {
+        const kind = args.kind as string;
+        const since = Date.now() - ((args.days as number) ?? 7) * 86_400_000;
+        return mockLogs.filter((e) => Date.parse(e.ts) >= since && (kind === 'audit' ? e.target === 'audit' : e.target !== 'audit' && (kind === 'app' || e.level === 'ERROR' || e.level === 'WARN')));
+      }
+      case 'export_logs': return `C:\\ProgramData\\KyriosChronos\\logs\\exports\\kyrios-${args.kind}-20261214-101500.${args.format}`;
       case 'network_status': return net;
       case 'network_start': { const was = net.running; net = { ...net, running: true, port: 8384, deviceId: ME }; return was; }
       case 'network_stop': net = { ...net, running: false, port: null }; return true;

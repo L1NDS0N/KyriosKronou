@@ -10,6 +10,7 @@
 //!   kyrios-chronos-service console     mesmo motor em primeiro plano (Ctrl+C para)
 //!   kyrios-chronos-service run         ponto de entrada do SCM (não chame à mão)
 
+use tracing_subscriber::prelude::*;
 use std::sync::Arc;
 
 use kyrios_core::backup::{BackupObserver, BackupProfile, BackupRun};
@@ -72,19 +73,27 @@ fn init_file_log() {
     let _ = std::fs::create_dir_all(&dir);
     match std::fs::OpenOptions::new().create(true).append(true).open(dir.join("service.log")) {
         Ok(f) => {
-            let _ = tracing_subscriber::fmt().with_ansi(false).with_writer(std::sync::Mutex::new(f)).try_init();
+            let _ = tracing_subscriber::registry()
+                .with(tracing_subscriber::fmt::layer().with_ansi(false).with_writer(std::sync::Mutex::new(f)))
+                .with(file_layer())
+                .try_init();
         }
         Err(_) => {
-            let _ = tracing_subscriber::fmt().try_init();
+            let _ = tracing_subscriber::registry().with(tracing_subscriber::fmt::layer()).with(file_layer()).try_init();
         }
     }
+}
+
+/// Mesmo arquivo da GUI: a tela Logs mostra o que o serviço executou.
+fn file_layer() -> kyrios_core::logs::FileLayer {
+    kyrios_core::logs::FileLayer::new(kyrios_core::logs::log_dir(), "service")
 }
 
 fn main() {
     let cmd = std::env::args().nth(1).unwrap_or_default();
     let result: Result<(), Box<dyn std::error::Error>> = match cmd.as_str() {
         "console" => {
-            let _ = tracing_subscriber::fmt().try_init();
+            let _ = tracing_subscriber::registry().with(tracing_subscriber::fmt::layer()).with(file_layer()).try_init();
             runtime().block_on(engine(async {
                 let _ = tokio::signal::ctrl_c().await;
             }))

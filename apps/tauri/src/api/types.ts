@@ -446,3 +446,13 @@ export interface DeviceView {
 export interface GithubActor { githubId: number; githubLogin: string; githubName: string; githubAvatar: string }
 export interface DeviceFlow { deviceCode: string; userCode: string; verificationUri: string; expiresIn: number; interval: number }
 export type LoginPoll = { status: 'pending'; interval: number } | { status: 'done'; actor: GithubActor } | { status: 'expired' } | { status: 'denied' };
+
+// ─── Logs ───
+export type LogKind = 'app' | 'errors' | 'audit';
+export type ExportFormat = 'json' | 'csv';
+export interface LogEntry {
+  ts: string; level: 'ERROR' | 'WARN' | 'INFO' | 'DEBUG' | 'TRACE'; target: string; message: string;
+  /** Processo que gravou. */
+  source: 'gui' | 'service'; pid: number;
+  fields?: Record<string, string>;
+}

@@ -4,6 +4,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { mockBackend } from './mock';
+import type { ExportFormat, LogEntry, LogKind } from './types';
 import type { DeviceAuth, DeviceFlow, DeviceView, FolderView, GithubActor, LoginPoll, NetworkOverview, NetworkStatus, StFolder } from './types';
 import type { SyncDestination, SyncInput, SyncPreview, SyncProfile, SyncRun } from './types';
 import type { RetentionAnalysis, RetentionInput, RetentionPlan, RetentionPolicy, RetentionProfile, RetentionRun } from './types';
@@ -39,6 +40,11 @@ export const api = {
     status: () => call<ServiceStatus>('service_status'),
     /** Pede elevação (UAC) no Windows. */
     control: (action: ServiceAction) => call<ServiceStatus>('service_control', { action }),
+  },
+  logs: {
+    read: (kind: LogKind, days?: number, limit?: number) => call<LogEntry[]>('read_logs', { kind, days, limit }),
+    /** Devolve o caminho do arquivo gerado. */
+    export: (kind: LogKind, format: ExportFormat, days?: number) => call<string>('export_logs', { kind, format, days }),
   },
   network: {
     status: () => call<NetworkStatus>('network_status'),

@@ -378,3 +378,25 @@ pub async fn test_sync_destination(state: State<'_, AppState>, dest: Destination
     let (detail, learned) = ksync::dest::test(&dest, &pw).await.map_err(kyrios_core::Error::Sync)?;
     Ok(TargetTest { detail, host_key: learned.host_key.or(dest.host_key) })
 }
+
+// ─── Logs ───
+use kyrios_core::logs::{self, ExportFormat, LogEntry, LogKind};
+
+#[tauri::command]
+pub async fn read_logs(kind: LogKind, days: Option<u32>, limit: Option<usize>) -> Result<Vec<LogEntry>> {
+    let (days, limit) = (days.unwrap_or(7).min(logs::KEEP_DAYS as u32), limit.unwrap_or(2000).min(20_000));
+    tokio::task::spawn_blocking(move || logs::read(&logs::log_dir(), kind, days, limit, Local::now().date_naive()))
+        .await
+        .map_err(|e| kyrios_core::Error::Io(std::io::Error::other(e)))
+}
+
+/// Exporta o que está no disco (não o que a tela filtrou) e devolve o caminho.
+#[tauri::command]
+pub async fn export_logs(kind: LogKind, format: ExportFormat, days: Option<u32>) -> Result<String> {
+    let days = days.unwrap_or(7).min(logs::KEEP_DAYS as u32);
+    let dir = logs::log_dir();
+    let entries = logs::read(&dir, kind, days, usize::MAX, Local::now().date_naive());
+    let path = logs::export(&dir, kind, format, &entries)?;
+    tracing::info!(target: "audit", kind = ?kind, format = ?format, count = entries.len(), path = %path.display(), "logs exportados");
+    Ok(path.display().to_string())
+}

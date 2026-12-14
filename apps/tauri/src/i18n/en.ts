@@ -196,6 +196,15 @@ export const en: Messages = {
     folderPathReserved: 'That path is reserved (Κύριος Χρόνος data, Syncthing profile or installation) and cannot be shared.',
     deviceNotAuthorized: 'The folder cannot be shared with a device that is not allowed: {0}', invalidDeviceId: 'Invalid device ID.',
   },
+  logs: {
+    tabs: { app: 'Logs', errors: 'Errors', audit: 'Audit' },
+    when: 'When', level: 'Level', source: 'Source', message: 'Message', period: 'Period',
+    sources: { gui: 'Window', service: 'Service' },
+    search: 'Search message and fields…', allLevels: 'All levels',
+    since: { '1h': 'Last hour', '24h': 'Last 24 hours', '7d': 'Last 7 days', '30d': 'Last 30 days' },
+    count: '{n} of {total}', empty: 'Nothing logged in this period.', more: 'Show more ({n} left)',
+    exported: 'Exported to {path}',
+  },
   soon: {
     title: 'Being migrated',
     text: 'This screen is still being ported from the Electron app. Meanwhile, use the current version for {feature}.',

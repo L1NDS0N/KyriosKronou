@@ -22,7 +22,14 @@ pub struct AppState {
 }
 
 pub fn run() {
-    tracing_subscriber::fmt().try_init().ok();
+    use tracing_subscriber::prelude::*;
+    // Console para desenvolvimento + arquivo compartilhado com o serviço (a
+    // tela Logs lê dele).
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer())
+        .with(kyrios_core::logs::FileLayer::new(kyrios_core::logs::log_dir(), "gui"))
+        .try_init()
+        .ok();
 
     let app = tauri::Builder::default()
         .setup(|app| {
@@ -101,6 +108,8 @@ pub fn run() {
             network::network_logout,
             network::network_authorize,
             network::network_revoke,
+            commands::read_logs,
+            commands::export_logs,
             service::service_status,
             service::service_control,
         ])

@@ -1,3 +1,4 @@
+import { LogsPage } from '../features/logs/LogsPage';
 import { NetworkPage } from '../features/network/NetworkPage';
 import type { ComponentType } from 'react';
 import {
@@ -33,7 +34,7 @@ export const ROUTES = [
   { id: 'network', label: 'nav.network', icon: Network, component: NetworkPage },
   { id: 'services', label: 'nav.services', icon: Server, component: placeholder('nav.services') },
   { id: 'history', label: 'nav.history', icon: ClipboardList, component: HistoryPage, dividerBefore: true },
-  { id: 'logs', label: 'nav.logs', icon: FileText, component: placeholder('nav.logs') },
+  { id: 'logs', label: 'nav.logs', icon: FileText, component: LogsPage },
   { id: 'settings', label: 'nav.settings', icon: Settings, component: SettingsPage },
 ] as const satisfies readonly Route[];
 

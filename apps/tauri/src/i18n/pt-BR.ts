@@ -196,6 +196,15 @@ export const ptBR = {
     folderPathReserved: 'Esse caminho é reservado (dados do Κύριος Χρόνος, perfil do Syncthing ou instalação) e não pode ser compartilhado.',
     deviceNotAuthorized: 'A pasta não pode ser compartilhada com dispositivo não autorizado: {0}', invalidDeviceId: 'ID de dispositivo inválido.',
   },
+  logs: {
+    tabs: { app: 'Logs', errors: 'Erros', audit: 'Auditoria' },
+    when: 'Quando', level: 'Nível', source: 'Origem', message: 'Mensagem', period: 'Período',
+    sources: { gui: 'Janela', service: 'Serviço' },
+    search: 'Buscar na mensagem e nos campos…', allLevels: 'Todos os níveis',
+    since: { '1h': 'Última hora', '24h': 'Últimas 24 horas', '7d': 'Últimos 7 dias', '30d': 'Últimos 30 dias' },
+    count: '{n} de {total}', empty: 'Nada registrado neste período.', more: 'Mostrar mais ({n} restantes)',
+    exported: 'Exportado para {path}',
+  },
   soon: {
     title: 'Em migração',
     text: 'Esta tela ainda está sendo portada do app Electron. Enquanto isso, use a versão atual para {feature}.',
