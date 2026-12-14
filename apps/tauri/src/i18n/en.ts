@@ -236,6 +236,17 @@ export const en: Messages = {
       autostart: 'Start with Windows', autostartHint: 'Opens hidden in the tray when you sign in to Windows. Not needed with the service installed.',
     },
   },
+  update: {
+    title: 'Updates', current: 'Installed version: {v}', check: 'Check for updates', install: 'Install {v}',
+    availablePill: 'Version {v} available', downloading: 'Downloading update… {percent}%',
+    confirmInstall: 'Install version {v}? Κύριος Χρόνος closes during the install and opens again afterwards.',
+    status: { checking: 'Checking…', current: 'Up to date', available: 'Version {v} available', downloading: 'Downloading… {percent}%', ready: 'Installing — the app will restart', blocked: 'Unavailable', error: 'Failed' },
+    blockedEnv: 'Updates turned off by KYRIOS_SKIP_UPDATES.', blockedDev: 'Development build: there is no installation to update.',
+    notConfigured: 'This build has no signing public key; without it no package is accepted.',
+    checkFailed: 'Could not check for updates: {0}', installFailed: 'The update failed: {0}',
+    busy: '{0} run(s) in progress. Install when they finish, so a backup or sync is not cut short.',
+    nothingPending: 'Check for the update again before installing.',
+  },
   error: {
     invalidCron: 'Invalid cron expression.', taskNotFound: 'Task not found.', validation: 'Fill in the required fields.',
     database: 'Database failure.', io: 'Read/write failure.', json: 'Corrupted data.', unknown: 'Unexpected error.',

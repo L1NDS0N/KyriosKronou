@@ -127,6 +127,7 @@ function fromInput(input: TaskInput, base?: Task): Task {
   return { ...mk(base?.id ?? crypto.randomUUID(), input.name, input.cronExpression, input.scriptPath, input.enabled), ...input, workingDirectory: input.workingDirectory ?? null, timeoutSecs: input.timeoutSecs ?? 300 } as Task;
 }
 
+let updateState = { status: 'idle', current: '2.0.0', version: '', notes: '', percent: 0, reason: '' };
 let windowPrefs = { closeToTray: true, autostart: false };
 
 // ─── Serviços NSSM (prévia) ───
@@ -182,6 +183,9 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
   const id = args.id as string;
   const result: unknown = (() => {
     switch (cmd) {
+      case 'update_state': return updateState;
+      case 'update_check': updateState = { ...updateState, status: 'available', version: '2.1.0', notes: 'Correções no sincronismo.', reason: '' }; return updateState;
+      case 'update_install': updateState = { ...updateState, status: 'ready', percent: 100 }; return updateState;
       case 'set_tray_labels': return undefined;
       case 'get_window_prefs': return windowPrefs;
       case 'set_window_prefs': windowPrefs = { ...(args.prefs as typeof windowPrefs) }; return windowPrefs;

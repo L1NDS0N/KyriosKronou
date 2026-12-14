@@ -157,6 +157,7 @@ fn code_of(e: Error) -> String {
 /// Executa e grava. Erro do trabalho vira execução `error` no histórico;
 /// só falha de banco sobe como `Err`.
 pub async fn run_and_record(conn: &Connection, p: &SyncProfile, trigger: &str, obs: &dyn SyncObserver) -> Result<SyncRun> {
+    let _work = crate::scheduler::WorkGuard::new();
     let clock = Instant::now();
     let mut run = SyncRun {
         id: uuid::Uuid::new_v4().to_string(), profile_id: p.id.clone(), profile_name: p.name.clone(), dest: p.dest.label(), started_at: Utc::now(),

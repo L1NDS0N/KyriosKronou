@@ -265,6 +265,7 @@ pub async fn analyze_folder(folder: &str, policy: &Policy) -> Result<super::anal
 /// Executa e grava. Nunca devolve erro do trabalho em si: ele vira uma
 /// execução com status `error` no histórico.
 pub async fn run_and_record(conn: &Connection, p: &RetentionProfile) -> Result<RetentionRun> {
+    let _work = crate::scheduler::WorkGuard::new();
     let started_at = Utc::now();
     let clock = Instant::now();
     let pid = std::process::id();

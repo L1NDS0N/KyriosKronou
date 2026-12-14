@@ -4,12 +4,15 @@ import { useEvent } from './hooks/useEvent';
 import { ROUTES, type RouteId } from './app/routes';
 import { AppShell } from './components/layout/AppShell';
 import { SchedulerPill } from './components/layout/SchedulerPill';
+import { UpdatePill } from './components/layout/UpdatePill';
 import { useI18n, type Lang } from './i18n';
 
 const LANGS: { code: Lang; label: string }[] = [
   { code: 'pt-BR', label: 'PT' },
   { code: 'en', label: 'EN' },
 ];
+
+const UPDATE_CHECK_DELAY_MS = 15_000;
 
 export function App() {
   const { t, lang, setLang } = useI18n();
@@ -24,11 +27,18 @@ export function App() {
       network: t('nav.network'), logs: t('nav.logs'), settings: t('nav.settings'), closeToTray: t('tray.closeToTray'), quit: t('tray.quit'),
     }).catch(() => undefined);
   }, [t]);
+  // Confere em silêncio pouco depois de abrir; bloqueado (dev, sem chave)
+  // só aparece em Configurações.
+  useEffect(() => {
+    const h = window.setTimeout(() => void api.update.check().catch(() => undefined), UPDATE_CHECK_DELAY_MS);
+    return () => window.clearTimeout(h);
+  }, []);
   const current = ROUTES.find((r) => r.id === route) ?? ROUTES[0];
   const Page = current.component;
 
   const topbarRight = (
     <>
+      <UpdatePill onOpen={() => setRoute('settings')} />
       <SchedulerPill />
       {LANGS.map((l) => (
         <button key={l.code} type="button" className="btn" data-size="sm" aria-pressed={lang === l.code} data-variant={lang === l.code ? 'primary' : undefined} onClick={() => setLang(l.code)}>

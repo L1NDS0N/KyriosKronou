@@ -476,3 +476,7 @@ export interface TrayLabels {
   sync: string; retention: string; network: string; logs: string; settings: string; closeToTray: string; quit: string;
 }
 export interface WindowPrefs { closeToTray: boolean; autostart: boolean }
+
+// ─── Atualização ───
+export type UpdateStatus = 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'blocked' | 'error';
+export interface UpdateState { status: UpdateStatus; current: string; version: string; notes: string; percent: number; reason: string }

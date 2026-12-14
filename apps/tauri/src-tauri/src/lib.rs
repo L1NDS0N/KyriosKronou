@@ -7,6 +7,7 @@ mod network;
 mod nssm;
 mod service;
 mod tray;
+mod updater;
 
 use std::sync::Arc;
 
@@ -36,10 +37,17 @@ pub fn run() {
         .try_init()
         .ok();
 
-    let app = tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // Sem chave pública no build o plugin nem sobe (exigiria a chave na
+    // config e recusaria abrir o app); a tela mostra "não configurado".
+    if let Some(p) = updater::plugin() {
+        builder = builder.plugin(p);
+    }
+    let app = builder
         // Aberto pelo "Iniciar com o Windows": sobe escondido na bandeja.
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![AUTOSTART_FLAG])))
         .manage(tray::TrayState::default())
+        .manage(updater::UpdaterState::default())
         .on_window_event(|w, e| {
             // Fechar esconde: o agendador desta janela continua (sem serviço,
             // é ele que executa as tarefas). "Sair" na bandeja fecha de verdade.
@@ -151,6 +159,9 @@ pub fn run() {
             tray::set_tray_labels,
             tray::get_window_prefs,
             tray::set_window_prefs,
+            updater::update_state,
+            updater::update_check,
+            updater::update_install,
             service::service_status,
             service::service_control,
         ])

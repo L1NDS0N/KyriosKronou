@@ -48,5 +48,16 @@
     ],
     "publisher": "l1nds0n"
   },
-  "mainBinaryName": "KyriosChronos"
+  "mainBinaryName": "KyriosChronos",
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": [
+        "https://github.com/L1NDS0N/KyriosKronou/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
 }

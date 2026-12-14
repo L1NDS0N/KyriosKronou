@@ -190,6 +190,30 @@ controla em Configurações. Não portado do Electron: renomear (que reinstalava
 tarefas/backups implantados como serviço próprio — aqui o agendador do Kyrios executa tudo.
 ⚠️ Ainda não medido contra um NSSM real no Windows (testado com um `nssm` falso em UTF-16).
 
+## Atualização automática
+
+Updater do Tauri (`src-tauri/src/updater.rs`): o pacote só é aceito com assinatura minisign
+válida. Feed fixo no repositório oficial
+(`releases/latest/download/latest.json`, ao lado do `latest.yml` do Electron, sem conflito).
+Guardas: build de desenvolvimento, `KYRIOS_SKIP_UPDATES=1`, build sem chave pública (o plugin
+nem é registrado — exigiria a chave e recusaria abrir o app) e trabalho em andamento neste
+processo (`scheduler::running_work`: tarefa, backup, sincronismo ou retenção).
+A janela confere 15 s depois de abrir; versão nova vira um aviso no topo; instalar pede
+confirmação, baixa com progresso e roda o NSIS em modo passivo.
+
+**Para ligar** (uma vez, por quem controla o repositório):
+
+1. `npx tauri signer generate -w kyrios-updater.key` — guarde a chave privada fora do repo.
+2. Secrets do GitHub: `TAURI_SIGNING_PRIVATE_KEY` (conteúdo da `.key`) e
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; variável `KYRIOS_UPDATER_PUBKEY` (conteúdo do `.pub`).
+3. No build de release: `KYRIOS_UPDATER_PUBKEY` no ambiente,
+   `npx tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'`, depois
+   `node scripts/updater-manifest.mjs <versão> <setup.exe> latest.json` e anexar o `.exe` e o
+   `latest.json` à release `v<versão>`. (O release.yml ainda publica só o Electron.)
+
+Testado: os dois modos de build abrem no app real (com e sem chave); guardas, contador de
+execuções e o `latest.json`. Não testado: o ciclo baixar → verificar → instalar num Windows.
+
 ## Bandeja
 
 Ícone com menu: abrir, executar tarefa, executar backup (rodam direto, pelo mesmo código do
@@ -269,7 +293,7 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Logs: arquivo compartilhado GUI × serviço, abas logs/erros/auditoria, filtros, exportação
 - [x] Serviços NSSM: listar, criar, editar, iniciar/parar/reiniciar, remover (UAC)
 - [x] Bandeja (menu, fechar para a bandeja, iniciar com o Windows)
-- [ ] Atualização automática
+- [x] Atualização automática (cliente, guardas, `latest.json`) — falta a chave de assinatura e o passo no release.yml
 - [ ] Painel web (login GitHub Device Flow, allowlist, auditoria)
 - [x] Substituir o Electron no instalador e importar tarefas/histórico (JSON → libSQL)
 - [x] Importar perfis e histórico de backup

@@ -37,7 +37,39 @@ pub fn due_tasks<'a>(tasks: &'a [Task], now: &DateTime<Local>) -> Vec<&'a Task> 
 }
 
 /// Roda uma tarefa e grava o resultado.
+/// Quantas execuções (tarefa, backup, sincronismo, retenção) estão em curso
+/// NESTE processo. A atualização recusa instalar com algo rodando: o
+/// instalador fecha o app e deixaria um backup ou cópia pela metade.
+static RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn running_work() -> usize {
+    RUNNING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Conta enquanto viver; o Drop desconta mesmo em erro ou panic.
+pub struct WorkGuard(());
+
+impl WorkGuard {
+    pub fn new() -> Self {
+        RUNNING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        WorkGuard(())
+    }
+}
+
+impl Default for WorkGuard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for WorkGuard {
+    fn drop(&mut self) {
+        RUNNING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 pub async fn run_and_record(conn: &Connection, task: &Task, observer: &dyn RunObserver) -> Result<HistoryEntry> {
+    let _work = WorkGuard::new();
     let entry = executor::run(task, observer).await;
     let history = HistoryRepo(conn);
     history.insert(&entry).await?;
@@ -49,6 +81,7 @@ pub async fn run_and_record(conn: &Connection, task: &Task, observer: &dyn RunOb
 /// copiado de outra máquina: DPAPI é por máquina) vira execução com erro
 /// registrada, não silêncio.
 pub async fn run_backup_and_record(conn: &Connection, profile: &BackupProfile, tools: &ToolPaths, obs: &dyn BackupObserver) -> Result<BackupRun> {
+    let _work = WorkGuard::new();
     let run = match BackupRepo::secrets(profile) {
         Ok(secrets) => backup::run_profile(profile, &secrets, tools, obs).await,
         Err(e) => BackupRun {
@@ -288,6 +321,32 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
 
     pub async fn run_forever(self) {
         self.run_until(std::future::pending()).await
+    }
+}
+
+#[cfg(test)]
+mod work_tests {
+    #[test]
+    fn contador_desconta_mesmo_em_panic() {
+        // Outros testes rodam execuções em paralelo e mexem no mesmo contador:
+        // mede o próprio efeito, não o valor absoluto.
+        use super::{WorkGuard, RUNNING};
+        use std::sync::atomic::Ordering::SeqCst;
+        let a = WorkGuard::new();
+        assert!(super::running_work() >= 1);
+        drop(a);
+        let r = std::panic::catch_unwind(|| {
+            let _g = WorkGuard::new();
+            panic!("falha no meio");
+        });
+        assert!(r.is_err());
+        // Uma contagem que vazasse ficaria presa acima de zero para sempre;
+        // aqui o guard foi solto pelo unwind, então o valor volta a cair.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while RUNNING.load(SeqCst) > 0 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(RUNNING.load(SeqCst), 0);
     }
 }
 

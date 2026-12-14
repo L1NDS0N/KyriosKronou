@@ -4,6 +4,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { mockBackend } from './mock';
+import type { UpdateState } from './types';
 import type { TrayLabels, WindowPrefs } from './types';
 import type { NssmOp, NssmService, NssmStatus } from './types';
 import type { ExportFormat, LogEntry, LogKind } from './types';
@@ -42,6 +43,12 @@ export const api = {
     status: () => call<ServiceStatus>('service_status'),
     /** Pede elevação (UAC) no Windows. */
     control: (action: ServiceAction) => call<ServiceStatus>('service_control', { action }),
+  },
+  update: {
+    state: () => call<UpdateState>('update_state'),
+    check: () => call<UpdateState>('update_check'),
+    /** Baixa, confere a assinatura e instala; no Windows o app fecha. */
+    install: () => call<UpdateState>('update_install'),
   },
   tray: {
     /** O menu da bandeja usa os textos do i18n da janela. */
@@ -124,7 +131,7 @@ export const api = {
 };
 
 // Nomes espelhados em src-tauri/src/events.rs.
-export const EVENTS = { runOutput: 'run://output', runFinished: 'run://finished', ownership: 'scheduler://ownership', backupStep: 'backup://step', backupFinished: 'backup://finished', retentionFinished: 'retention://finished', syncFinished: 'sync://finished', syncProgress: 'sync://progress', trayNavigate: 'tray://navigate', settingsChanged: 'settings://changed' } as const;
+export const EVENTS = { runOutput: 'run://output', runFinished: 'run://finished', ownership: 'scheduler://ownership', backupStep: 'backup://step', backupFinished: 'backup://finished', retentionFinished: 'retention://finished', syncFinished: 'sync://finished', syncProgress: 'sync://progress', trayNavigate: 'tray://navigate', settingsChanged: 'settings://changed', updateState: 'update://state' } as const;
 
 export interface RunOutputEvent {
   taskId: string;

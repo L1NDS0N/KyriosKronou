@@ -1,4 +1,5 @@
 import { ServiceCard } from './ServiceCard';
+import { UpdateCard } from './UpdateCard';
 import { WindowCard } from './WindowCard';
 
 export function SettingsPage() {
@@ -6,6 +7,7 @@ export function SettingsPage() {
     <>
       <WindowCard />
       <ServiceCard />
+      <UpdateCard />
     </>
   );
 }

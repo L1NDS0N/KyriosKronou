@@ -188,3 +188,8 @@ textarea.input { resize: vertical; min-height: 56px; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; }
 .setting-row + .setting-row { border-top: 1px solid var(--glass-border); }
 .setting-label { font-weight: 500; }
+
+/* Aviso de atualização no topo: pill clicável. */
+.pill-action { cursor: pointer; color: var(--green); border-color: var(--green-line); font: inherit; font-size: 11px; }
+.pill-action:hover { background: var(--green-dim); }
+.update-notes { white-space: pre-wrap; color: var(--text2); margin: 8px 0 12px; }

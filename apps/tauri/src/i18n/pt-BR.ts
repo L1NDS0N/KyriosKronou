@@ -236,6 +236,17 @@ export const ptBR = {
       autostart: 'Iniciar com o Windows', autostartHint: 'Abre escondido na bandeja quando você entra no Windows. Não é necessário com o serviço instalado.',
     },
   },
+  update: {
+    title: 'Atualização', current: 'Versão instalada: {v}', check: 'Procurar atualização', install: 'Instalar {v}',
+    availablePill: 'Versão {v} disponível', downloading: 'Baixando atualização… {percent}%',
+    confirmInstall: 'Instalar a versão {v}? O Κύριος Χρόνος fecha durante a instalação e abre de novo em seguida.',
+    status: { checking: 'Procurando…', current: 'Atualizado', available: 'Versão {v} disponível', downloading: 'Baixando… {percent}%', ready: 'Instalando — o app vai reiniciar', blocked: 'Indisponível', error: 'Falhou' },
+    blockedEnv: 'Atualizações desligadas por KYRIOS_SKIP_UPDATES.', blockedDev: 'Versão de desenvolvimento: não há instalação para atualizar.',
+    notConfigured: 'Este build não tem a chave pública de assinatura; sem ela nenhum pacote é aceito.',
+    checkFailed: 'Não foi possível procurar atualização: {0}', installFailed: 'A atualização falhou: {0}',
+    busy: 'Há {0} execução(ões) em andamento. Instale quando terminarem, para não interromper um backup ou sincronismo.',
+    nothingPending: 'Procure a atualização de novo antes de instalar.',
+  },
   error: {
     invalidCron: 'Expressão cron inválida.', taskNotFound: 'Tarefa não encontrada.', validation: 'Preencha os campos obrigatórios.',
     database: 'Falha no banco de dados.', io: 'Falha de leitura/gravação.', json: 'Dados corrompidos.', unknown: 'Erro inesperado.',
