@@ -469,3 +469,10 @@ export interface NssmStatus { installed: boolean; path: string | null; version: 
 export type NssmOp =
   | { op: 'install' | 'update'; name: string; params: NssmParams }
   | { op: 'start' | 'stop' | 'restart' | 'remove'; name: string };
+
+// ─── Bandeja / janela ───
+export interface TrayLabels {
+  tooltip: string; show: string; runTask: string; noTasks: string; runBackup: string; noBackups: string;
+  sync: string; retention: string; network: string; logs: string; settings: string; closeToTray: string; quit: string;
+}
+export interface WindowPrefs { closeToTray: boolean; autostart: boolean }

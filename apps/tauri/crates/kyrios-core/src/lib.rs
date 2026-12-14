@@ -19,6 +19,7 @@ pub mod paths;
 pub mod repo;
 pub mod retention;
 pub mod scheduler;
+pub mod settings;
 pub mod sync;
 pub mod syncthing;
 

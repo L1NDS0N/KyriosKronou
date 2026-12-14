@@ -225,6 +225,17 @@ export const ptBR = {
     authFailed: 'Usuário ou senha recusados pelo destino.',
     smbPath: 'Use um caminho UNC: \\\\servidor\\compartilhamento\\pasta.',
   },
+  tray: {
+    show: 'Abrir Κύριος Χρόνος', runTask: 'Executar tarefa', noTasks: 'Nenhuma tarefa', runBackup: 'Executar backup', noBackups: 'Nenhum backup',
+    closeToTray: 'Fechar para a bandeja', quit: 'Sair',
+  },
+  settings: {
+    window: {
+      title: 'Janela', closeToTray: 'Fechar para a bandeja',
+      closeToTrayHint: 'Fechar a janela a esconde na bandeja e o agendador continua. Para encerrar, use “Sair” no menu da bandeja.',
+      autostart: 'Iniciar com o Windows', autostartHint: 'Abre escondido na bandeja quando você entra no Windows. Não é necessário com o serviço instalado.',
+    },
+  },
   error: {
     invalidCron: 'Expressão cron inválida.', taskNotFound: 'Tarefa não encontrada.', validation: 'Preencha os campos obrigatórios.',
     database: 'Falha no banco de dados.', io: 'Falha de leitura/gravação.', json: 'Dados corrompidos.', unknown: 'Erro inesperado.',

@@ -190,6 +190,17 @@ controla em Configurações. Não portado do Electron: renomear (que reinstalava
 tarefas/backups implantados como serviço próprio — aqui o agendador do Kyrios executa tudo.
 ⚠️ Ainda não medido contra um NSSM real no Windows (testado com um `nssm` falso em UTF-16).
 
+## Bandeja
+
+Ícone com menu: abrir, executar tarefa, executar backup (rodam direto, pelo mesmo código do
+botão), Sincronismo/Retenção/Rede/Logs/Configurações (abrem a tela — sincronismo e retenção
+apagam arquivos e a confirmação mora na tela), "Fechar para a bandeja" e Sair. Os rótulos
+vêm do i18n da janela (`set_tray_labels`), reenviados ao trocar o idioma.
+Configurações → Janela: fechar para a bandeja (padrão ligado, no banco) e iniciar com o
+Windows (`HKCU\…\Run`, abre escondido com `--minimized`).
+Medido: sem a biblioteca de bandeja (Linux sem appindicator) o tray dá *panic*, não erro;
+o setup o captura e, sem ícone, fechar volta a fechar de verdade (nunca esconde sem volta).
+
 ## Logs
 
 GUI e serviço gravam no mesmo arquivo diário `%ProgramData%\KyriosChronos\logs\kyrios-AAAA-MM-DD.jsonl`
@@ -257,7 +268,8 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [ ] Rede: instâncias, pré/pós-sincronismo, compressão, instalação pelo Chocolatey
 - [x] Logs: arquivo compartilhado GUI × serviço, abas logs/erros/auditoria, filtros, exportação
 - [x] Serviços NSSM: listar, criar, editar, iniciar/parar/reiniciar, remover (UAC)
-- [ ] Bandeja, atualização automática
+- [x] Bandeja (menu, fechar para a bandeja, iniciar com o Windows)
+- [ ] Atualização automática
 - [ ] Painel web (login GitHub Device Flow, allowlist, auditoria)
 - [x] Substituir o Electron no instalador e importar tarefas/histórico (JSON → libSQL)
 - [x] Importar perfis e histórico de backup

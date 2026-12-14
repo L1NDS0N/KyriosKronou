@@ -127,6 +127,8 @@ function fromInput(input: TaskInput, base?: Task): Task {
   return { ...mk(base?.id ?? crypto.randomUUID(), input.name, input.cronExpression, input.scriptPath, input.enabled), ...input, workingDirectory: input.workingDirectory ?? null, timeoutSecs: input.timeoutSecs ?? 300 } as Task;
 }
 
+let windowPrefs = { closeToTray: true, autostart: false };
+
 // ─── Serviços NSSM (prévia) ───
 const nssmParams = (application: string, parameters = '', startup: NssmParams['startup'] = 'automatic'): NssmParams => ({ application, parameters, directory: '', displayName: '', description: '', stdout: '', stderr: '', startup });
 let nssmServices: NssmService[] = [
@@ -180,6 +182,9 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
   const id = args.id as string;
   const result: unknown = (() => {
     switch (cmd) {
+      case 'set_tray_labels': return undefined;
+      case 'get_window_prefs': return windowPrefs;
+      case 'set_window_prefs': windowPrefs = { ...(args.prefs as typeof windowPrefs) }; return windowPrefs;
       case 'nssm_status': return { installed: true, path: 'C:\\ProgramData\\chocolatey\\bin\\nssm.exe', version: '2.24-101' };
       case 'nssm_list': return nssmServices;
       case 'nssm_apply': return nssmApply(args.op as NssmOp);

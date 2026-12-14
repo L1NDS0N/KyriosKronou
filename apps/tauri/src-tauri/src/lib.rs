@@ -6,6 +6,7 @@ mod events;
 mod network;
 mod nssm;
 mod service;
+mod tray;
 
 use std::sync::Arc;
 
@@ -22,17 +23,33 @@ pub struct AppState {
     pub actor: std::sync::Mutex<Option<kyrios_core::syncthing::auth::Actor>>,
 }
 
+const AUTOSTART_FLAG: &str = "--minimized";
+
 pub fn run() {
     use tracing_subscriber::prelude::*;
     // Console para desenvolvimento + arquivo compartilhado com o serviço (a
     // tela Logs lê dele).
     tracing_subscriber::registry()
-        .with(tracing_subscriber::fmt::layer())
+        // Sem filtro o console mostrava TRACE de cada consulta do libsql.
+        .with(tracing_subscriber::fmt::layer().with_filter(tracing_subscriber::filter::LevelFilter::INFO))
         .with(kyrios_core::logs::FileLayer::new(kyrios_core::logs::log_dir(), "gui"))
         .try_init()
         .ok();
 
     let app = tauri::Builder::default()
+        // Aberto pelo "Iniciar com o Windows": sobe escondido na bandeja.
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![AUTOSTART_FLAG])))
+        .manage(tray::TrayState::default())
+        .on_window_event(|w, e| {
+            // Fechar esconde: o agendador desta janela continua (sem serviço,
+            // é ele que executa as tarefas). "Sair" na bandeja fecha de verdade.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                if w.app_handle().state::<tray::TrayState>().hide_on_close() {
+                    api.prevent_close();
+                    let _ = w.hide();
+                }
+            }
+        })
         .setup(|app| {
             let db = tauri::async_runtime::block_on(Db::open(&DbConfig::Local { path: paths::database_file() }))?;
             let conn = db.conn().clone();
@@ -43,6 +60,23 @@ pub fn run() {
                 tracing::error!("importação do Electron falhou: {e}");
             }
             let network = kyrios_core::syncthing::Network::new(conn.clone(), kyrios_core::syncthing::daemon::Daemon::new(kyrios_core::syncthing::home()));
+            let prefs = tauri::async_runtime::block_on(kyrios_core::settings::load(&conn)).unwrap_or_default();
+            app.state::<tray::TrayState>().close_to_tray.store(prefs.close_to_tray, std::sync::atomic::Ordering::SeqCst);
+            // Bandeja indisponível (ex.: Linux sem appindicator) não impede o
+            // app de abrir; só desliga o esconder.
+            // Medido: no Linux sem a biblioteca o tray dá panic (dlopen), não
+            // erro. catch_unwind segura os dois casos.
+            let handle = app.handle().clone();
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tray::init(&handle))) {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => tracing::warn!("bandeja indisponível: {e}"),
+                Err(_) => tracing::warn!("bandeja indisponível: a biblioteca do sistema não carregou"),
+            }
+            if std::env::args().any(|a| a == AUTOSTART_FLAG) && app.state::<tray::TrayState>().hide_on_close() {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
             app.manage(AppState { db, network, actor: std::sync::Mutex::new(None) });
 
             // A GUI disputa o lease como `Gui`: executa só se não houver serviço
@@ -114,6 +148,9 @@ pub fn run() {
             nssm::nssm_status,
             nssm::nssm_list,
             nssm::nssm_apply,
+            tray::set_tray_labels,
+            tray::get_window_prefs,
+            tray::set_window_prefs,
             service::service_status,
             service::service_control,
         ])

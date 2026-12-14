@@ -4,6 +4,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { mockBackend } from './mock';
+import type { TrayLabels, WindowPrefs } from './types';
 import type { NssmOp, NssmService, NssmStatus } from './types';
 import type { ExportFormat, LogEntry, LogKind } from './types';
 import type { DeviceAuth, DeviceFlow, DeviceView, FolderView, GithubActor, LoginPoll, NetworkOverview, NetworkStatus, StFolder } from './types';
@@ -41,6 +42,14 @@ export const api = {
     status: () => call<ServiceStatus>('service_status'),
     /** Pede elevação (UAC) no Windows. */
     control: (action: ServiceAction) => call<ServiceStatus>('service_control', { action }),
+  },
+  tray: {
+    /** O menu da bandeja usa os textos do i18n da janela. */
+    setLabels: (labels: TrayLabels) => call<void>('set_tray_labels', { labels }),
+  },
+  window: {
+    prefs: () => call<WindowPrefs>('get_window_prefs'),
+    setPrefs: (prefs: WindowPrefs) => call<WindowPrefs>('set_window_prefs', { prefs }),
   },
   nssm: {
     status: () => call<NssmStatus>('nssm_status'),
@@ -115,7 +124,7 @@ export const api = {
 };
 
 // Nomes espelhados em src-tauri/src/events.rs.
-export const EVENTS = { runOutput: 'run://output', runFinished: 'run://finished', ownership: 'scheduler://ownership', backupStep: 'backup://step', backupFinished: 'backup://finished', retentionFinished: 'retention://finished', syncFinished: 'sync://finished', syncProgress: 'sync://progress' } as const;
+export const EVENTS = { runOutput: 'run://output', runFinished: 'run://finished', ownership: 'scheduler://ownership', backupStep: 'backup://step', backupFinished: 'backup://finished', retentionFinished: 'retention://finished', syncFinished: 'sync://finished', syncProgress: 'sync://progress', trayNavigate: 'tray://navigate', settingsChanged: 'settings://changed' } as const;
 
 export interface RunOutputEvent {
   taskId: string;

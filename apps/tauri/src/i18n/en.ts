@@ -225,6 +225,17 @@ export const en: Messages = {
     authFailed: 'User or password rejected by the target.',
     smbPath: 'Use a UNC path: \\\\server\\share\\folder.',
   },
+  tray: {
+    show: 'Open Κύριος Χρόνος', runTask: 'Run task', noTasks: 'No tasks', runBackup: 'Run backup', noBackups: 'No backups',
+    closeToTray: 'Close to tray', quit: 'Quit',
+  },
+  settings: {
+    window: {
+      title: 'Window', closeToTray: 'Close to tray',
+      closeToTrayHint: 'Closing the window hides it in the tray and the scheduler keeps running. To exit, use “Quit” in the tray menu.',
+      autostart: 'Start with Windows', autostartHint: 'Opens hidden in the tray when you sign in to Windows. Not needed with the service installed.',
+    },
+  },
   error: {
     invalidCron: 'Invalid cron expression.', taskNotFound: 'Task not found.', validation: 'Fill in the required fields.',
     database: 'Database failure.', io: 'Read/write failure.', json: 'Corrupted data.', unknown: 'Unexpected error.',

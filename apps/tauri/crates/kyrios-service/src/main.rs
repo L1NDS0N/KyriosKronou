@@ -74,12 +74,12 @@ fn init_file_log() {
     match std::fs::OpenOptions::new().create(true).append(true).open(dir.join("service.log")) {
         Ok(f) => {
             let _ = tracing_subscriber::registry()
-                .with(tracing_subscriber::fmt::layer().with_ansi(false).with_writer(std::sync::Mutex::new(f)))
+                .with(tracing_subscriber::fmt::layer().with_ansi(false).with_writer(std::sync::Mutex::new(f)).with_filter(tracing_subscriber::filter::LevelFilter::INFO))
                 .with(file_layer())
                 .try_init();
         }
         Err(_) => {
-            let _ = tracing_subscriber::registry().with(tracing_subscriber::fmt::layer()).with(file_layer()).try_init();
+            let _ = tracing_subscriber::registry().with(tracing_subscriber::fmt::layer().with_filter(tracing_subscriber::filter::LevelFilter::INFO)).with(file_layer()).try_init();
         }
     }
 }
@@ -107,7 +107,7 @@ fn main() {
     let cmd = std::env::args().nth(1).unwrap_or_default();
     let result: Result<(), Box<dyn std::error::Error>> = match cmd.as_str() {
         "console" => {
-            let _ = tracing_subscriber::registry().with(tracing_subscriber::fmt::layer()).with(file_layer()).try_init();
+            let _ = tracing_subscriber::registry().with(tracing_subscriber::fmt::layer().with_filter(tracing_subscriber::filter::LevelFilter::INFO)).with(file_layer()).try_init();
             runtime().block_on(engine(async {
                 let _ = tokio::signal::ctrl_c().await;
             }))

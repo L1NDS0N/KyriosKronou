@@ -183,3 +183,8 @@ textarea.input { resize: vertical; min-height: 56px; }
 .log-fields { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--text2); font-size: .82em; }
 /* Filtros lado a lado na barra: o .input padrão ocupa a largura toda. */
 .toolbar-group .input.select { width: auto; min-width: 160px; }
+
+/* Configurações: texto à esquerda, controle à direita. */
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; }
+.setting-row + .setting-row { border-top: 1px solid var(--glass-border); }
+.setting-label { font-weight: 500; }
