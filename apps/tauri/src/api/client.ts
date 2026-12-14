@@ -4,6 +4,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { mockBackend } from './mock';
+import type { NssmOp, NssmService, NssmStatus } from './types';
 import type { ExportFormat, LogEntry, LogKind } from './types';
 import type { DeviceAuth, DeviceFlow, DeviceView, FolderView, GithubActor, LoginPoll, NetworkOverview, NetworkStatus, StFolder } from './types';
 import type { SyncDestination, SyncInput, SyncPreview, SyncProfile, SyncRun } from './types';
@@ -40,6 +41,12 @@ export const api = {
     status: () => call<ServiceStatus>('service_status'),
     /** Pede elevação (UAC) no Windows. */
     control: (action: ServiceAction) => call<ServiceStatus>('service_control', { action }),
+  },
+  nssm: {
+    status: () => call<NssmStatus>('nssm_status'),
+    list: () => call<NssmService[]>('nssm_list'),
+    /** Pede elevação (UAC); devolve o serviço como ficou (null se removido). */
+    apply: (op: NssmOp) => call<NssmService | null>('nssm_apply', { op }),
   },
   logs: {
     read: (kind: LogKind, days?: number, limit?: number) => call<LogEntry[]>('read_logs', { kind, days, limit }),

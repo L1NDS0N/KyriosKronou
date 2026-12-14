@@ -29,6 +29,9 @@ pub enum Error {
     /// Código de i18n da rede Syncthing (`network.*`), às vezes com `|detalhe`.
     #[error("{0}")]
     Network(String),
+    /// Código de i18n dos serviços NSSM (`services.*`), às vezes com `|detalhe`.
+    #[error("{0}")]
+    Services(String),
     #[error("dados inválidos: {0}")]
     Validation(String),
     #[error("banco de dados: {0}")]
@@ -52,6 +55,7 @@ impl Error {
             Error::SyncProfileNotFound(_) => "error.syncProfileNotFound",
             Error::Sync(_) => "error.sync",
             Error::Network(_) => "error.network",
+            Error::Services(_) => "error.services",
             Error::Validation(_) => "error.validation",
             Error::Db(_) => "error.database",
             Error::Io(_) => "error.io",

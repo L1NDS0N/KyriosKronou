@@ -1,6 +1,6 @@
 // Backend falso para `npm run dev` no navegador: permite iterar no visual sem
 // compilar Rust. Nunca é usado dentro do app Tauri.
-import type { LogEntry } from './types';
+import type { LogEntry, NssmOp, NssmParams, NssmService } from './types';
 import type { DeviceView, FolderView, GithubActor, NetworkStatus, StFolder } from './types';
 import type { SyncInput, SyncProfile, SyncRun } from './types';
 import type { RetentionInput, RetentionPolicy, RetentionProfile, RetentionRun } from './types';
@@ -127,6 +127,26 @@ function fromInput(input: TaskInput, base?: Task): Task {
   return { ...mk(base?.id ?? crypto.randomUUID(), input.name, input.cronExpression, input.scriptPath, input.enabled), ...input, workingDirectory: input.workingDirectory ?? null, timeoutSecs: input.timeoutSecs ?? 300 } as Task;
 }
 
+// ─── Serviços NSSM (prévia) ───
+const nssmParams = (application: string, parameters = '', startup: NssmParams['startup'] = 'automatic'): NssmParams => ({ application, parameters, directory: '', displayName: '', description: '', stdout: '', stderr: '', startup });
+let nssmServices: NssmService[] = [
+  { name: 'nginx', state: 'running', params: { ...nssmParams('C:\\nginx\\nginx.exe', '-p C:\\nginx'), directory: 'C:\\nginx', displayName: 'Nginx', description: 'Proxy reverso do ERP' } },
+  { name: 'php-cgi', state: 'stopped', params: nssmParams('C:\\php\\php-cgi.exe', '-b 127.0.0.1:9000', 'manual') },
+];
+function nssmApply(op: NssmOp): NssmService | null {
+  if (!/^[A-Za-z0-9_.-][A-Za-z0-9 _.-]{0,199}$/.test(op.name)) throw { code: 'error.services', message: 'services.invalidName' };
+  if (op.name.toLowerCase() === 'kyrioschronos') throw { code: 'error.services', message: 'services.protected' };
+  const cur = nssmServices.find((s) => s.name === op.name);
+  const put = (s: NssmService) => { nssmServices = [...nssmServices.filter((x) => x.name !== s.name), s].sort((a, b) => a.name.localeCompare(b.name)); return s; };
+  switch (op.op) {
+    case 'install': case 'update':
+      if (!/^([A-Za-z]:\\|\\\\)/.test(op.params.application)) throw { code: 'error.services', message: 'services.applicationNotAbsolute' };
+      return put({ name: op.name, state: cur?.state ?? 'stopped', params: op.params });
+    case 'remove': nssmServices = nssmServices.filter((x) => x.name !== op.name); return null;
+    default: return put({ ...cur!, state: op.op === 'stop' ? 'stopped' : 'running' });
+  }
+}
+
 // ─── Logs (prévia) ───
 const mockLogs: LogEntry[] = [
   { ts: iso(-2), level: 'INFO', target: 'kyrios_core::scheduler', message: 'execução concluída', source: 'service', pid: 4242, fields: { task: 'Backup ERP', status: 'success', ms: '8123' } },
@@ -160,6 +180,9 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
   const id = args.id as string;
   const result: unknown = (() => {
     switch (cmd) {
+      case 'nssm_status': return { installed: true, path: 'C:\\ProgramData\\chocolatey\\bin\\nssm.exe', version: '2.24-101' };
+      case 'nssm_list': return nssmServices;
+      case 'nssm_apply': return nssmApply(args.op as NssmOp);
       case 'read_logs': {
         const kind = args.kind as string;
         const since = Date.now() - ((args.days as number) ?? 7) * 86_400_000;

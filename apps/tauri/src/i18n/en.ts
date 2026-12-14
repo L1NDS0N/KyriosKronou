@@ -205,9 +205,20 @@ export const en: Messages = {
     count: '{n} of {total}', empty: 'Nothing logged in this period.', more: 'Show more ({n} left)',
     exported: 'Exported to {path}',
   },
-  soon: {
-    title: 'Being migrated',
-    text: 'This screen is still being ported from the Electron app. Meanwhile, use the current version for {feature}.',
+  services: {
+    new: 'New service', editTitle: 'Edit “{name}”', emptyTitle: 'No NSSM services', emptyText: 'Turn any application into a Windows service: nginx, php-cgi, a customer script.',
+    nssmMissingTitle: 'NSSM not found', nssmMissingText: 'The services on this screen are managed by NSSM. Install it (choco install nssm) and reopen this screen.',
+    uacHint: 'Installing, changing, starting and stopping ask for administrator permission (UAC). The outcome is in the Logs Audit tab.',
+    start: 'Start', stop: 'Stop', restart: 'Restart', confirmRemove: 'Remove the service “{name}”? It is stopped and deleted from Windows; the application stays on disk.',
+    states: { running: 'Running', stopped: 'Stopped', paused: 'Paused', starting: 'Starting', stopping: 'Stopping', unknown: 'Unknown' },
+    startup: { automatic: 'Automatic', delayed: 'Automatic (delayed)', manual: 'Manual', disabled: 'Disabled' },
+    name: 'Service name', nameHint: 'Plain letters, digits, space, dot, hyphen and underscore.',
+    application: 'Application', applicationHint: 'Absolute path of the executable.', parameters: 'Arguments', parametersHint: 'Argument line as the application expects it; stored as is, never through a shell.',
+    directory: 'Working folder', displayName: 'Display name', description: 'Description', startupType: 'Startup',
+    stdout: 'Standard output file', stderr: 'Error output file',
+    invalidName: 'Invalid service name.', protected: 'The Κύριος Χρόνος service is controlled in Settings, not here.',
+    applicationNotAbsolute: 'Enter the absolute path of the application.', directoryNotAbsolute: 'The working folder must be an absolute path.',
+    nssmMissing: 'NSSM not found.', nssmFailed: 'NSSM refused: {0}', listFailed: 'Could not list services: {0}', timeout: 'NSSM did not answer in time.',
   },
   upload: {
     hostKeyChanged: 'The SFTP server key CHANGED (pinned {0}, received {1}). The upload was refused: check with the server owner before accepting the new key.',

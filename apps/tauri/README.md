@@ -177,6 +177,19 @@ mesmos cenários de teste (incluindo o incidente das 180+17 cópias sobrevivente
 Destinos remotos contra servidores reais: `crates/kyrios-core/tests/sync_real.rs` (mesmas
 variáveis de `uploads_real.rs`).
 
+## Serviços (NSSM)
+
+`kyrios-core::nssm`: lista, status e parâmetros sem privilégio; alterar (instalar, editar,
+iniciar, parar, reiniciar, remover) pede UAC. A janela relança `kyrios-chronos-service.exe
+nssm <base64>` elevado — só `[A-Za-z0-9+/=]` entra no script do PowerShell, nunca texto do
+usuário — e o processo elevado valida de novo e chama o `nssm` com argumentos em lista.
+O resultado vai para a auditoria (tipo, nome e usuário do Windows; os argumentos não, porque
+podem levar senha). A saída do `nssm` em pipe é UTF-16LE e é decodificada como tal (lida como
+UTF-8, `SERVICE_RUNNING` nunca casaria). O serviço `KyriosChronos` é recusado aqui: ele se
+controla em Configurações. Não portado do Electron: renomear (que reinstalava o serviço) e
+tarefas/backups implantados como serviço próprio — aqui o agendador do Kyrios executa tudo.
+⚠️ Ainda não medido contra um NSSM real no Windows (testado com um `nssm` falso em UTF-16).
+
 ## Logs
 
 GUI e serviço gravam no mesmo arquivo diário `%ProgramData%\KyriosChronos\logs\kyrios-AAAA-MM-DD.jsonl`
@@ -243,7 +256,8 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Rede (Syncthing): daemon, métricas, pastas (tipo, avançado, versionamento, filtros), dispositivos com autorização GitHub
 - [ ] Rede: instâncias, pré/pós-sincronismo, compressão, instalação pelo Chocolatey
 - [x] Logs: arquivo compartilhado GUI × serviço, abas logs/erros/auditoria, filtros, exportação
-- [ ] Serviços Windows / NSSM, bandeja, atualização automática
+- [x] Serviços NSSM: listar, criar, editar, iniciar/parar/reiniciar, remover (UAC)
+- [ ] Bandeja, atualização automática
 - [ ] Painel web (login GitHub Device Flow, allowlist, auditoria)
 - [x] Substituir o Electron no instalador e importar tarefas/histórico (JSON → libSQL)
 - [x] Importar perfis e histórico de backup

@@ -35,6 +35,13 @@ pub struct ServiceError {
     message: String,
 }
 
+impl ServiceError {
+    /// Erro do núcleo no mesmo formato `{ code, message }`.
+    pub(crate) fn from_core(e: &kyrios_core::Error) -> Self {
+        ServiceError { code: e.code(), message: e.to_string() }
+    }
+}
+
 fn fail(code: &'static str, message: impl Into<String>) -> ServiceError {
     ServiceError { code, message: message.into() }
 }
@@ -58,6 +65,19 @@ pub async fn service_control(action: ServiceAction) -> Result<ServiceStatus, Ser
     let exe = service_exe()?;
     run_elevated(&exe, action.arg()).await?;
     Ok(kyrios_service::status())
+}
+
+/// Só palavras fixas e base64 entram no script do PowerShell: qualquer outro
+/// caractere (aspas, `;`, `$`) poderia virar código no processo elevado.
+pub(crate) fn safe_arg(arg: &str) -> bool {
+    !arg.is_empty() && arg.chars().all(|c| c.is_ascii_alphanumeric() || " +/=-".contains(c))
+}
+
+pub(crate) async fn elevate(arg: &str) -> Result<(), ServiceError> {
+    if !safe_arg(arg) {
+        return Err(fail("service.controlFailed", "argumento recusado"));
+    }
+    run_elevated(&service_exe()?, arg).await
 }
 
 #[cfg(windows)]
@@ -105,6 +125,14 @@ mod tests {
         assert!(classify(Some(0), "").is_ok());
         assert_eq!(classify(Some(1223), "A operação foi cancelada pelo usuário").unwrap_err().code, "service.elevationDenied");
         assert_eq!(classify(Some(1), "The operation was canceled by the user").unwrap_err().code, "service.controlFailed");
+    }
+
+    #[test]
+    fn so_base64_e_palavras_atravessam_o_powershell() {
+        assert!(safe_arg("nssm eyJvcCI6InN0YXJ0In0="));
+        for bad in ["", "nssm 'x'", "a;b", "$(calc)", "a`b", "x\"y", "a’b"] {
+            assert!(!safe_arg(bad), "{bad}");
+        }
     }
 }
 

@@ -89,6 +89,20 @@ fn file_layer() -> kyrios_core::logs::FileLayer {
     kyrios_core::logs::FileLayer::new(kyrios_core::logs::log_dir(), "service")
 }
 
+fn nssm_op(arg: String) -> Result<(), Box<dyn std::error::Error>> {
+    use kyrios_core::nssm::{self, Nssm, Op};
+    let op = Op::decode(&arg)?;
+    op.validate()?;
+    let path = nssm::find().ok_or_else(|| kyrios_core::Error::Services("services.nssmMissing".into()))?;
+    let who = std::env::var("USERNAME").unwrap_or_default();
+    let r = runtime().block_on(Nssm { path }.apply(&op));
+    let result = if r.is_ok() { "success" } else { "failure" };
+    // Só o tipo e o nome: AppParameters pode carregar senha do aplicativo.
+    let kind = match &op { Op::Install { .. } => "install", Op::Update { .. } => "update", Op::Start { .. } => "start", Op::Stop { .. } => "stop", Op::Restart { .. } => "restart", Op::Remove { .. } => "remove" };
+    tracing::info!(target: "audit", op = kind, service = %op.name(), actor = %who, result, "serviço NSSM alterado");
+    r.map_err(Into::into)
+}
+
 fn main() {
     let cmd = std::env::args().nth(1).unwrap_or_default();
     let result: Result<(), Box<dyn std::error::Error>> = match cmd.as_str() {
@@ -116,6 +130,13 @@ fn main() {
         "uninstall" => kyrios_service::uninstall().map_err(Into::into),
         "start" => kyrios_service::start().map_err(Into::into),
         "stop" => kyrios_service::stop().map_err(Into::into),
+        // Chamado elevado pela janela (UAC) para alterar um serviço NSSM. A
+        // operação vem em base64 e é validada de novo aqui: este processo é
+        // admin e não confia no que a janela já checou.
+        "nssm" => {
+            init_file_log();
+            nssm_op(std::env::args().nth(2).unwrap_or_default())
+        }
         "status" => {
             println!("{:?}", kyrios_service::status());
             Ok(())

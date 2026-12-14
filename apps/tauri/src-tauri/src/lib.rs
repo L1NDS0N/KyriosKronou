@@ -4,6 +4,7 @@
 mod commands;
 mod events;
 mod network;
+mod nssm;
 mod service;
 
 use std::sync::Arc;
@@ -110,6 +111,9 @@ pub fn run() {
             network::network_revoke,
             commands::read_logs,
             commands::export_logs,
+            nssm::nssm_status,
+            nssm::nssm_list,
+            nssm::nssm_apply,
             service::service_status,
             service::service_control,
         ])

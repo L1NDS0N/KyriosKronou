@@ -9,6 +9,7 @@ pub mod error;
 pub mod executor;
 pub mod lease;
 pub mod logs;
+pub mod nssm;
 pub mod legacy;
 pub mod backup;
 pub mod process;

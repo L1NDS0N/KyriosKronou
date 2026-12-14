@@ -205,9 +205,20 @@ export const ptBR = {
     count: '{n} de {total}', empty: 'Nada registrado neste período.', more: 'Mostrar mais ({n} restantes)',
     exported: 'Exportado para {path}',
   },
-  soon: {
-    title: 'Em migração',
-    text: 'Esta tela ainda está sendo portada do app Electron. Enquanto isso, use a versão atual para {feature}.',
+  services: {
+    new: 'Novo serviço', editTitle: 'Editar “{name}”', emptyTitle: 'Nenhum serviço NSSM', emptyText: 'Transforme qualquer aplicativo em serviço do Windows: nginx, php-cgi, um script do cliente.',
+    nssmMissingTitle: 'NSSM não encontrado', nssmMissingText: 'Os serviços desta tela são gerenciados pelo NSSM. Instale-o (choco install nssm) e reabra a tela.',
+    uacHint: 'Instalar, alterar, iniciar e parar pedem permissão de administrador (UAC). O resultado fica na aba Auditoria dos Logs.',
+    start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar', confirmRemove: 'Remover o serviço “{name}”? Ele é parado e apagado do Windows; o aplicativo continua no disco.',
+    states: { running: 'Em execução', stopped: 'Parado', paused: 'Pausado', starting: 'Iniciando', stopping: 'Parando', unknown: 'Desconhecido' },
+    startup: { automatic: 'Automático', delayed: 'Automático (atrasado)', manual: 'Manual', disabled: 'Desativado' },
+    name: 'Nome do serviço', nameHint: 'Letras sem acento, números, espaço, ponto, hífen e sublinhado.',
+    application: 'Aplicativo', applicationHint: 'Caminho absoluto do executável.', parameters: 'Argumentos', parametersHint: 'Linha de argumentos como o aplicativo espera; é guardada como está, sem passar por shell.',
+    directory: 'Pasta de trabalho', displayName: 'Nome de exibição', description: 'Descrição', startupType: 'Inicialização',
+    stdout: 'Arquivo da saída padrão', stderr: 'Arquivo da saída de erro',
+    invalidName: 'Nome de serviço inválido.', protected: 'O serviço do Κύριος Χρόνος é controlado em Configurações, não aqui.',
+    applicationNotAbsolute: 'Informe o caminho absoluto do aplicativo.', directoryNotAbsolute: 'A pasta de trabalho precisa ser um caminho absoluto.',
+    nssmMissing: 'NSSM não encontrado.', nssmFailed: 'O NSSM recusou: {0}', listFailed: 'Não foi possível listar os serviços: {0}', timeout: 'O NSSM não respondeu a tempo.',
   },
   upload: {
     hostKeyChanged: 'A chave do servidor SFTP MUDOU (fixada {0}, recebida {1}). O envio foi recusado: confirme com o responsável pelo servidor antes de aceitar a nova chave.',

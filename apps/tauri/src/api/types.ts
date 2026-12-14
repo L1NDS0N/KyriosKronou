@@ -456,3 +456,16 @@ export interface LogEntry {
   source: 'gui' | 'service'; pid: number;
   fields?: Record<string, string>;
 }
+
+// ─── Serviços NSSM ───
+export type NssmStartup = 'automatic' | 'delayed' | 'manual' | 'disabled';
+export type NssmState = 'running' | 'stopped' | 'paused' | 'starting' | 'stopping' | 'unknown';
+export interface NssmParams {
+  application: string; parameters: string; directory: string; displayName: string; description: string;
+  stdout: string; stderr: string; startup: NssmStartup | null;
+}
+export interface NssmService { name: string; state: NssmState; params: NssmParams }
+export interface NssmStatus { installed: boolean; path: string | null; version: string }
+export type NssmOp =
+  | { op: 'install' | 'update'; name: string; params: NssmParams }
+  | { op: 'start' | 'stop' | 'restart' | 'remove'; name: string };
