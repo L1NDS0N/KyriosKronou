@@ -8,7 +8,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::extract::{ConnectInfo, FromRequestParts, Query, State};
+use axum::extract::{ConnectInfo, FromRequestParts, State};
 use axum::http::header::{self, HeaderMap, HeaderValue};
 use axum::http::request::Parts;
 use axum::http::{Method, StatusCode};
@@ -16,7 +16,6 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use kyrios_core::repo::{HistoryRepo, TaskRepo};
 use kyrios_core::syncthing::auth::Actor;
 use kyrios_core::syncthing::github::{DeviceFlow, Poll};
 use libsql::Connection;
@@ -24,8 +23,13 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::access::{self, WebAccess};
+use crate::error::{internal, ApiError};
+use crate::metrics::Metrics;
 use crate::perms;
 use crate::session::{self, Sessions};
+use kyrios_core::syncthing::Network;
+use std::path::PathBuf;
+use std::sync::OnceLock;
 
 /// Quem prova a identidade. Em produção é o GitHub; nos testes, um dublê —
 /// assim a cadeia toda (allowlist, cookie, CSRF) é testada sem rede.
@@ -81,6 +85,11 @@ pub struct WebState(Arc<Inner>);
 
 struct Inner {
     conn: Connection,
+    network: Network,
+    /// Começa no primeiro pedido do monitor e para junto com o servidor.
+    metrics: OnceLock<Metrics>,
+    /// Frontend web (vite `--mode web`). `None` = só a API.
+    static_dir: Option<PathBuf>,
     sessions: Sessions,
     identity: Box<dyn Identity>,
     flows: Mutex<HashMap<String, PendingFlow>>,
@@ -93,8 +102,12 @@ struct Inner {
 impl WebState {
     pub async fn new(conn: Connection, identity: Box<dyn Identity>) -> kyrios_core::Result<Self> {
         let sessions = Sessions::load(&conn).await?;
+        let network = Network::new(conn.clone(), kyrios_core::syncthing::daemon::Daemon::new(kyrios_core::syncthing::home()));
         Ok(Self(Arc::new(Inner {
             conn,
+            network,
+            metrics: OnceLock::new(),
+            static_dir: None,
             sessions,
             identity,
             flows: Mutex::new(HashMap::new()),
@@ -103,29 +116,41 @@ impl WebState {
             https: false,
         })))
     }
-}
 
-// ─── Erros ───
-
-pub struct ApiError(StatusCode, &'static str);
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (self.0, Json(json!({ "error": self.1 }))).into_response()
+    /// Pasta do frontend web. Só na criação: depois o estado é compartilhado.
+    pub fn with_static(mut self, dir: Option<PathBuf>) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.0) {
+            inner.static_dir = dir;
+        }
+        self
     }
-}
 
-fn internal(e: impl std::fmt::Display) -> ApiError {
-    // O detalhe vai para o log, não para quem está do outro lado da rede.
-    tracing::error!(target: "kyrios_web", "erro interno: {e}");
-    ApiError(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+    pub fn conn(&self) -> &Connection {
+        &self.0.conn
+    }
+    pub fn network(&self) -> &Network {
+        &self.0.network
+    }
+    pub fn metrics(&self) -> &Metrics {
+        self.0.metrics.get_or_init(Metrics::start)
+    }
+    pub fn sessions(&self) -> &Sessions {
+        &self.0.sessions
+    }
+    pub(crate) fn static_dir(&self) -> Option<&std::path::Path> {
+        self.0.static_dir.as_deref()
+    }
 }
 
 // ─── Autenticação ───
 
-fn client_ip(parts: &Parts) -> IpAddr {
+async fn client_ip(parts: &mut Parts, st: &WebState) -> IpAddr {
     // Sem proxy declarado, X-Forwarded-For seria do atacante: só vale o socket.
-    parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip()).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+    // O extrator (e não a extensão crua) também aceita o MockConnectInfo dos testes.
+    match ConnectInfo::<SocketAddr>::from_request_parts(parts, st).await {
+        Ok(c) => c.0.ip(),
+        Err(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+    }
 }
 
 fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -157,12 +182,15 @@ impl User {
         if self.scopes.contains(scope) {
             Ok(())
         } else {
-            Err(ApiError(StatusCode::FORBIDDEN, "forbidden"))
+            // Recusa por escopo também é rastro: alguém tentando o que não pode.
+            self.audit("web.forbidden", json!({ "scope": scope }), "denied");
+            Err(ApiError::forbidden())
         }
     }
 
-    fn audit(&self, action: &str, detail: Value) {
-        tracing::info!(target: "audit", action, actor = %self.actor.label(), ip = %self.ip, via = "web", detail = %detail, "web");
+    /// Auditoria com autor e IP; `result` = success | failure | denied.
+    pub(crate) fn audit(&self, action: &str, detail: Value, result: &str) {
+        tracing::info!(target: "audit", action, actor = %self.actor.label(), ip = %self.ip, via = "web", result, detail = %detail, "web");
     }
 }
 
@@ -170,25 +198,24 @@ impl FromRequestParts<WebState> for User {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, st: &WebState) -> Result<Self, ApiError> {
-        let unauthorized = ApiError(StatusCode::UNAUTHORIZED, "unauthorized");
-        let raw = cookie(&parts.headers, session::COOKIE).ok_or(ApiError(StatusCode::UNAUTHORIZED, "unauthorized"))?;
-        let (sid, s) = st.0.sessions.resolve(&raw).ok_or(ApiError(StatusCode::UNAUTHORIZED, "unauthorized"))?;
+        let raw = cookie(&parts.headers, session::COOKIE).ok_or_else(ApiError::unauthorized)?;
+        let (sid, s) = st.0.sessions.resolve(&raw).ok_or_else(ApiError::unauthorized)?;
         let acc = access::load(&st.0.conn).await.map_err(internal)?;
         // Desligar o painel ou tirar a pessoa da lista vale já na próxima chamada.
         let Some(entry) = acc.by_id(s.actor.github_id).filter(|_| acc.enabled) else {
             st.0.sessions.destroy(&sid);
-            return Err(unauthorized);
+            return Err(ApiError::unauthorized());
         };
-        let ip = client_ip(parts);
+        let ip = client_ip(parts, st).await;
         if parts.method != Method::GET && parts.method != Method::HEAD {
             if !same_origin(&parts.headers) {
                 tracing::warn!(target: "kyrios_web", %ip, path = %parts.uri.path(), "escrita de outra origem recusada");
-                return Err(ApiError(StatusCode::FORBIDDEN, "cross_origin"));
+                return Err(ApiError::web(StatusCode::FORBIDDEN, "crossOrigin"));
             }
             let token = parts.headers.get("x-csrf-token").and_then(|v| v.to_str().ok()).unwrap_or("");
             if !st.0.sessions.csrf_ok(&sid, token) {
                 tracing::warn!(target: "kyrios_web", %ip, path = %parts.uri.path(), "token CSRF ausente ou inválido");
-                return Err(ApiError(StatusCode::FORBIDDEN, "csrf"));
+                return Err(ApiError::web(StatusCode::FORBIDDEN, "csrf"));
             }
         }
         Ok(User { scopes: perms::expand(&entry.scopes), actor: s.actor, sid, ip })
@@ -202,7 +229,7 @@ async fn guard(State(st): State<WebState>, ConnectInfo(addr): ConnectInfo<Socket
     let limiter = if path.starts_with("/auth/") { &st.0.auth_limit } else { &st.0.api_limit };
     if !limiter.allow(addr.ip()) {
         tracing::warn!(target: "kyrios_web", ip = %addr.ip(), %path, "limite de requisições");
-        let mut r = ApiError(StatusCode::TOO_MANY_REQUESTS, "rate_limited").into_response();
+        let mut r = ApiError::web(StatusCode::TOO_MANY_REQUESTS, "rateLimited").into_response();
         r.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
         return r;
     }
@@ -225,8 +252,8 @@ pub fn router(st: WebState) -> Router {
         .route("/auth/device/poll", post(device_poll))
         .route("/auth/logout", post(logout))
         .route("/api/me", get(me))
-        .route("/api/tasks", get(tasks))
-        .route("/api/history", get(history))
+        .merge(crate::api::routes())
+        .fallback(crate::assets::serve)
         .layer(middleware::from_fn_with_state(st.clone(), guard))
         .with_state(st)
 }
@@ -234,7 +261,7 @@ pub fn router(st: WebState) -> Router {
 async fn device_start(State(st): State<WebState>) -> Result<Json<Value>, ApiError> {
     let flow = st.0.identity.start().await.map_err(|e| {
         tracing::warn!(target: "kyrios_web", "device flow: {e}");
-        ApiError(StatusCode::BAD_GATEWAY, "github_unavailable")
+        ApiError::web(StatusCode::BAD_GATEWAY, "githubUnavailable")
     })?;
     // O device_code fica no servidor; o navegador só recebe um apelido opaco.
     let handle = session::random_hex(16);
@@ -260,7 +287,7 @@ async fn device_poll(State(st): State<WebState>, ConnectInfo(addr): ConnectInfo<
     let Some(code) = code else { return Ok(Json(json!({ "status": "expired" })).into_response()) };
     let poll = st.0.identity.poll(&code).await.map_err(|e| {
         tracing::warn!(target: "kyrios_web", "device flow poll: {e}");
-        ApiError(StatusCode::BAD_GATEWAY, "github_unavailable")
+        ApiError::web(StatusCode::BAD_GATEWAY, "githubUnavailable")
     })?;
     let actor = match poll {
         Poll::Pending { interval } => return Ok(Json(json!({ "status": "pending", "interval": interval })).into_response()),
@@ -293,7 +320,7 @@ async fn device_poll(State(st): State<WebState>, ConnectInfo(addr): ConnectInfo<
 
 async fn logout(State(st): State<WebState>, user: User) -> Response {
     st.0.sessions.destroy(&user.sid);
-    user.audit("web.logout", Value::Null);
+    user.audit("web.logout", Value::Null, "success");
     let mut res = StatusCode::NO_CONTENT.into_response();
     res.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_str(&format!("{}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0", session::COOKIE)).unwrap());
     res
@@ -310,48 +337,9 @@ async fn me(State(st): State<WebState>, user: User) -> Json<Value> {
     }))
 }
 
-async fn tasks(State(st): State<WebState>, user: User) -> Result<Json<Value>, ApiError> {
-    user.need("tasks:view")?;
-    let list = TaskRepo(&st.0.conn).list().await.map_err(internal)?;
-    Ok(Json(serde_json::to_value(list).map_err(internal)?))
-}
-
-#[derive(Deserialize)]
-struct HistoryQuery {
-    limit: Option<u32>,
-    task: Option<String>,
-}
-
-async fn history(State(st): State<WebState>, user: User, Query(q): Query<HistoryQuery>) -> Result<Json<Value>, ApiError> {
-    user.need("history:view")?;
-    let list = HistoryRepo(&st.0.conn).recent(q.limit.unwrap_or(100).min(1000), q.task.as_deref()).await.map_err(internal)?;
-    Ok(Json(serde_json::to_value(list).map_err(internal)?))
-}
-
 /// Endereço de escuta: 127.0.0.1 salvo `bind_all` ligado explicitamente.
 pub fn bind_addr(acc: &WebAccess) -> SocketAddr {
     let ip = if acc.bind_all { IpAddr::V4(Ipv4Addr::UNSPECIFIED) } else { IpAddr::V4(Ipv4Addr::LOCALHOST) };
     SocketAddr::new(ip, acc.port)
 }
 
-/// Sobe o painel se estiver ligado e roda até `stop`. Painel desligado não abre porta nenhuma.
-pub async fn serve(conn: Connection, stop: impl std::future::Future<Output = ()> + Send + 'static) -> kyrios_core::Result<()> {
-    let acc = access::load(&conn).await?;
-    if !acc.enabled {
-        tracing::info!(target: "kyrios_web", "painel web desligado");
-        return Ok(());
-    }
-    let addr = bind_addr(&acc);
-    let st = WebState::new(conn, Box::new(GitHub)).await?;
-    let sweeper = st.clone();
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_secs(60)).await;
-            sweeper.0.sessions.sweep();
-        }
-    });
-    let listener = tokio::net::TcpListener::bind(addr).await?;
-    tracing::info!(target: "kyrios_web", %addr, "painel web escutando");
-    axum::serve(listener, router(st).into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(stop).await?;
-    Ok(())
-}

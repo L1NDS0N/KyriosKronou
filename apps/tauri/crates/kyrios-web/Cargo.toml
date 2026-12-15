@@ -19,7 +19,11 @@ hex = "0.4"
 rand = "0.8"
 libsql = { version = "0.10", default-features = false, features = ["core"] }
 async-trait = "0.1"
+# Métricas sem nome de contador traduzido (ver metrics.rs).
+sysinfo = { version = "0.40", default-features = false, features = ["system", "disk", "network"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+tracing-subscriber = "0.3"
+tempfile = "3"
