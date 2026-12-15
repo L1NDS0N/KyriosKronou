@@ -9,6 +9,9 @@ import { useI18n } from '../../i18n';
 import { errorText, formatBytes, formatDateTime, formatDuration, maybeKey } from '../../lib/format';
 import { StatusBadge } from '../history/StatusBadge';
 import { SyncFormModal } from './SyncFormModal';
+import { RunningBadge } from '../runs/RunningBadge';
+import { refreshRuns } from '../runs/store';
+
 import { SyncPreviewView } from './SyncPreviewView';
 
 type Editing = { profile?: SyncProfile } | null;
@@ -64,6 +67,7 @@ export function SyncPage() {
         const n = pv.plan.delete.length + pv.retention.length;
         if (n > 0 && !window.confirm(t('sync.confirmRun', { name: p.name, n, dest: destLabel(p) }))) return;
       }
+      window.setTimeout(refreshRuns, 300);
       await api.sync.runNow(p.id);
     }).finally(() => stop(p.id));
   };
@@ -115,6 +119,7 @@ export function SyncPage() {
                 <Badge tone={p.enabled ? 'green' : 'red'}>{p.enabled ? t('common.enabled') : t('common.disabled')}</Badge>
                 <Badge>{t(`sync.engines.${p.dest.engine}`)}</Badge>
                 {p.lastStatus && <StatusBadge status={p.lastStatus} />}
+                <RunningBadge targetId={p.id} />
               </div>
               <div className="list-item-meta">
                 <span><FolderOpen aria-hidden />{p.sourcePath}<ArrowRight aria-hidden />{destLabel(p)}</span>

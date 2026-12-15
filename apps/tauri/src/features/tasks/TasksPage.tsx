@@ -7,6 +7,9 @@ import { useAsync } from '../../hooks/useAsync';
 import { useI18n } from '../../i18n';
 import { errorText } from '../../lib/format';
 import { TaskFormModal } from './TaskFormModal';
+import { RunningBadge } from '../runs/RunningBadge';
+import { refreshRuns } from '../runs/store';
+
 
 type Editing = { task?: Task } | null;
 
@@ -30,6 +33,7 @@ export function TasksPage() {
 
   const runNow = (task: Task) => {
     setRunning((s) => new Set(s).add(task.id));
+    window.setTimeout(refreshRuns, 300);
     void act(() => api.tasks.runNow(task.id)).finally(() =>
       setRunning((s) => { const n = new Set(s); n.delete(task.id); return n; }));
   };
@@ -54,6 +58,7 @@ export function TasksPage() {
             <div className="list-item-title">
               {task.name}
               <Badge tone={task.enabled ? 'green' : 'red'}>{task.enabled ? t('common.enabled') : t('common.disabled')}</Badge>
+              <RunningBadge targetId={task.id} />
             </div>
             <div className="list-item-meta">
               <span><CalendarClock aria-hidden />{task.cronExpression}</span>

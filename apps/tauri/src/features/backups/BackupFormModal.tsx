@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { DatabaseBackup, Pencil, PlugZap, RefreshCw } from 'lucide-react';
 import { api } from '../../api/client';
 import { ALL_DATABASES, type BackupProfile, type BackupProfileInput, type BackupTools, type Compression, type Engine, type SqlServerFormat } from '../../api/types';
-import { Button, Callout, CheckList, Field, Input, Modal, Select, Textarea, Toggle } from '../../components/ui';
+import { Button, Callout, CheckList, Field, Input, Modal, PathInput, Select, Textarea, Toggle } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
 import { useI18n } from '../../i18n';
 import { errorText } from '../../lib/format';
@@ -169,7 +169,7 @@ export function BackupFormModal({ profile, onClose, onSaved }: { profile?: Backu
             {(id, d) => <Select id={id} aria-describedby={d} value={form.sqlserverFormat} options={formatOptions} onChange={(v: SqlServerFormat) => set('sqlserverFormat', v)} />}
           </Field>
         )}
-        <Field label={t('backup.path')}>{(id) => <Input id={id} className="input mono" placeholder="D:\Backups" value={form.backupPath} onChange={(e) => set('backupPath', e.target.value)} />}</Field>
+        <Field label={t('backup.path')}>{(id) => <PathInput id={id} kind="directory" mustExist={false} placeholder="D:\Backups" value={form.backupPath} onChange={(v) => set('backupPath', v)} />}</Field>
         <div className="form-row">
           <Field label={t('backup.naming')} hint={t('backup.namingHint')}>
             {(id, d) => <Input id={id} aria-describedby={d} className="input mono" value={form.namingPattern ?? ''} onChange={(e) => set('namingPattern', e.target.value)} />}

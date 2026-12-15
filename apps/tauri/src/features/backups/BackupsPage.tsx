@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { CalendarClock, Database, DatabaseBackup, FolderOpen, History, Pencil, Play, Plus, Trash2, Upload } from 'lucide-react';
+import { CalendarClock, Database, DatabaseBackup, FileSearch, FolderOpen, History, Pencil, Play, Plus, Trash2, Upload } from 'lucide-react';
 import { api, EVENTS } from '../../api/client';
 import { ALL_DATABASES, type BackupProfile, type BackupRun, type BackupStepEvent } from '../../api/types';
 import { Badge, Button, Callout, Card, DataTable, EmptyState, SearchInput, Toggle, Toolbar, type Column } from '../../components/ui';
@@ -9,6 +9,12 @@ import { useI18n } from '../../i18n';
 import { errorText, formatBytes, formatDateTime, formatDuration, maybeKey } from '../../lib/format';
 import { StatusBadge } from '../history/StatusBadge';
 import { BackupFormModal } from './BackupFormModal';
+import { RunningBadge } from '../runs/RunningBadge';
+import { refreshRuns } from '../runs/store';
+
+/** Nome do arquivo no caminho gravado no histórico. Só o NOME vai ao
+ *  backend, que refaz o caminho pela pasta do perfil. */
+export const fileName = (path: string) => path.split(/[\\/]/).pop() ?? '';
 
 type Editing = { profile?: BackupProfile } | null;
 
@@ -16,13 +22,14 @@ export function BackupsPage() {
   const { t, lang } = useI18n();
   const profiles = useAsync(() => api.backups.list());
   const runs = useAsync(() => api.backups.history(50));
+  const stats = useAsync(() => api.files.backupStats());
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<Editing>(null);
   /** perfil → banco em andamento ('' = começando). */
   const [running, setRunning] = useState<Record<string, string>>({});
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const reloadAll = () => { void profiles.reload(); void runs.reload(); };
+  const reloadAll = () => { void profiles.reload(); void runs.reload(); void stats.reload(); };
   const stop = (id: string) => setRunning((r) => { const n = { ...r }; delete n[id]; return n; });
 
   // Backups agendados também aparecem aqui, não só os disparados pelo botão.
@@ -42,6 +49,7 @@ export function BackupsPage() {
   const runNow = (p: BackupProfile) => {
     setRunning((r) => ({ ...r, [p.id]: '' }));
     void act(() => api.backups.runNow(p.id)).finally(() => stop(p.id));
+    window.setTimeout(refreshRuns, 300);
   };
 
   const remove = (p: BackupProfile) => {
@@ -61,6 +69,10 @@ export function BackupsPage() {
           {r.results.map((x, i) => (
             <span key={i} title={x.filePath ?? undefined} style={{ color: x.success ? undefined : 'var(--red)' }}>
               {dbLabel(x.database) || '—'}: {x.remoteOnly ? t('backup.remoteOnly') : x.success ? formatBytes(x.size) : maybeKey(t, x.message)}
+              {x.success && !x.remoteOnly && x.filePath && (
+                <Button size="sm" icon={FileSearch} aria-label={t('artifact.show')} title={t('artifact.show')}
+                  onClick={() => void act(() => api.files.revealBackup(r.profileId, fileName(x.filePath!)))} />
+              )}
             </span>
           ))}
         </div>
@@ -105,6 +117,7 @@ export function BackupsPage() {
                 <Badge tone={p.enabled ? 'green' : 'red'}>{p.enabled ? t('common.enabled') : t('common.disabled')}</Badge>
                 <Badge>{t(`backup.engines.${p.engine}`)}</Badge>
                 {p.lastStatus && <StatusBadge status={p.lastStatus} />}
+                <RunningBadge targetId={p.id} />
                 {p.targets.length > 0 && <Badge icon={Upload}>{p.targets.filter((x) => x.enabled).map((x) => t(`backup.targets.kinds.${x.kind}`)).join(' · ') || 0}</Badge>}
               </div>
               <div className="list-item-meta">
@@ -119,6 +132,7 @@ export function BackupsPage() {
               <Button size="sm" icon={Play} disabled={busy} onClick={() => runNow(p)}>
                 {busy ? t('backup.running', { database: dbLabel(running[p.id]) }) : t('backup.runNow')}
               </Button>
+              <Button size="sm" icon={FolderOpen} aria-label={t('artifact.openFolder')} title={t('artifact.openFolder')} onClick={() => void act(() => api.files.openBackupFolder(p.id))} />
               <Button size="sm" icon={Pencil} aria-label={t('common.edit')} title={t('common.edit')} onClick={() => setEditing({ profile: p })} />
               <Button size="sm" variant="danger" icon={Trash2} aria-label={t('common.delete')} title={t('common.delete')} onClick={() => remove(p)} />
             </div>
@@ -126,7 +140,7 @@ export function BackupsPage() {
         );
       })}
 
-      <Card title={t('backup.history')} icon={History} flush>
+      <Card title={t('backup.history')} icon={History} flush actions={stats.data && stats.data.total > 0 ? <span className="card-note">{t('artifact.stats', { total: stats.data.total, success: stats.data.success, failed: stats.data.failed })}</span> : undefined}>
         <DataTable columns={columns} rows={runs.data ?? []} rowKey={(r) => r.id} empty={<EmptyState icon={History} title={t('backup.historyEmpty')} />} />
       </Card>
 

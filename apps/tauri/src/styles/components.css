@@ -193,3 +193,67 @@ textarea.input { resize: vertical; min-height: 56px; }
 .pill-action { cursor: pointer; color: var(--green); border-color: var(--green-line); font: inherit; font-size: 11px; }
 .pill-action:hover { background: var(--green-dim); }
 .update-notes { white-space: pre-wrap; color: var(--text2); margin: 8px 0 12px; }
+
+/* ─── Barra de execuções e visualizador ─── */
+.statusbar { display: flex; align-items: center; gap: 12px; padding: 6px var(--page-px); border-top: 1px solid var(--glass-border); background: var(--glass); font-size: 11px; }
+.statusbar-runs { display: inline-flex; align-items: center; gap: 8px; background: none; border: none; color: var(--text3); font: inherit; cursor: pointer; padding: 2px 6px; border-radius: var(--radius-xs); }
+.statusbar-runs:disabled { cursor: default; }
+.statusbar-runs[data-active] { color: var(--amber); }
+.statusbar-runs[data-active]:hover { background: var(--glass2); }
+.statusbar-runs svg { width: 14px; height: 14px; }
+.statusbar-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text3); }
+.statusbar-runs[data-active] .statusbar-dot { background: var(--amber); box-shadow: 0 0 8px var(--amber-glow); animation: dotPulse 1.5s ease-in-out infinite; }
+
+.badge-running { cursor: pointer; font-family: inherit; }
+.badge-spin { width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--amber-line); border-top-color: var(--amber); animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.card-note { font-size: 11px; color: var(--text3); font-family: var(--mono); }
+
+.run-view { display: flex; flex-direction: column; gap: 12px; }
+.run-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.run-name { font-weight: 600; color: var(--text); }
+.run-meta, .run-message { font-size: 11px; color: var(--text3); font-family: var(--mono); margin-top: 3px; }
+.run-progress { display: flex; align-items: center; gap: 10px; }
+.run-progress-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--glass2); overflow: hidden; }
+.run-progress-fill { height: 100%; background: var(--amber); transition: width .5s ease; }
+.run-progress-fill[data-state="success"] { background: var(--green); }
+.run-progress-fill[data-state="failed"], .run-progress-fill[data-state="abandoned"] { background: var(--red); }
+.run-progress-pct { font-size: 11px; color: var(--text2); font-family: var(--mono); min-width: 36px; text-align: right; }
+.run-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.run-step { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text2); }
+.run-step-mark { width: 8px; height: 8px; border-radius: 50%; background: var(--text3); flex-shrink: 0; }
+.run-step[data-state="running"] .run-step-mark { background: var(--amber); animation: dotPulse 1.5s ease-in-out infinite; }
+.run-step[data-state="done"] .run-step-mark { background: var(--green); }
+.run-step[data-state="failed"] .run-step-mark { background: var(--red); }
+.run-step-detail, .run-step-time { font-size: 11px; color: var(--text3); font-family: var(--mono); }
+.run-step-time { margin-left: auto; }
+.run-log-head { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--text2); }
+.run-follow { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.run-log { height: 320px; overflow: auto; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--bg2); border: 1px solid var(--glass-border); font-family: var(--mono); font-size: 11px; line-height: 1.5; }
+.run-log-line { white-space: pre-wrap; word-break: break-all; color: var(--text2); }
+.run-log-line[data-stream="stderr"] { color: var(--red); }
+.run-log-empty { color: var(--text3); }
+.run-picker { display: flex; flex-direction: column; gap: 6px; }
+.run-pick { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--glass); border: 1px solid var(--glass-border); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.run-pick:hover { background: var(--glass2); }
+.run-pick-kind, .run-pick-step, .run-pick-pct { font-size: 11px; color: var(--text3); }
+.run-pick-pct { font-family: var(--mono); }
+
+/* ─── Campo de caminho ─── */
+.path-input { position: relative; }
+.path-input-row, .path-with-action { display: flex; gap: 8px; align-items: flex-start; }
+.path-input-row .input, .path-with-action .path-input { flex: 1; min-width: 0; }
+.path-ac-list { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 2px); max-height: 260px; overflow: auto; margin: 0; padding: 4px; list-style: none; border-radius: var(--radius-sm); background: var(--bg3); border: 1px solid var(--glass-border2); box-shadow: var(--shadow-card); }
+.path-ac-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius-xs); cursor: pointer; font-family: var(--mono); font-size: 12px; color: var(--text2); }
+.path-ac-item[aria-selected="true"], .path-ac-item:hover { background: var(--glass3); color: var(--text); }
+.path-ac-item svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--text3); }
+.path-ac-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.path-ac-hint { margin-left: auto; font-size: 10px; color: var(--text3); }
+.path-ac-empty { padding: 6px 8px; font-size: 11px; color: var(--text3); }
+.path-status { margin-top: 4px; font-size: 11px; color: var(--red); }
+
+/* ─── Editor de script ─── */
+.script-toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.script-types { display: flex; gap: 6px; }
+.script-editor { width: 100%; min-height: 360px; resize: vertical; font-size: 12px; line-height: 1.5; tab-size: 2; white-space: pre; }
+.script-status { display: flex; justify-content: space-between; font-size: 11px; color: var(--text3); font-family: var(--mono); margin-top: 4px; }

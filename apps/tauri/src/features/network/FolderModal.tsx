@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { FolderSync } from 'lucide-react';
 import { api } from '../../api/client';
 import type { DeviceView, FolderType, FolderView, StFolder, VersioningType } from '../../api/types';
-import { Button, Callout, Field, Input, Modal, Select, Textarea } from '../../components/ui';
+import { Button, Callout, Field, Input, Modal, PathInput, Select, Textarea } from '../../components/ui';
 import { useI18n } from '../../i18n';
 import { errorText } from '../../lib/format';
 import { shortId } from './NetworkPage';
@@ -62,7 +62,7 @@ export function FolderModal({ view, selfId, devices, onClose, onSaved }: Props) 
       {error && <Callout tone="red">{error}</Callout>}
       <Field label={t('network.folderLabel')}>{(id) => <Input id={id} value={f.label} onChange={(e) => set({ label: e.target.value })} />}</Field>
       <Field label={t('network.folderId')} hint={t('network.folderIdHint')}>{(id) => <Input id={id} value={f.id} disabled={!!view} onChange={(e) => set({ id: e.target.value })} />}</Field>
-      <Field label={t('network.folderPath')} hint={t('network.folderPathHint')}>{(id) => <Input id={id} value={f.path} placeholder="D:\Dados\Pasta" onChange={(e) => set({ path: e.target.value })} />}</Field>
+      <Field label={t('network.folderPath')} hint={t('network.folderPathHint')}>{(id) => <PathInput id={id} kind="directory" value={f.path} placeholder="D:\Dados\Pasta" onChange={(v) => set({ path: v })} />}</Field>
       <Field label={t('network.folderType')}>{(id) => <Select id={id} value={f.type} options={TYPES.map((v) => ({ value: v, label: t(`network.folderTypes.${v}`) }))} onChange={(type) => set({ type })} />}</Field>
 
       <div className="form-section-title">{t('network.shareWith')}</div>

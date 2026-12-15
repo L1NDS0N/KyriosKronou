@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Eye, Pencil, ScanSearch, Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
 import type { RetentionInput, RetentionPlan, RetentionPolicy, RetentionProfile } from '../../api/types';
-import { Button, Callout, Field, Input, Modal, Textarea, Toggle } from '../../components/ui';
+import { Button, Callout, Field, Input, Modal, PathInput, Textarea, Toggle } from '../../components/ui';
 import { useI18n } from '../../i18n';
 import { errorText, formatBytes } from '../../lib/format';
 import { CronField } from '../tasks/CronField';
@@ -84,7 +84,7 @@ export function RetentionFormModal({ profile, onClose, onSaved }: { profile?: Re
         {error && <Callout tone="red">{error}</Callout>}
         <Field label={t('retention.name')}>{(id) => <Input id={id} value={form.name} onChange={(e) => set('name', e.target.value)} />}</Field>
         <Field label={t('retention.folder')}>
-          {(id) => <Input id={id} className="input mono" placeholder="D:\Backups" value={form.folderPath} onChange={(e) => { setPlan(null); set('folderPath', e.target.value); }} />}
+          {(id) => <PathInput id={id} kind="directory" placeholder="D:\Backups" value={form.folderPath} onChange={(v) => { setPlan(null); set('folderPath', v); }} />}
         </Field>
         <div className="inline-actions">
           <Button size="sm" icon={ScanSearch} disabled={busy || !form.folderPath.trim()} onClick={() => void probe('analyze')}>{t('retention.analyze')}</Button>

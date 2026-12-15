@@ -285,6 +285,38 @@ Rotas por enquanto: `/api/health`, `/auth/device/{start,poll}`, `/auth/logout`, 
 - a tela de allowlist no app;
 - o frontend web, que vai reaproveitar o React com outro `client.ts`.
 
+## Execuções ao vivo e arquivos
+
+- **Execuções ao vivo** (`kyrios-core::runs`, porta `runRegistry.js`): tarefa, backup,
+  sincronismo e retenção registram passos, progresso e saída em `live_runs` /
+  `live_run_lines` (migração 9). No Electron era memória do processo; aqui quem executa
+  costuma ser o serviço, e o banco (WAL) é o único canal entre os dois — então a janela
+  lê de lá e mostra também o que o serviço está rodando. Gravação em lote a cada 0,5 s,
+  sem transação (a conexão é compartilhada com o lease), 2000 linhas × 2000 caracteres
+  por execução, terminadas somem após 10 min. Processo que morre deixa de bater e a
+  execução aparece como interrompida em 60 s (sem depender de PID). A tela consulta a
+  cada 2 s (barra no rodapé, selos nas listas, uma consulta só) e o visualizador a cada
+  0,7 s, só as linhas novas.
+- **Caminhos** (`pathsuggest`): autocompletar e validar só leem listagens, até 40
+  sugestões / 5000 entradas examinadas, fora do runtime e com prazo de 1,5 s (rede caída
+  não trava a tela). "Procurar" abre o diálogo nativo **pelo comando** (`browse_*`): a
+  janela não recebe permissão `dialog:*`.
+- **Arquivo do backup**: a tela manda id do perfil + NOME do arquivo; o caminho é refeito
+  da pasta do perfil (`backup::artifacts`: um segmento só, sem `:`, contenção por
+  componente, link/junção recusado) e auditado.
+- **Editor de script**: lê só `.ps1/.bat/.cmd` comuns, UTF-8, até 1 MB; grava só na pasta
+  `scripts` com nome montado no backend (script de outra pasta vira cópia lá). `.ps1` com
+  BOM (o PowerShell 5.1 lê sem BOM como ANSI), `.bat` sem BOM e com CRLF (LF quebra
+  `goto`). O Electron lia e gravava qualquer caminho.
+- **Links** (`src-tauri/src/links.rs`): navegação da janela só para a origem do app;
+  fora dela, `http(s)` com host e `mailto` vão ao navegador do sistema, o resto é
+  recusado com motivo. Janela nova o WebView já nega; a UI intercepta o clique. CSP com
+  `object-src`/`frame-src 'none'`, `base-uri 'self'`, `form-action 'none'`; um teste
+  impede permissões `opener/dialog/shell/fs` nas capabilities.
+
+⚠️ Não medido num Windows real: diálogo nativo, Explorer (`reveal`/abrir pasta),
+unidades e UNC no autocompletar, e o `ShellExecute` dos links.
+
 ## Turso no lugar do SQLite?
 
 **Sim, via libSQL** — e sem perder desempenho em escrita recorrente, desde que o banco
@@ -306,6 +338,11 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Painel (estatísticas + histórico recente)
 - [x] Tarefas: criar, editar, excluir, habilitar, executar agora, busca, prévia do cron
 - [x] Histórico
+- [x] Execuções ao vivo (barra de status, visualizador, selos), também das que o serviço executa
+- [x] Seletor de arquivo/pasta, autocompletar e validação de caminho
+- [x] Abrir arquivo/pasta do backup pelo histórico; estatísticas do histórico de backup
+- [x] Editor de script (pasta de scripts)
+- [x] Política de links (navegador do sistema, navegação restrita ao app)
 - [x] Agendador por minuto + eventos de execução para a janela
 - [x] Lease GUI × serviço (no banco, transação `IMMEDIATE`) e serviço Windows nativo (`kyrios-chronos-service`)
 - [ ] Serviço: validar instalação/UAC num Windows real e no instalador NSIS

@@ -6,6 +6,7 @@ export { DataTable, type Column } from './DataTable';
 export { EmptyState } from './EmptyState';
 export { CheckList, Field, Input, Select, Textarea, type SelectOption } from './Field';
 export { Modal } from './Modal';
+export { PathInput } from './PathInput';
 export { StatCard, StatsGrid, type Tone } from './StatCard';
 export { Toggle } from './Toggle';
 export { SearchInput, Toolbar } from './Toolbar';

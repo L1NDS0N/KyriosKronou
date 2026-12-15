@@ -1,6 +1,7 @@
 // Backend falso para `npm run dev` no navegador: permite iterar no visual sem
 // compilar Rust. Nunca é usado dentro do app Tauri.
 import type { LogEntry, NssmOp, NssmParams, NssmService } from './types';
+import type { PathOptions, RunDetail, RunLine, RunStep, RunSummary } from './types';
 import type { DeviceView, FolderView, GithubActor, NetworkStatus, StFolder } from './types';
 import type { SyncInput, SyncProfile, SyncRun } from './types';
 import type { RetentionInput, RetentionPolicy, RetentionProfile, RetentionRun } from './types';
@@ -178,11 +179,78 @@ let netDevices: DeviceView[] = [
 let netIgnores: Record<string, string[]> = { 'docs-fin': ['*.tmp'] };
 const netErr = (message: string) => ({ code: 'error.network', message });
 
+// ─── Execuções ao vivo e arquivos (prévia) ───
+// Um backup "do serviço" que avança com o relógio, para ver a barra e o visualizador.
+const liveStart = Date.now();
+function liveRun(): RunDetail {
+  const el = Date.now() - liveStart;
+  const percent = Math.min(99, Math.floor(el / 600));
+  const step = (label: string, i: number): RunStep => ({ label, state: percent >= (i + 1) * 50 ? 'done' : 'running', startedAt: liveStart + i * 30_000, endedAt: percent >= (i + 1) * 50 ? liveStart + (i + 1) * 30_000 : null, detail: '' });
+  const count = Math.min(400, Math.floor(el / 400));
+  const lines: RunLine[] = Array.from({ length: count }, (_, i) => ({ seq: i + 1, at: liveStart + i * 400, stream: i % 37 === 36 ? 'stderr' : 'stdout', text: `-- Dumping data for table \`pedido_${i}\`` }));
+  return {
+    runId: 'live1', kind: 'backup', targetId: 'b1', name: 'ERP produção', status: 'running', percent, startedAt: liveStart, endedAt: null, elapsedMs: el,
+    currentStepLabel: percent < 50 ? 'runs.step.database|erp' : 'runs.step.database|financeiro', stepCount: 2, message: '', thisProcess: false,
+    steps: [step('runs.step.database|erp', 0), ...(percent >= 50 ? [step('runs.step.database|financeiro', 1)] : [])], lines, lastSeq: count,
+  };
+}
+const summary = (d: RunDetail): RunSummary => { const { steps: _s, lines: _l, lastSeq: _q, ...rest } = d; return rest; };
+const FAKE_FS: Record<string, string[]> = {
+  'C:\\': ['Scripts\\', 'Backups\\', 'Windows\\', 'pagefile.sys'],
+  'C:\\Scripts\\': ['backup-mysql.ps1', 'limpa-temp.bat', 'relatorio.exe', 'antigos\\'],
+  'D:\\': ['Backups\\', 'Dados\\'],
+};
+const scriptFiles: Record<string, string> = { 'C:\\Scripts\\backup-mysql.ps1': "Write-Host 'Dump do ERP'\n& mysqldump --defaults-file=C:\\cfg\\my.cnf erp\n" };
+
 export async function mockBackend<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   await new Promise((r) => setTimeout(r, 120));
   const id = args.id as string;
   const result: unknown = (() => {
     switch (cmd) {
+      case 'active_runs': return [summary(liveRun())];
+      case 'recent_runs': return [summary(liveRun())];
+      case 'run_for_target': return args.targetId === 'b1' ? summary(liveRun()) : null;
+      case 'run_detail': { if (args.runId !== 'live1') return null; const d = liveRun(); return { ...d, lines: d.lines.filter((l) => l.seq > ((args.sinceSeq as number) ?? 0)) }; }
+      case 'browse_folder': case 'browse_file': return null;
+      case 'suggest_path': {
+        const input = String(args.input ?? '');
+        if (!input.trim()) return { base: '', suggestions: ['C:\\', 'D:\\'].map((r) => ({ name: r, full: r, directory: true, hint: null })), error: null, truncated: false };
+        const cut = input.lastIndexOf('\\') + 1;
+        const base = input.slice(0, cut);
+        const entries = FAKE_FS[base];
+        if (!entries) return { base, suggestions: [], error: 'path.folderNotFound', truncated: false };
+        const frag = input.slice(cut).toLowerCase();
+        const opts = (args.options ?? {}) as PathOptions;
+        const suggestions = entries.filter((e) => e.toLowerCase().startsWith(frag)).map((e) => ({ directory: e.endsWith('\\'), name: e.replace(/\\$/, ''), full: base + e, hint: null }))
+          .filter((e) => e.directory || opts.kind !== 'directory');
+        return { base, suggestions, error: null, truncated: false };
+      }
+      case 'validate_path': {
+        const input = String(args.input ?? '').trim();
+        if (!input) return { exists: false, valid: false, directory: false, messageKey: '', resolved: null, size: null };
+        const ok = /^[A-Za-z]:\\/.test(input);
+        return ok ? { exists: true, valid: true, directory: !/\.\w+$/.test(input), messageKey: '', resolved: input, size: null } : { exists: false, valid: false, directory: false, messageKey: 'path.notFound', resolved: null, size: null };
+      }
+      case 'reveal_backup_artifact': case 'open_backup_folder': return { fileName: (args.name as string) ?? null, folder: 'D:\\Backups' };
+      case 'backup_history_stats': return { total: backupRuns.length, success: backupRuns.filter((r) => r.status === 'success').length, failed: backupRuns.filter((r) => r.status !== 'success').length, lastRun: backupRuns[0]?.startedAt ?? null, totalSize: 0 };
+      case 'get_scripts_dir': return 'C:\\ProgramData\\KyriosChronos\\scripts';
+      case 'read_script_file': {
+        const path = args.path as string;
+        if (!(path in scriptFiles)) throw { code: 'error.files', message: 'script.notFound' };
+        return { path, content: scriptFiles[path], scriptType: /\.(bat|cmd)$/i.test(path) ? 'bat' : 'ps1' };
+      }
+      case 'save_script_file': {
+        const name = String(args.name).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60) || 'script';
+        const path = `C:\\ProgramData\\KyriosChronos\\scripts\\${name}.${args.scriptType === 'bat' ? 'bat' : 'ps1'}`;
+        scriptFiles[path] = args.content as string;
+        return path;
+      }
+      case 'open_external_link': {
+        const url = String(args.url ?? '');
+        if (!/^(https?:\/\/[^/]|mailto:)/i.test(url)) throw { code: 'error.files', message: 'link.schemeNotAllowed' };
+        window.open(url, '_blank', 'noopener,noreferrer');
+        return undefined;
+      }
       case 'update_state': return updateState;
       case 'update_check': updateState = { ...updateState, status: 'available', version: '2.1.0', notes: 'Correções no sincronismo.', reason: '' }; return updateState;
       case 'update_install': updateState = { ...updateState, status: 'ready', percent: 100 }; return updateState;

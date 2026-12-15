@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { mockBackend } from './mock';
 import type { UpdateState } from './types';
+import type { BackupHistoryStats, FileFilter, PathOptions, PathValidation, Revealed, RunDetail, RunSummary, ScriptFile, ScriptType, SuggestResult } from './types';
 import type { TrayLabels, WindowPrefs } from './types';
 import type { NssmOp, NssmService, NssmStatus } from './types';
 import type { ExportFormat, LogEntry, LogKind } from './types';
@@ -124,6 +125,32 @@ export const api = {
     listDatabases: (conn: ConnectionInput) => call<string[]>('list_backup_databases', { conn }),
     tools: () => call<BackupTools>('backup_tools'),
     testTarget: (target: TargetInput, profileId?: string) => call<TargetTest>('test_upload_target', { target, profileId }),
+  },
+  runs: {
+    /** Lidas do banco: mostram também o que o serviço está executando. */
+    active: () => call<RunSummary[]>('active_runs'),
+    recent: () => call<RunSummary[]>('recent_runs'),
+    detail: (runId: string, sinceSeq = 0) => call<RunDetail | null>('run_detail', { runId, sinceSeq }),
+    forTarget: (targetId: string) => call<RunSummary | null>('run_for_target', { targetId }),
+  },
+  files: {
+    /** `null` = cancelado. */
+    browseFolder: (title?: string, start?: string) => call<string | null>('browse_folder', { title, start }),
+    browseFile: (filter: FileFilter, title?: string, start?: string) => call<string | null>('browse_file', { filter, title, start }),
+    suggest: (input: string, options?: PathOptions) => call<SuggestResult>('suggest_path', { input, options }),
+    validate: (input: string, options?: PathOptions) => call<PathValidation>('validate_path', { input, options }),
+    /** Só o NOME do arquivo: o backend refaz o caminho pela pasta do perfil. */
+    revealBackup: (profileId: string, name: string) => call<Revealed>('reveal_backup_artifact', { profileId, name }),
+    openBackupFolder: (profileId: string) => call<Revealed>('open_backup_folder', { profileId }),
+    backupStats: (profileId?: string) => call<BackupHistoryStats>('backup_history_stats', { profileId }),
+    scriptsDir: () => call<string>('get_scripts_dir'),
+    readScript: (path: string) => call<ScriptFile>('read_script_file', { path }),
+    /** Grava na pasta de scripts com nome montado no backend; devolve o caminho. */
+    saveScript: (name: string, scriptType: ScriptType, content: string) => call<string>('save_script_file', { name, scriptType, content }),
+  },
+  links: {
+    /** Abre no navegador do sistema (só http/https/mailto). */
+    openExternal: (url: string) => call<void>('open_external_link', { url }),
   },
   cron: {
     preview: (expression: string, count = 5) => call<CronPreview>('cron_preview', { expression, count }),

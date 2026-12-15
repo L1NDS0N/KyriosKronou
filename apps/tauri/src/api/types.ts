@@ -480,3 +480,32 @@ export interface WindowPrefs { closeToTray: boolean; autostart: boolean }
 // ─── Atualização ───
 export type UpdateStatus = 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'blocked' | 'error';
 export interface UpdateState { status: UpdateStatus; current: string; version: string; notes: string; percent: number; reason: string }
+
+// ─── Execuções ao vivo (gravadas no banco por quem executa: janela ou serviço) ───
+export type RunKind = 'task' | 'backup' | 'sync' | 'retention';
+export type LiveStatus = 'running' | 'success' | 'partial' | 'failed' | 'abandoned';
+export type StepState = 'running' | 'done' | 'failed' | 'skipped';
+/** `label` é chave i18n com parâmetros (`runs.step.database|vendas`). */
+export interface RunStep { label: string; state: StepState; startedAt: number; endedAt: number | null; detail: string }
+export interface RunSummary {
+  runId: string; kind: RunKind; targetId: string; name: string; status: LiveStatus; percent: number;
+  startedAt: number; endedAt: number | null; elapsedMs: number; currentStepLabel: string; stepCount: number; message: string;
+  /** `false` = executada por outro processo (o serviço). */
+  thisProcess: boolean;
+}
+export interface RunLine { seq: number; at: number; stream: 'stdout' | 'stderr'; text: string }
+export interface RunDetail extends RunSummary { steps: RunStep[]; lines: RunLine[]; lastSeq: number }
+
+// ─── Caminhos ───
+export type PathKind = 'file' | 'directory' | 'any';
+export interface PathOptions { kind?: PathKind; extensions?: string[] }
+export interface PathSuggestion { name: string; full: string; directory: boolean; hint: string | null }
+export interface SuggestResult { base: string; suggestions: PathSuggestion[]; error: string | null; truncated: boolean }
+export interface PathValidation { exists: boolean; valid: boolean; directory: boolean; messageKey: string; resolved: string | null; size: number | null }
+export type FileFilter = 'script' | 'exe' | 'any';
+
+// ─── Arquivos de backup e scripts ───
+export interface Revealed { fileName: string | null; folder: string }
+export interface BackupHistoryStats { total: number; success: number; failed: number; lastRun: string | null; totalSize: number }
+export type ScriptType = 'ps1' | 'bat';
+export interface ScriptFile { path: string; content: string; scriptType: ScriptType }

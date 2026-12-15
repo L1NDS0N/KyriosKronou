@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { CalendarClock, FolderOpen, History, Pencil, Play, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { api, EVENTS } from '../../api/client';
 import type { RetentionProfile, RetentionRun } from '../../api/types';
+import { RunningBadge } from '../runs/RunningBadge';
 import { Badge, Button, Callout, Card, DataTable, EmptyState, SearchInput, Toggle, Toolbar, type Column } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
 import { useEvent } from '../../hooks/useEvent';
@@ -95,6 +96,7 @@ export function RetentionPage() {
                 {p.name}
                 <Badge tone={p.enabled ? 'green' : 'red'}>{p.enabled ? t('common.enabled') : t('common.disabled')}</Badge>
                 {p.lastStatus && <StatusBadge status={p.lastStatus} />}
+                <RunningBadge targetId={p.id} />
               </div>
               <div className="list-item-meta">
                 <span><FolderOpen aria-hidden />{p.folderPath}</span>

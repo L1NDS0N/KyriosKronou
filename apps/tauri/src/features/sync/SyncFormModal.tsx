@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { FolderSync, KeyRound, Pencil, PlugZap } from 'lucide-react';
 import { api } from '../../api/client';
 import type { RetentionPolicy, SyncEngine, SyncInput, SyncMode, SyncProfile } from '../../api/types';
-import { Button, Callout, Field, Input, Modal, Select, Textarea, Toggle } from '../../components/ui';
+import { Button, Callout, Field, Input, Modal, PathInput, Select, Textarea, Toggle } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
 import { useI18n } from '../../i18n';
 import { errorText } from '../../lib/format';
@@ -98,7 +98,7 @@ export function SyncFormModal({ profile, onClose, onSaved }: { profile?: SyncPro
       <form onSubmit={submit}>
         {error && <Callout tone="red">{error}</Callout>}
         <Field label={t('sync.name')}>{(id) => <Input id={id} value={form.name} onChange={(e) => set('name', e.target.value)} />}</Field>
-        <Field label={t('sync.source')}>{(id) => <Input id={id} className="input mono" placeholder="D:\Dados" value={form.sourcePath} onChange={(e) => set('sourcePath', e.target.value)} />}</Field>
+        <Field label={t('sync.source')}>{(id) => <PathInput id={id} kind="directory" placeholder="D:\Dados" value={form.sourcePath} onChange={(v) => set('sourcePath', v)} />}</Field>
 
         <h4 className="form-section">{t('sync.sectionDest')}</h4>
         <div className="form-row">
@@ -111,7 +111,11 @@ export function SyncFormModal({ profile, onClose, onSaved }: { profile?: SyncPro
           )}
         </div>
         <Field label={remote ? t('sync.destPathRemote') : t('sync.destPath')} hint={engine === 'smb' ? t('sync.smbHint') : undefined}>
-          {(id, d) => <Input id={id} aria-describedby={d} className="input mono" placeholder={engine === 'smb' ? '\\\\nas\\copia' : remote ? '/copia' : 'E:\\Copia'} value={form.dest.path} onChange={(e) => setDest({ path: e.target.value })} />}
+          {(id, d) => engine === 'local'
+            // Só pasta local é completada pelo disco: a de rede pede a senha
+            // do perfil, e FTP/SFTP nem são deste computador.
+            ? <PathInput id={id} aria-describedby={d} kind="directory" mustExist={false} placeholder="E:\\Copia" value={form.dest.path} onChange={(v) => setDest({ path: v })} />
+            : <Input id={id} aria-describedby={d} className="input mono" placeholder={engine === 'smb' ? '\\\\nas\\copia' : '/copia'} value={form.dest.path} onChange={(e) => setDest({ path: e.target.value })} />}
         </Field>
         {needsCreds && (
           <div className="form-row">

@@ -6,6 +6,8 @@ import { AppShell } from './components/layout/AppShell';
 import { SchedulerPill } from './components/layout/SchedulerPill';
 import { UpdatePill } from './components/layout/UpdatePill';
 import { useI18n, type Lang } from './i18n';
+import { RunStatusBar } from './features/runs/RunStatusBar';
+import { useExternalLinks } from './hooks/useExternalLinks';
 
 const LANGS: { code: Lang; label: string }[] = [
   { code: 'pt-BR', label: 'PT' },
@@ -17,6 +19,7 @@ const UPDATE_CHECK_DELAY_MS = 15_000;
 export function App() {
   const { t, lang, setLang } = useI18n();
   const [route, setRoute] = useState<RouteId>('dashboard');
+  useExternalLinks();
   // A bandeja leva direto a uma tela.
   useEvent<string>(EVENTS.trayNavigate, (id) => { if (ROUTES.some((r) => r.id === id)) setRoute(id as RouteId); });
   // Menu da bandeja no idioma da janela; reenviado quando o idioma muda.
@@ -49,7 +52,7 @@ export function App() {
   );
 
   return (
-    <AppShell route={route} onNavigate={setRoute} title={t(current.label)} topbarRight={topbarRight}>
+    <AppShell route={route} onNavigate={setRoute} title={t(current.label)} topbarRight={topbarRight} footer={<RunStatusBar />}>
       <Page />
     </AppShell>
   );

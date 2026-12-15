@@ -9,10 +9,12 @@ interface Props {
   onNavigate(id: RouteId): void;
   title: string;
   topbarRight?: ReactNode;
+  /** Barra fixa no rodapé (execuções em andamento). */
+  footer?: ReactNode;
   children: ReactNode;
 }
 
-export function AppShell({ route, onNavigate, title, topbarRight, children }: Props) {
+export function AppShell({ route, onNavigate, title, topbarRight, footer, children }: Props) {
   return (
     <>
       <Background />
@@ -27,6 +29,7 @@ export function AppShell({ route, onNavigate, title, topbarRight, children }: Pr
           <div className="page-container">
             <div className="page" key={route}>{children}</div>
           </div>
+          {footer}
         </main>
       </div>
     </>
