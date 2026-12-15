@@ -32,6 +32,9 @@ pub enum Error {
     /// Código de i18n dos serviços NSSM (`services.*`), às vezes com `|detalhe`.
     #[error("{0}")]
     Services(String),
+    /// Código de i18n do acesso web (`web.*`): login, escopo, porta.
+    #[error("{0}")]
+    Web(String),
     #[error("dados inválidos: {0}")]
     Validation(String),
     #[error("banco de dados: {0}")]
@@ -56,6 +59,7 @@ impl Error {
             Error::Sync(_) => "error.sync",
             Error::Network(_) => "error.network",
             Error::Services(_) => "error.services",
+            Error::Web(_) => "error.web",
             Error::Validation(_) => "error.validation",
             Error::Db(_) => "error.database",
             Error::Io(_) => "error.io",

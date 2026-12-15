@@ -207,8 +207,7 @@ fn sampler(shared: Arc<Shared>) {
         let (mut recv, mut sent) = (0u64, 0u64);
         if let Some(n) = nets.as_mut() {
             n.refresh(true);
-            for (name, data) in n.iter().filter(|(name, _)| !is_loopback(&name.to_string_lossy())) {
-                let _ = name;
+            for (_, data) in n.iter().filter(|(name, _)| !is_loopback(&name.to_string_lossy())) {
                 recv += data.received();
                 sent += data.transmitted();
             }

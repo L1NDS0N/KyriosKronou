@@ -1,5 +1,6 @@
 // Backend falso para `npm run dev` no navegador: permite iterar no visual sem
 // compilar Rust. Nunca é usado dentro do app Tauri.
+import type { MetricSample, WebAccess, WebAccessView, WebUser } from './types';
 import type { LogEntry, NssmOp, NssmParams, NssmService } from './types';
 import type { DeviceView, FolderView, GithubActor, NetworkStatus, StFolder } from './types';
 import type { SyncInput, SyncProfile, SyncRun } from './types';
@@ -178,6 +179,34 @@ let netDevices: DeviceView[] = [
 let netIgnores: Record<string, string[]> = { 'docs-fin': ['*.tmp'] };
 const netErr = (message: string) => ({ code: 'error.network', message });
 
+// Painel web (prévia): configuração e um servidor fictício.
+const WEB_SCREENS = ['monitor', 'tasks', 'backups', 'sync', 'retention', 'network', 'services', 'scripts', 'history', 'logs', 'calendar', 'runs'];
+const WEB_ACTIONS = ['view', 'write', 'run', 'delete'];
+let webAccess: WebAccess = { enabled: false, bindAll: false, port: 7600, users: [{ githubId: 1001, login: 'ana', scopes: ['*'] }, { githubId: null, login: 'operador', scopes: ['*:view', 'tasks:run'] }] };
+const webView = (): WebAccessView => ({
+  access: webAccess,
+  status: webAccess.enabled
+    ? { pid: 4242, role: 'gui', listening: `${webAccess.bindAll ? '0.0.0.0' : '127.0.0.1'}:${webAccess.port}`, error: null, updatedAt: Date.now(), sessions: [{ githubId: 1001, login: 'ana', ip: '192.168.0.20', createdAt: iso(-90), lastSeen: iso(-1) }] }
+    : null,
+  screens: WEB_SCREENS, actions: WEB_ACTIONS,
+});
+const webErr = (message: string) => ({ code: 'error.web', message });
+function webUser(login: string): WebUser {
+  const u = webAccess.users.find((x) => x.login === login.trim().toLowerCase());
+  if (!u) throw webErr('web.userNotFound');
+  return u;
+}
+function mockSample(i: number): MetricSample {
+  const wave = (p: number, a: number, b: number) => a + (b - a) * (0.5 + 0.5 * Math.sin(i / p));
+  const total = 16 * 1024 ** 3;
+  const used = Math.round(wave(40, 0.45, 0.62) * total);
+  return {
+    t: Date.now() - (300 - i) * 2000, cpuPct: Math.round(wave(9, 8, 46) * 10) / 10, memTotal: total, memUsed: used, memPct: Math.round((used / total) * 1000) / 10,
+    diskRead: Math.round(wave(7, 0, 9e6)), diskWrite: Math.round(wave(5, 1e5, 4e6)), netRecv: Math.round(wave(6, 2e4, 2e6)), netSent: Math.round(wave(8, 1e4, 6e5)),
+    volumes: [{ drive: 'C:\\', label: 'Sistema', total: 256e9, free: 88e9, used: 168e9, pct: 65.6 }, { drive: 'D:\\', label: 'Dados', total: 2e12, free: 1.2e12, used: 0.8e12, pct: 40 }],
+  };
+}
+
 export async function mockBackend<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   await new Promise((r) => setTimeout(r, 120));
   const id = args.id as string;
@@ -314,6 +343,23 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
       case 'test_upload_target': { const tg = args.target as { kind: string; host: string }; if (tg.kind !== 'smb' && !tg.host) throw { code: 'error.backupConnection', message: 'upload.authFailed' }; return { detail: '/volume1/backups', hostKey: tg.kind === 'sftp' ? 'SHA256:8diCqHalbGeoTKEe5LGvcB7b5X65KbEm1TKPsz5THa0' : null }; }
       case 'backup_tools': return { mysqldump: 'C:\\Program Files\\MariaDB 10.11\\bin\\mysqldump.exe', sqlpackage: null, sevenZip: 'C:\\Program Files\\7-Zip\\7z.exe' };
       case 'cron_preview': return preview(args.expression as string);
+      case 'web_access_get': return webView();
+      case 'web_access_set_server': {
+        if ((args.port as number) < 1024) throw webErr('web.invalidPort');
+        webAccess = { ...webAccess, enabled: args.enabled as boolean, port: args.port as number, bindAll: args.bindAll as boolean };
+        return webView();
+      }
+      case 'web_user_add': {
+        const login = String(args.login).trim().replace(/^@/, '').toLowerCase();
+        if (!/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/.test(login)) throw webErr('web.invalidLogin');
+        if (webAccess.users.some((u) => u.login === login)) throw webErr('web.userExists');
+        webAccess = { ...webAccess, users: [...webAccess.users, { githubId: null, login, scopes: [] }] };
+        return webView();
+      }
+      case 'web_user_remove': webUser(String(args.login)); webAccess = { ...webAccess, users: webAccess.users.filter((u) => u.login !== String(args.login).toLowerCase()) }; return webView();
+      case 'web_user_set_scopes': { const u = webUser(String(args.login)); u.scopes = [...(args.scopes as string[])]; return webView(); }
+      case 'metrics_current': return { running: true, sample: mockSample(300), host: { hostname: 'SRV01', os: 'Windows Server 2022 Standard', cpuModel: 'Intel Xeon E-2236', cpuCount: 12, totalMemory: 16 * 1024 ** 3, uptime: 86400 * 12 } };
+      case 'metrics_history': return Array.from({ length: 300 }, (_, i) => mockSample(i + 1));
       default: throw { code: 'error.unknown', message: `comando desconhecido: ${cmd}` };
     }
   })();

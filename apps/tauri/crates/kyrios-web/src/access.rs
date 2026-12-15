@@ -59,7 +59,7 @@ impl WebAccess {
 }
 
 fn invalid(code: &str) -> kyrios_core::Error {
-    kyrios_core::Error::Validation(format!("web.{code}"))
+    kyrios_core::Error::Web(format!("web.{code}"))
 }
 
 /// Login do GitHub: letras, números e hífen, até 39, sem hífen nas pontas.

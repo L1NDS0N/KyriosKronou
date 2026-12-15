@@ -1,6 +1,6 @@
 import { Minus, Square, X } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { isTauri } from '../../api/client';
+import { isTauri, isWeb } from '../../api/client';
 import { useI18n } from '../../i18n';
 
 const win = () => (isTauri ? getCurrentWindow() : null);
@@ -14,11 +14,12 @@ export function Titlebar() {
         <div className="titlebar-logo"><img src="/assets/tray-32.png" alt="" /></div>
         <span className="brand-name" data-tauri-drag-region>{t('app.name')}</span>
       </div>
-      <div className="titlebar-buttons">
+      {/* No navegador a janela é do navegador: sem minimizar/fechar. */}
+      {!isWeb && <div className="titlebar-buttons">
         <button type="button" className="tb-btn" aria-label={t('titlebar.minimize')} onClick={() => win()?.minimize()}><Minus size={13} /></button>
         <button type="button" className="tb-btn" aria-label={t('titlebar.maximize')} onClick={() => win()?.toggleMaximize()}><Square size={13} /></button>
         <button type="button" className="tb-btn" data-tone="danger" aria-label={t('titlebar.close')} onClick={() => win()?.close()}><X size={13} /></button>
-      </div>
+      </div>}
     </div>
   );
 }

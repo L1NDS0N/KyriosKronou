@@ -9,3 +9,4 @@ export { Modal } from './Modal';
 export { StatCard, StatsGrid, type Tone } from './StatCard';
 export { Toggle } from './Toggle';
 export { SearchInput, Toolbar } from './Toolbar';
+export { Sparkline } from './Sparkline';

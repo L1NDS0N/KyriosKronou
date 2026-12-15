@@ -141,7 +141,7 @@ impl Sessions {
             .filter(|s| s.created.elapsed() <= TTL)
             .map(|s| SessionInfo { github_id: s.actor.github_id, login: s.actor.github_login.clone(), ip: s.ip.clone(), created_at: s.created_at, last_seen: s.last_seen })
             .collect();
-        v.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
+        v.sort_by_key(|s| std::cmp::Reverse(s.last_seen));
         v
     }
 

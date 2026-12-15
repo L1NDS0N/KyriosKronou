@@ -2843,6 +2843,7 @@ dependencies = [
  "chrono",
  "kyrios-core",
  "kyrios-service",
+ "kyrios-web",
  "serde",
  "serde_json",
  "tauri",

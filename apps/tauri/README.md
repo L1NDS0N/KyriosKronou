@@ -261,29 +261,62 @@ pasta, compressão 7z da pasta e instalação do Syncthing pelo Chocolatey com h
 
 ## Painel web
 
-Crate `crates/kyrios-web` (axum, sem Tauri), hospedado pelo serviço: é ele que fica
-de pé com ninguém logado. Desligado (padrão), não abre porta nenhuma.
+Crate `crates/kyrios-web` (axum, sem Tauri). Desligado (padrão), não abre porta nenhuma.
 
-- Configuração em `app_meta` (`web_access`): `enabled`, `port` (7600), `bindAll`, `users`.
-- Escuta em `127.0.0.1`; todas as interfaces só com `bindAll` ligado de propósito.
+- **Quem hospeda segue o lease** (`host.rs`): com o serviço vivo, o serviço; sem ele, a
+  janela (como no Electron). Nunca os dois. A configuração é relida a cada 3 s: ligar,
+  desligar, porta e `bindAll` valem sem reiniciar nada. O estado (onde escuta, erro,
+  sessões) vai para `app_meta.web_status`, que é como a janela enxerga o serviço.
+- Configuração em `app_meta` (`web_access`): `enabled`, `port` (7600, ≥ 1024), `bindAll`, `users`.
+  Tela em **Configurações → Acesso web** (comandos em `src-tauri/src/web.rs`).
+- Escuta em `127.0.0.1`; todas as interfaces só com `bindAll` ligado de propósito (a tela avisa).
 - Login por GitHub Device Flow (só client ID). O `device_code` fica no servidor; o
   navegador recebe um apelido opaco.
 - Allowlist nega por padrão e casa pelo **id numérico** do GitHub. Usuário cadastrado só
-  pelo login fixa o id no primeiro acesso, então renomear a conta não abre para outra pessoa.
-- Escopos `tela:ação` (mesmo catálogo do Electron, curingas `*`, `tela`, `*:view`).
+  pelo login fixa o id no primeiro acesso. Conta nova entra **sem** escopo.
+- Escopos `tela:ação` (mesmo catálogo do Electron, curingas `*`, `tela`, `*:view`),
+  conferidos **no servidor** em cada rota; recusa de escopo vai para a auditoria.
 - Cookie `kyrios_sid` = id aleatório + HMAC-SHA256, HttpOnly e SameSite=Strict, conferido
   em tempo constante. A allowlist é relida a cada requisição: tirar alguém derruba a sessão na hora.
 - Escrita exige mesma origem e `X-CSRF-Token` (HMAC da sessão).
-- Limite por IP: 20 por 5 min em `/auth/*`, 600 por minuto no resto.
-- Cabeçalhos CSP, `X-Frame-Options` e `no-store`.
-- Login, recusa e logout vão para a auditoria com autor e IP.
+- Limite por IP: 20 por 5 min em `/auth/*`, 600 por minuto no resto. IP só do socket
+  (`X-Forwarded-For` seria do atacante).
+- Cabeçalhos CSP (`default-src 'self'`), `X-Frame-Options` e `no-store`, também nos estáticos.
+- Toda escrita, execução e recusa vai para a auditoria com autor, IP e resultado; nunca o corpo.
+- Senha nunca sai nas respostas (campo `skip_serializing` + `hasPassword`). **Diferente do
+  Electron**: pela web, mudar servidor/porta/usuário/caminho de rede de algo com senha guardada
+  exige redigitar a senha (`retarget.rs`) — senão `backups:write` bastaria para mandar a senha
+  guardada para outro host, por "testar conexão" ou pelo próximo backup.
+- "Testar conexão/destino" e prévia/análise de retenção pedem `write` (no Electron bastava
+  `view`): abrem conexão ou listam pasta a partir do servidor.
+- Execução pedida pela web roda numa tarefa destacada: fechar o navegador não mata um backup no meio.
 
-Rotas por enquanto: `/api/health`, `/auth/device/{start,poll}`, `/auth/logout`, `/api/me`,
-`/api/tasks`, `/api/history`. Ainda faltam:
+Rotas (`api.rs`): tarefas, histórico, painel, cron, backups, retenção, sincronismo, logs,
+rede (Syncthing — quem autoriza dispositivo é a conta da sessão), serviços NSSM e agendador,
+mais `/api/metrics` e `/api/metrics/history`. **Recusado com `501 web.desktopOnly`**: alterar
+serviço NSSM (pede UAC; o serviço é LocalSystem e instalar serviço pela rede seria execução
+como SYSTEM), controlar o próprio serviço, atualizar, exportar log (gravaria no disco do servidor),
+bandeja/janela. Não portados (não existem na versão Tauri): scripts, calendário, runs e anexos.
+⚠️ `tasks:write`/`tasks:run` executa programa como a conta do serviço — a tela avisa.
 
-- as demais rotas;
-- a tela de allowlist no app;
-- o frontend web, que vai reaproveitar o React com outro `client.ts`.
+**Métricas** (`metrics.rs`): o Electron usava CIM `Win32_PerfFormattedData_*` num PowerShell
+porque nomes de contador são traduzidos. Aqui `sysinfo`, sem processo extra: CPU por PDH com
+`PdhAddEnglishCounterW` (nome em inglês aceito em qualquer idioma), memória por
+`GlobalMemoryStatusEx`, volumes e E/S por `GetDiskFreeSpaceExW`/`IOCTL_DISK_PERFORMANCE`, rede
+por `GetIfTable2`. Amostra a cada 2 s, 30 min de histórico; começa no primeiro acesso ao monitor.
+E/S de disco é a soma por volume (o Electron lia `PhysicalDisk(_Total)`).
+
+**Frontend web**: o mesmo React, `npm run build:web` → `dist-web/` (`vite --mode web`). O
+`client.ts` escolhe o transporte por `import.meta.env.MODE`: na web, `api/web.ts` (fetch, cookie,
+CSRF); o ramo da janela e o backend de prévia nem entram no pacote. Login por Device Flow;
+menu filtrado pelos escopos; Configurações e ações de máquina (exportar log, alterar serviço)
+ocultas; tela **Monitor** só na web. `npm run dev:web` repassa `/api` para um painel em 7600.
+O servidor procura o build em `<pasta do executável>\web`. No release:
+`--config '{"bundle":{"resources":{"../dist-web/":"web/"}}}'` depois de `npm run build:web`
+(fora do `tauri.conf.json` porque o `tauri-build` exige a pasta existir até no `cargo check`).
+
+Não medido num Windows real: métricas (`sysinfo`), o painel hospedado pelo serviço em sessão 0
+e o recurso `web/` no instalador.
 
 ## Turso no lugar do SQLite?
 
@@ -320,7 +353,9 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Serviços NSSM: listar, criar, editar, iniciar/parar/reiniciar, remover (UAC)
 - [x] Bandeja (menu, fechar para a bandeja, iniciar com o Windows)
 - [x] Atualização automática (cliente, guardas, `latest.json`) — falta a chave de assinatura e o passo no release.yml
-- [ ] Painel web — servidor, login, allowlist, CSRF e auditoria prontos; faltam rotas restantes, tela de allowlist e frontend
+- [x] Painel web: rotas com escopo/CSRF/auditoria, login Device Flow, allowlist por id, monitor de recursos, tela Acesso web, frontend React (`build:web`)
+- [ ] Painel web: validar num Windows real (serviço em sessão 0, métricas) e incluir `dist-web` no release
+- [ ] Painel web: scripts, calendário e runs do Electron (não existem na versão Tauri)
 - [x] Substituir o Electron no instalador e importar tarefas/histórico (JSON → libSQL)
 - [x] Importar perfis e histórico de backup
 - [x] Importar perfis e histórico de retenção

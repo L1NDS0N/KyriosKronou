@@ -4,6 +4,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { mockBackend } from './mock';
+import { webCall } from './web';
+import type { MetricSample, MetricsCurrent, WebAccessView, WebLoginPoll, WebLoginStart, WebMe } from './types';
 import type { UpdateState } from './types';
 import type { TrayLabels, WindowPrefs } from './types';
 import type { NssmOp, NssmService, NssmStatus } from './types';
@@ -14,9 +16,14 @@ import type { RetentionAnalysis, RetentionInput, RetentionPlan, RetentionPolicy,
 import type { BackupProfile, BackupProfileInput, BackupRun, BackupTools, ConnectionInput, TargetInput, TargetTest, CronPreview, DashboardStats, HistoryEntry, ImportReport, SchedulerStatus, ServiceAction, ServiceStatus, Task, TaskInput } from './types';
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+/** Build do painel web (`vite build --mode web`): decidido na compilação, o
+ *  ramo da janela some do pacote web e vice-versa. */
+export const isWeb = import.meta.env.MODE === 'web';
+/** Onde a UI está rodando: janela, painel web ou prévia no navegador. */
+export const surface: 'desktop' | 'web' | 'preview' = isWeb ? 'web' : isTauri ? 'desktop' : 'preview';
 
 type Args = Record<string, unknown>;
-const call = <T>(cmd: string, args?: Args): Promise<T> => (isTauri ? invoke<T>(cmd, args) : mockBackend<T>(cmd, args));
+const call = <T>(cmd: string, args?: Args): Promise<T> => (isWeb ? webCall<T>(cmd, args) : isTauri ? invoke<T>(cmd, args) : mockBackend<T>(cmd, args));
 
 export const api = {
   tasks: {
@@ -125,6 +132,25 @@ export const api = {
     tools: () => call<BackupTools>('backup_tools'),
     testTarget: (target: TargetInput, profileId?: string) => call<TargetTest>('test_upload_target', { target, profileId }),
   },
+  /** Sessão do painel web (só existe na web). */
+  web: {
+    me: () => call<WebMe>('web_me'),
+    loginStart: () => call<WebLoginStart>('web_login_start'),
+    loginPoll: (handle: string) => call<WebLoginPoll>('web_login_poll', { handle }),
+    logout: () => call<void>('web_logout'),
+  },
+  /** Configuração do painel web, na janela. */
+  webAccess: {
+    get: () => call<WebAccessView>('web_access_get'),
+    setServer: (enabled: boolean, port: number, bindAll: boolean) => call<WebAccessView>('web_access_set_server', { enabled, port, bindAll }),
+    addUser: (login: string) => call<WebAccessView>('web_user_add', { login }),
+    removeUser: (login: string) => call<WebAccessView>('web_user_remove', { login }),
+    setScopes: (login: string, scopes: string[]) => call<WebAccessView>('web_user_set_scopes', { login, scopes }),
+  },
+  metrics: {
+    current: () => call<MetricsCurrent>('metrics_current'),
+    history: (limit?: number) => call<MetricSample[]>('metrics_history', { limit }),
+  },
   cron: {
     preview: (expression: string, count = 5) => call<CronPreview>('cron_preview', { expression, count }),
   },
@@ -140,6 +166,6 @@ export interface RunOutputEvent {
 }
 
 export function onEvent<T>(name: string, handler: (payload: T) => void): Promise<UnlistenFn> {
-  if (!isTauri) return Promise.resolve(() => {});
+  if (!isTauri || isWeb) return Promise.resolve(() => {});
   return listen<T>(name, (e) => handler(e.payload));
 }

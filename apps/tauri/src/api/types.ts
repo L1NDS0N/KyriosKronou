@@ -480,3 +480,23 @@ export interface WindowPrefs { closeToTray: boolean; autostart: boolean }
 // ─── Atualização ───
 export type UpdateStatus = 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'blocked' | 'error';
 export interface UpdateState { status: UpdateStatus; current: string; version: string; notes: string; percent: number; reason: string }
+
+// ─── Painel web ───
+/** Quem entrou no painel (`/api/me`). `csrf` vai em toda escrita. */
+export interface WebMe { githubId: number; login: string; name: string; avatar: string; scopes: string[]; csrf: string }
+export interface WebLoginStart { handle: string; userCode: string; verificationUri: string; interval: number; expiresIn: number }
+export type WebLoginPoll = { status: 'pending'; interval: number } | { status: 'done' } | { status: 'expired' } | { status: 'denied' } | { status: 'forbidden' };
+export interface WebUser { githubId: number | null; login: string; scopes: string[] }
+export interface WebAccess { enabled: boolean; bindAll: boolean; port: number; users: WebUser[] }
+export interface WebSession { githubId: number; login: string; ip: string; createdAt: string; lastSeen: string }
+export interface WebHostStatus { pid: number; role: Role; listening: string | null; error: string | null; updatedAt: number; sessions: WebSession[] }
+export interface WebAccessView { access: WebAccess; status: WebHostStatus | null; screens: string[]; actions: string[] }
+
+// ─── Monitor (métricas do servidor) ───
+export interface MetricVolume { drive: string; label: string; total: number; free: number; used: number; pct: number }
+export interface MetricSample {
+  t: number; cpuPct: number; memTotal: number; memUsed: number; memPct: number;
+  diskRead: number; diskWrite: number; netRecv: number; netSent: number; volumes: MetricVolume[];
+}
+export interface MetricHost { hostname: string; os: string; cpuModel: string; cpuCount: number; totalMemory: number; uptime: number }
+export interface MetricsCurrent { running: boolean; sample: MetricSample | null; host: MetricHost | null }
