@@ -231,6 +231,34 @@ const MIGRATIONS: &[&str] = &[
         authorized_at TEXT NOT NULL
     );
     "#,
+    // 9: execuções em andamento (runs.rs). No banco, e não em memória como
+    // no Electron, porque quem executa pode ser o serviço: a janela lê daqui.
+    r#"
+    CREATE TABLE live_runs (
+        id         TEXT PRIMARY KEY,
+        kind       TEXT NOT NULL,
+        target_id  TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        status     TEXT NOT NULL,
+        percent    INTEGER NOT NULL DEFAULT 0,
+        started_at INTEGER NOT NULL,
+        ended_at   INTEGER,
+        updated_at INTEGER NOT NULL,
+        pid        INTEGER NOT NULL,
+        steps      TEXT NOT NULL DEFAULT '[]',
+        message    TEXT NOT NULL DEFAULT '',
+        line_seq   INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX live_runs_status ON live_runs(status, started_at DESC);
+    CREATE TABLE live_run_lines (
+        run_id TEXT NOT NULL,
+        seq    INTEGER NOT NULL,
+        at     INTEGER NOT NULL,
+        stream TEXT NOT NULL,
+        text   TEXT NOT NULL,
+        PRIMARY KEY (run_id, seq)
+    );
+    "#,
 ];
 
 pub(crate) async fn migrate(conn: &Connection) -> Result<()> {

@@ -2,6 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use libsql::{params, Connection};
+use serde::Serialize;
 
 use super::upload::UploadTarget;
 use super::{BackupProfile, Secrets, TargetInput, BackupProfileInput, BackupRun, BackupStatus, DbResult, Engine, SqlServerFormat, ALL_DATABASES, DEFAULT_MYSQL_ARGS, DEFAULT_NAMING, DEFAULT_TIMEOUT_SECS};
@@ -157,6 +158,26 @@ impl BackupRepo<'_> {
         Ok(())
     }
 
+    /// Totais do histórico (de um perfil ou de todos), contados no banco.
+    pub async fn stats(&self, profile_id: Option<&str>) -> Result<HistoryStats> {
+        let mut rows = self
+            .0
+            .query(
+                "SELECT COUNT(*), COALESCE(SUM(status = 'success'), 0), COALESCE(SUM(status <> 'success'), 0), MAX(started_at), COALESCE(SUM(total_size), 0)
+                 FROM backup_history WHERE ?1 IS NULL OR profile_id = ?1",
+                params![profile_id.map(String::from)],
+            )
+            .await?;
+        let r = rows.next().await?.ok_or_else(|| Error::Validation("stats".into()))?;
+        Ok(HistoryStats {
+            total: r.get::<i64>(0)? as u64,
+            success: r.get::<i64>(1)? as u64,
+            failed: r.get::<i64>(2)? as u64,
+            last_run: r.get::<Option<String>>(3)?.map(|s| ts(&s)).transpose()?,
+            total_size: r.get::<i64>(4)? as u64,
+        })
+    }
+
     pub async fn history(&self, limit: u32) -> Result<Vec<BackupRun>> {
         let mut rows = self.0.query("SELECT id, profile_id, profile_name, started_at, duration_ms, status, total_size, results FROM backup_history ORDER BY started_at DESC LIMIT ?1", params![limit]).await?;
         let mut out = Vec::new();
@@ -176,6 +197,17 @@ impl BackupRepo<'_> {
         }
         Ok(out)
     }
+}
+
+/// Partial conta como falha, como no Electron: alguém precisa olhar.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryStats {
+    pub total: u64,
+    pub success: u64,
+    pub failed: u64,
+    pub last_run: Option<DateTime<Utc>>,
+    pub total_size: u64,
 }
 
 /// JSON do perfil sem os destinos (eles têm tabela própria).
@@ -348,6 +380,11 @@ mod tests {
         repo.record(&run).await.unwrap();
         assert_eq!(repo.get(&p.id).await.unwrap().last_status.as_deref(), Some("partial"));
         assert_eq!(repo.history(10).await.unwrap()[0].status, BackupStatus::Partial);
+        let st = repo.stats(Some(&p.id)).await.unwrap();
+        assert_eq!((st.total, st.success, st.failed, st.total_size), (1, 0, 1, 10));
+        assert!(st.last_run.is_some());
+        assert_eq!(repo.stats(Some("outro")).await.unwrap().total, 0);
+        assert_eq!(repo.stats(None).await.unwrap().total, 1);
         repo.set_enabled(&p.id, false).await.unwrap();
         assert!(!repo.list().await.unwrap()[0].enabled);
     }

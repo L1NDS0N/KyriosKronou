@@ -166,10 +166,12 @@ pub async fn run_and_record(conn: &Connection, p: &SyncProfile, trigger: &str, o
     };
     let key = format!("sync:{}", p.id);
     let pid = std::process::id();
+    let live = crate::runs::start(conn, crate::runs::RunKind::Sync, &p.id, &p.name).await;
+    live.step(&format!("runs.step.sync|{}", run.dest));
     if !try_lock(conn, &key, pid).await? {
         (run.status, run.error) = ("busy".into(), Some("sync.busy".into()));
     } else {
-        let outcome = execute(p, &mut run, obs).await;
+        let outcome = execute(p, &mut run, &crate::runs::Tap { inner: obs, live: &live }).await;
         unlock(conn, &key, pid).await?;
         match outcome {
             Ok(learned) => {
@@ -182,6 +184,15 @@ pub async fn run_and_record(conn: &Connection, p: &SyncProfile, trigger: &str, o
         }
     }
     run.duration_ms = clock.elapsed().as_millis() as u64;
+    for f in &run.failed {
+        live.output(crate::executor::Stream::Stderr, &format!("{}: {}", f.rel, f.message));
+    }
+    let status = match run.status.as_str() {
+        "success" => crate::runs::LiveStatus::Success,
+        "partial" => crate::runs::LiveStatus::Partial,
+        _ => crate::runs::LiveStatus::Failed,
+    };
+    live.finish(status, run.error.as_deref().or(run.retention_error.as_deref()).unwrap_or("")).await;
     SyncRepo(conn).record(&run).await?;
     Ok(run)
 }

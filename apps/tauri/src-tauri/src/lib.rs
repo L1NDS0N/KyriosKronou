@@ -3,6 +3,8 @@
 
 mod commands;
 mod events;
+mod files;
+mod links;
 mod network;
 mod nssm;
 mod service;
@@ -45,6 +47,11 @@ pub fn run() {
     }
     let app = builder
         // Aberto pelo "Iniciar com o Windows": sobe escondido na bandeja.
+        // Diálogo nativo só pelos comandos `browse_*`: nenhuma permissão
+        // `dialog:*` vai para a janela (capabilities/default.json).
+        .plugin(tauri_plugin_dialog::init())
+        // Navegação da janela restrita ao app; o resto vai para o navegador.
+        .plugin(links::plugin())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![AUTOSTART_FLAG])))
         .manage(tray::TrayState::default())
         .manage(updater::UpdaterState::default())
@@ -164,6 +171,21 @@ pub fn run() {
             updater::update_install,
             service::service_status,
             service::service_control,
+            files::active_runs,
+            files::recent_runs,
+            files::run_detail,
+            files::run_for_target,
+            files::browse_folder,
+            files::browse_file,
+            files::suggest_path,
+            files::validate_path,
+            files::reveal_backup_artifact,
+            files::open_backup_folder,
+            files::backup_history_stats,
+            files::get_scripts_dir,
+            files::read_script_file,
+            files::save_script_file,
+            links::open_external_link,
         ])
         .build(tauri::generate_context!())
         .expect("falha ao iniciar o Kyrios Chronos");

@@ -273,6 +273,9 @@ pub async fn run_and_record(conn: &Connection, p: &RetentionProfile) -> Result<R
         id: uuid::Uuid::new_v4().to_string(), profile_id: p.id.clone(), profile_name: p.name.clone(), folder_path: p.folder_path.clone(),
         started_at, duration_ms: 0, status: "error".into(), deleted: 0, freed: 0, planned: 0, failed: vec![], removed: vec![], removed_truncated: false, error: None,
     };
+    let live = crate::runs::start(conn, crate::runs::RunKind::Retention, &p.id, &p.name).await;
+    live.expect_steps(1);
+    live.step(&format!("runs.step.retention|{}", p.folder_path));
     if !try_lock(conn, &p.folder_path, pid).await? {
         run.status = "busy".into();
         run.error = Some("retention.busy".into());
@@ -288,6 +291,18 @@ pub async fn run_and_record(conn: &Connection, p: &RetentionProfile) -> Result<R
         }
     }
     run.duration_ms = clock.elapsed().as_millis() as u64;
+    for r in &run.removed {
+        live.output(crate::executor::Stream::Stdout, &r.rel);
+    }
+    for f in &run.failed {
+        live.output(crate::executor::Stream::Stderr, &format!("{}: {}", f.rel, f.message));
+    }
+    let status = match run.status.as_str() {
+        "success" => crate::runs::LiveStatus::Success,
+        "partial" => crate::runs::LiveStatus::Partial,
+        _ => crate::runs::LiveStatus::Failed,
+    };
+    live.finish(status, run.error.as_deref().unwrap_or("")).await;
     RetentionRepo(conn).record(&run).await?;
     Ok(run)
 }

@@ -13,6 +13,7 @@
 //! - sem timeout fixo de 10 minutos no mysqldump (banco grande nunca terminava);
 //! - senha cifrada no banco (`secrets.rs`) e nunca devolvida para a UI.
 
+pub mod artifacts;
 pub mod compress;
 pub mod mysql;
 pub mod repo;

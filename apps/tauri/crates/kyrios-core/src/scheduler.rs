@@ -17,7 +17,8 @@ use crate::sync::{SyncProfile, SyncRepo, SyncRun};
 use crate::retention::repo::{self as retention_repo, RetentionProfile, RetentionRepo, RetentionRun};
 use crate::backup::{self, BackupObserver, BackupProfile, BackupRun, BackupStatus, DbResult, ToolPaths};
 use crate::cron::CronSchedule;
-use crate::executor::{self, RunObserver};
+use crate::executor::{self, RunObserver, Stream};
+use crate::runs::{self, LiveStatus, RunKind};
 use crate::lease::{Lease, Owner, Role, TICK_SECS};
 use crate::model::{HistoryEntry, Task};
 use crate::repo::{HistoryRepo, TaskRepo};
@@ -70,7 +71,12 @@ impl Drop for WorkGuard {
 
 pub async fn run_and_record(conn: &Connection, task: &Task, observer: &dyn RunObserver) -> Result<HistoryEntry> {
     let _work = WorkGuard::new();
-    let entry = executor::run(task, observer).await;
+    let live = runs::start(conn, RunKind::Task, &task.id, &task.name).await;
+    live.expect_steps(1);
+    live.step(&format!("runs.step.script|{}", task.script_path));
+    let entry = executor::run(task, &runs::Tap { inner: observer, live: &live }).await;
+    let status = if entry.status == crate::model::RunStatus::Success { LiveStatus::Success } else { LiveStatus::Failed };
+    live.finish(status, &entry.message).await;
     let history = HistoryRepo(conn);
     history.insert(&entry).await?;
     history.prune(HISTORY_KEEP).await?;
@@ -82,8 +88,11 @@ pub async fn run_and_record(conn: &Connection, task: &Task, observer: &dyn RunOb
 /// registrada, não silêncio.
 pub async fn run_backup_and_record(conn: &Connection, profile: &BackupProfile, tools: &ToolPaths, obs: &dyn BackupObserver) -> Result<BackupRun> {
     let _work = WorkGuard::new();
+    let live = runs::start(conn, RunKind::Backup, &profile.id, &profile.name).await;
+    let targets = profile.targets.iter().filter(|t| t.enabled).count();
+    live.expect_steps(profile.databases.len().max(1) * (1 + targets));
     let run = match BackupRepo::secrets(profile) {
-        Ok(secrets) => backup::run_profile(profile, &secrets, tools, obs).await,
+        Ok(secrets) => backup::run_profile(profile, &secrets, tools, &runs::Tap { inner: obs, live: &live }).await,
         Err(e) => BackupRun {
             id: uuid::Uuid::new_v4().to_string(),
             profile_id: profile.id.clone(),
@@ -100,6 +109,19 @@ pub async fn run_backup_and_record(conn: &Connection, profile: &BackupProfile, t
     for (target, key) in &run.learned_host_keys {
         repo.pin_host_key(target, key).await?;
     }
+    for r in &run.results {
+        let stream = if r.success { Stream::Stdout } else { Stream::Stderr };
+        live.output(stream, &format!("{}: {}", r.database, r.message));
+        for u in r.uploads.iter().filter(|u| !u.success) {
+            live.output(Stream::Stderr, &format!("{} → {}: {}", r.database, u.target, u.message));
+        }
+    }
+    let status = match run.status {
+        BackupStatus::Success => LiveStatus::Success,
+        BackupStatus::Partial => LiveStatus::Partial,
+        BackupStatus::Error => LiveStatus::Failed,
+    };
+    live.finish(status, "").await;
     repo.record(&run).await?;
     Ok(run)
 }
@@ -441,6 +463,25 @@ mod tests {
         assert!(ok, "mudança na origem chegou ao destino sem agenda");
         let h = SyncRepo(db.conn()).history(5).await.unwrap();
         assert_eq!(h[0].trigger, "watch");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn execucao_aparece_no_registro_ao_vivo_com_a_saida() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&DbConfig::Local { path: dir.path().join("k.db") }).await.unwrap();
+        let mut task = t("* * * * *", true);
+        task.script_path = "/bin/echo".into();
+        task.arguments = vec!["olá do serviço".into()];
+        let entry = run_and_record(db.conn(), &task, &Quiet).await.unwrap();
+        assert_eq!(entry.status, crate::model::RunStatus::Success);
+        let recent = crate::runs::recent(db.conn()).await.unwrap();
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].target_id, task.id);
+        assert_eq!(recent[0].status, crate::runs::LiveStatus::Success);
+        let d = crate::runs::detail(db.conn(), &recent[0].run_id, 0).await.unwrap().unwrap();
+        assert_eq!(d.lines[0].text, "olá do serviço");
+        assert_eq!(d.steps[0].label, "runs.step.script|/bin/echo");
     }
 
 }
