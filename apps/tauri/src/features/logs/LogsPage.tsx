@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, Download, FileText, RefreshCw, ScrollText, ShieldCheck } from 'lucide-react';
-import { api } from '../../api/client';
+import { api, isWeb } from '../../api/client';
 import type { ExportFormat, LogEntry, LogKind } from '../../api/types';
 import { Badge, Button, Callout, Card, DataTable, EmptyState, SearchInput, Select, Toolbar, type Column } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
@@ -79,8 +79,9 @@ export function LogsPage() {
         right={
           <div className="toolbar-group">
             <Button icon={RefreshCw} onClick={() => void logs.reload()}>{t('common.refresh')}</Button>
-            <Button icon={Download} onClick={() => void exportAs('csv')}>CSV</Button>
-            <Button icon={Download} onClick={() => void exportAs('json')}>JSON</Button>
+            {/* Exportar grava no disco do servidor: só faz sentido na janela. */}
+            {!isWeb && <Button icon={Download} onClick={() => void exportAs('csv')}>CSV</Button>}
+            {!isWeb && <Button icon={Download} onClick={() => void exportAs('json')}>JSON</Button>}
           </div>
         }
       />

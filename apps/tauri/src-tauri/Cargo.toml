@@ -18,6 +18,7 @@ turso-sync = ["kyrios-core/turso-sync"]
 [dependencies]
 kyrios-core = { path = "../crates/kyrios-core" }
 kyrios-service = { path = "../crates/kyrios-service" }
+kyrios-web = { path = "../crates/kyrios-web" }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 serde.workspace = true
 serde_json.workspace = true

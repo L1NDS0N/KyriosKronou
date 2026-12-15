@@ -5,7 +5,7 @@ export const en: Messages = {
   titlebar: { minimize: 'Minimize', maximize: 'Maximize', close: 'Close' },
   nav: {
     dashboard: 'Dashboard', tasks: 'Tasks', backups: 'Backups', sync: 'Sync', retention: 'Retention',
-    network: 'Network', services: 'Services', history: 'History', logs: 'Logs', settings: 'Settings', calendar: 'Calendar',
+    network: 'Network', services: 'Services', history: 'History', logs: 'Logs', settings: 'Settings', calendar: 'Calendar', monitor: 'Monitor',
   },
   common: {
     refresh: 'Refresh', save: 'Save', cancel: 'Cancel', delete: 'Delete', edit: 'Edit', create: 'Create',
@@ -351,6 +351,44 @@ export const en: Messages = {
     rejected: 'Nothing was imported: {n} item(s) with problems.', itemError: 'Item {index}{name}: {error}',
     importedBackup: '“{name}” imported and disabled. Enter the database password{targets} and enable it.', targetsNote: ' and the one for {n} target(s)',
     errors: { importFile: 'This file is not a Κύριος Χρόνος export.', importEmpty: 'The file has no items.', importVersion: 'The file was made by a newer Κύριος Χρόνος.', importTooLarge: 'File too large to be an export.', importItem: 'unrecognized format' },
+  },
+  web: {
+    unauthorized: 'Your session ended. Sign in again.', forbidden: 'Your account is not allowed to do this.', csrf: 'The page expired. Reload and try again.',
+    crossOrigin: 'Cross-origin request refused.', desktopOnly: 'This can only be done in the app, on the machine itself.',
+    passwordRequired: 'To change the server of something with a saved password, type the password again.', rateLimited: 'Too many attempts. Wait a minute.',
+    githubUnavailable: 'GitHub did not respond. Try again.', internal: 'Internal server error. Check the logs.', notFound: 'Not found.',
+    offline: 'No connection to the server.', invalidLogin: 'Invalid GitHub login.', userExists: 'That login is already on the list.',
+    userNotFound: 'Login is not on the list.', invalidScope: 'Unknown permission.', invalidPort: 'Use a port between 1024 and 65535.',
+    portInUse: 'The port is already used by another program.', bindFailed: 'Could not open the port.',
+    signedAs: 'Signed in as {login}', logout: 'Sign out',
+    login: {
+      title: 'Sign in to the panel', intro: 'Access is through your GitHub account. Only accounts allowed in the app get in.',
+      start: 'Sign in with GitHub', code: 'Enter this code on GitHub:', open: 'Open github.com/login/device', waiting: 'Waiting for confirmation on GitHub…',
+      expired: 'The code expired. Start again.', denied: 'Authorization was denied on GitHub.',
+      forbidden: 'This GitHub account has no access to this panel. Ask the administrator to allow it.', again: 'Try again',
+    },
+    access: {
+      title: 'Web access', intro: 'Browser panel to monitor and operate this server. Who gets in is decided by the list below, by GitHub account id; with nobody on the list, nobody gets in.',
+      enabled: 'Web panel on', port: 'Port', bindAll: 'Accept connections from other machines',
+      bindAllWarn: 'With this option the panel listens on every network interface. Use it only behind a firewall or VPN; without it, only this machine reaches the panel.',
+      statusOff: 'Off.', statusListening: 'Listening on {addr} ({host}).', statusWaiting: 'Waiting for the process that runs the tasks to open the port…',
+      host: { service: 'by the service', gui: 'by this window' },
+      users: 'Accounts with access', addUser: 'Add', loginPlaceholder: 'GitHub login', remove: 'Remove',
+      confirmRemove: 'Remove “{login}”? Open sessions of that account end immediately.', noUsers: 'Nobody on the list: the panel lets nobody in.',
+      pendingId: 'waiting for first sign-in', permissions: 'Permissions for {login}', all: 'Everything (including what is added later)', saved: 'Permissions saved.',
+      writeWarn: 'Writing or running tasks allows running programs on this server with the service account. Grant it only to whoever administers the machine.',
+      sessions: 'Active sessions', noSessions: 'No open sessions.', ip: 'IP', since: 'Signed in', lastSeen: 'Last seen',
+    },
+    screen: {
+      monitor: 'Monitor', tasks: 'Tasks', backups: 'Backups', sync: 'Sync', retention: 'Retention', network: 'Network',
+      services: 'Services', scripts: 'Scripts', history: 'History', logs: 'Logs', calendar: 'Calendar', runs: 'Runs',
+    },
+    action: { view: 'View', write: 'Write', run: 'Run', delete: 'Delete' },
+  },
+  monitor: {
+    cpu: 'CPU', memory: 'Memory', diskIo: 'Disk', network: 'Network', volumes: 'Volumes', read: 'read', write: 'write', recv: 'received', sent: 'sent',
+    host: 'Server', uptime: 'Up for {days} d {hours} h', cores: '{n} cores', notRunning: 'The resource monitor is not available on this server.',
+    waiting: 'Collecting the first sample…', last30: 'Last 30 minutes', free: '{free} free of {total}',
   },
   error: {
     invalidCron: 'Invalid cron expression.', taskNotFound: 'Task not found.', validation: 'Fill in the required fields.',

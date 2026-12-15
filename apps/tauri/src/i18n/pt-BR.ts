@@ -5,7 +5,7 @@ export const ptBR = {
   titlebar: { minimize: 'Minimizar', maximize: 'Maximizar', close: 'Fechar' },
   nav: {
     dashboard: 'Painel', tasks: 'Tarefas', backups: 'Backups', sync: 'Sincronismo', retention: 'Retenção',
-    network: 'Rede', services: 'Serviços', history: 'Histórico', logs: 'Logs', settings: 'Configurações', calendar: 'Calendário',
+    network: 'Rede', services: 'Serviços', history: 'Histórico', logs: 'Logs', settings: 'Configurações', calendar: 'Calendário', monitor: 'Monitor',
   },
   common: {
     refresh: 'Atualizar', save: 'Salvar', cancel: 'Cancelar', delete: 'Excluir', edit: 'Editar', create: 'Criar',
@@ -351,6 +351,44 @@ export const ptBR = {
     rejected: 'Nada foi importado: {n} item(ns) com problema.', itemError: 'Item {index}{name}: {error}',
     importedBackup: '“{name}” importado e desativado. Digite a senha do banco{targets} e ative.', targetsNote: ' e a de {n} destino(s)',
     errors: { importFile: 'O arquivo não é uma exportação do Κύριος Χρόνος.', importEmpty: 'O arquivo não tem nenhum item.', importVersion: 'O arquivo foi gerado por uma versão mais nova do Κύριος Χρόνος.', importTooLarge: 'Arquivo grande demais para ser uma exportação.', importItem: 'formato não reconhecido' },
+  },
+  web: {
+    unauthorized: 'Sua sessão terminou. Entre de novo.', forbidden: 'Sua conta não tem permissão para isto.', csrf: 'A página expirou. Recarregue e tente de novo.',
+    crossOrigin: 'Pedido de outra origem recusado.', desktopOnly: 'Esta ação só pode ser feita no aplicativo, na própria máquina.',
+    passwordRequired: 'Para mudar o servidor de algo com senha salva, digite a senha de novo.', rateLimited: 'Muitas tentativas. Aguarde um minuto.',
+    githubUnavailable: 'O GitHub não respondeu. Tente de novo.', internal: 'Erro interno no servidor. Veja os logs.', notFound: 'Não encontrado.',
+    offline: 'Sem conexão com o servidor.', invalidLogin: 'Login do GitHub inválido.', userExists: 'Esse login já está na lista.',
+    userNotFound: 'Login não está na lista.', invalidScope: 'Permissão desconhecida.', invalidPort: 'Use uma porta entre 1024 e 65535.',
+    portInUse: 'A porta já está em uso por outro programa.', bindFailed: 'Não foi possível abrir a porta.',
+    signedAs: 'Conectado como {login}', logout: 'Sair',
+    login: {
+      title: 'Entrar no painel', intro: 'O acesso é pela sua conta do GitHub. Só contas liberadas no aplicativo entram.',
+      start: 'Entrar com o GitHub', code: 'Digite este código no GitHub:', open: 'Abrir github.com/login/device', waiting: 'Aguardando a confirmação no GitHub…',
+      expired: 'O código expirou. Comece de novo.', denied: 'A autorização foi recusada no GitHub.',
+      forbidden: 'Esta conta do GitHub não tem acesso a este painel. Peça ao administrador para liberá-la.', again: 'Tentar de novo',
+    },
+    access: {
+      title: 'Acesso web', intro: 'Painel no navegador para acompanhar e operar este servidor. Quem entra é decidido pela lista abaixo, pelo id da conta do GitHub; sem ninguém na lista, ninguém entra.',
+      enabled: 'Painel web ligado', port: 'Porta', bindAll: 'Aceitar conexões de outras máquinas',
+      bindAllWarn: 'Com esta opção o painel escuta em todas as interfaces de rede. Use só atrás de firewall ou VPN; sem ela, apenas esta máquina alcança o painel.',
+      statusOff: 'Desligado.', statusListening: 'Escutando em {addr} ({host}).', statusWaiting: 'Aguardando o processo que executa as tarefas abrir a porta…',
+      host: { service: 'pelo serviço', gui: 'por esta janela' },
+      users: 'Contas com acesso', addUser: 'Adicionar', loginPlaceholder: 'login do GitHub', remove: 'Remover',
+      confirmRemove: 'Remover “{login}”? As sessões abertas dessa conta caem na hora.', noUsers: 'Ninguém na lista: o painel não deixa ninguém entrar.',
+      pendingId: 'aguardando o primeiro acesso', permissions: 'Permissões de {login}', all: 'Tudo (inclusive o que for adicionado depois)', saved: 'Permissões salvas.',
+      writeWarn: 'Gravar ou executar tarefas permite rodar programas neste servidor com a conta do serviço. Libere só para quem administra a máquina.',
+      sessions: 'Sessões ativas', noSessions: 'Nenhuma sessão aberta.', ip: 'IP', since: 'Entrou', lastSeen: 'Último acesso',
+    },
+    screen: {
+      monitor: 'Monitor', tasks: 'Tarefas', backups: 'Backups', sync: 'Sincronismo', retention: 'Retenção', network: 'Rede',
+      services: 'Serviços', scripts: 'Scripts', history: 'Histórico', logs: 'Logs', calendar: 'Calendário', runs: 'Execuções',
+    },
+    action: { view: 'Ver', write: 'Gravar', run: 'Executar', delete: 'Excluir' },
+  },
+  monitor: {
+    cpu: 'CPU', memory: 'Memória', diskIo: 'Disco', network: 'Rede', volumes: 'Volumes', read: 'leitura', write: 'escrita', recv: 'recebido', sent: 'enviado',
+    host: 'Servidor', uptime: 'Ligado há {days} d {hours} h', cores: '{n} núcleos', notRunning: 'O monitor de recursos não está disponível neste servidor.',
+    waiting: 'Coletando a primeira amostra…', last30: 'Últimos 30 minutos', free: '{free} livres de {total}',
   },
   error: {
     invalidCron: 'Expressão cron inválida.', taskNotFound: 'Tarefa não encontrada.', validation: 'Preencha os campos obrigatórios.',

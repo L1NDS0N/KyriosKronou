@@ -5,8 +5,15 @@
 //! e o servidor só escuta em 127.0.0.1 até alguém ligar `bind_all` de propósito.
 
 pub mod access;
+pub mod api;
+pub mod assets;
+pub mod error;
+pub mod host;
+pub mod metrics;
 pub mod perms;
+pub mod retarget;
 pub mod server;
 pub mod session;
 
-pub use server::{router, serve, Identity, WebState};
+pub use host::host;
+pub use server::{router, Identity, WebState};

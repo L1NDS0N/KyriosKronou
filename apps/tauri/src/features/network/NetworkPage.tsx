@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Activity, Download, HardDriveDownload, UserCheck, ArrowDownToLine, ArrowUpFromLine, Clock, Compass, Database, FolderSync, HardDrive, LogOut, MonitorSmartphone, Pencil, Play, Plus, Radio, RefreshCw, ShieldCheck, Square, Trash2, Unplug } from 'lucide-react';
-import { api } from '../../api/client';
+import { api, isWeb } from '../../api/client';
 import type { DeviceFlow, DeviceView, FolderView, NetworkInstance, NetworkOverview } from '../../api/types';
 import { Badge, Button, Callout, Card, DataTable, EmptyState, Field, Input, Modal, StatCard, StatsGrid, type Column } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
@@ -188,7 +188,8 @@ export function NetworkPage() {
       )}
       {overview && <p className="field-hint">{t('network.metricIdentity')}: <code>{overview.deviceID}</code></p>}
 
-      <Card title={t('network.identity')} icon={UserCheck} actions={actor
+      {/* Na web a identidade é a conta que entrou no painel: não há login à parte. */}
+      <Card title={t('network.identity')} icon={UserCheck} actions={isWeb ? undefined : actor
         ? <Button icon={LogOut} onClick={() => void act(async () => { await api.network.logout(); await identity.reload(); })}>{t('network.logout')}</Button>
         : <Button variant="primary" icon={UserCheck} disabled={busy} onClick={() => void startLogin()}>{t('network.loginGitHub')}</Button>}>
         <p>{actor ? t('network.loggedInAs', { login: actor.githubLogin, id: actor.githubId }) : t('network.loginRequiredDesc')}</p>

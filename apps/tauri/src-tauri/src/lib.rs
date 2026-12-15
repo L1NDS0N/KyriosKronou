@@ -12,6 +12,7 @@ mod service;
 mod transfer;
 mod tray;
 mod updater;
+mod web;
 
 use std::sync::Arc;
 
@@ -100,6 +101,9 @@ pub fn run() {
             // A GUI disputa o lease como `Gui`: executa só se não houver serviço
             // vivo, e fica passiva no instante em que o serviço aparece.
             let hooks = Arc::new(events::WindowHooks(app.handle().clone()));
+            // Painel web: esta janela só hospeda quando é dona do lease (sem
+            // serviço vivo). Com o serviço, é ele quem abre a porta.
+            tauri::async_runtime::spawn(kyrios_web::host(conn.clone(), Role::Gui, kyrios_web::host::default_static_dir(), std::future::pending()));
             tauri::async_runtime::spawn(Scheduler::new(conn, Role::Gui, hooks).run_forever());
             Ok(())
         })
@@ -210,6 +214,11 @@ pub fn run() {
             transfer::export_backup_profile,
             transfer::import_backup_profile,
             transfer::export_history,
+            web::web_access_get,
+            web::web_access_set_server,
+            web::web_user_add,
+            web::web_user_remove,
+            web::web_user_set_scopes,
         ])
         .build(tauri::generate_context!())
         .expect("falha ao iniciar o Kyrios Chronos");

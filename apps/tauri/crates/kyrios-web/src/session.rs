@@ -31,6 +31,19 @@ pub struct Session {
     pub actor: Actor,
     pub ip: String,
     created: Instant,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub last_seen: chrono::DateTime<chrono::Utc>,
+}
+
+/// O que a janela mostra em "sessões ativas": nada que reabra a sessão.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionInfo {
+    pub github_id: i64,
+    pub login: String,
+    pub ip: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub last_seen: chrono::DateTime<chrono::Utc>,
 }
 
 pub struct Sessions {
@@ -85,7 +98,7 @@ impl Sessions {
     /// Abre a sessão e devolve o valor do cookie.
     pub fn create(&self, actor: Actor, ip: &str) -> String {
         let sid = random_hex(32);
-        self.map.lock().unwrap().insert(sid.clone(), Session { actor, ip: ip.to_string(), created: Instant::now() });
+        self.map.lock().unwrap().insert(sid.clone(), Session { actor, ip: ip.to_string(), created: Instant::now(), created_at: chrono::Utc::now(), last_seen: chrono::Utc::now() });
         format!("{sid}.{}", self.sign("sid", &sid))
     }
 
@@ -96,12 +109,13 @@ impl Sessions {
             return None;
         }
         let mut map = self.map.lock().unwrap();
-        let s = map.get(sid)?.clone();
+        let s = map.get_mut(sid)?;
         if s.created.elapsed() > TTL {
             map.remove(sid);
             return None;
         }
-        Some((sid.to_string(), s))
+        s.last_seen = chrono::Utc::now();
+        Some((sid.to_string(), s.clone()))
     }
 
     pub fn destroy(&self, sid: &str) {
@@ -115,6 +129,20 @@ impl Sessions {
 
     pub fn csrf_ok(&self, sid: &str, token: &str) -> bool {
         self.verify("csrf", sid, token)
+    }
+
+    /// Sessões abertas, mais recentes primeiro.
+    pub fn snapshot(&self) -> Vec<SessionInfo> {
+        let mut v: Vec<SessionInfo> = self
+            .map
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|s| s.created.elapsed() <= TTL)
+            .map(|s| SessionInfo { github_id: s.actor.github_id, login: s.actor.github_login.clone(), ip: s.ip.clone(), created_at: s.created_at, last_seen: s.last_seen })
+            .collect();
+        v.sort_by_key(|s| std::cmp::Reverse(s.last_seen));
+        v
     }
 
     pub fn sweep(&self) {

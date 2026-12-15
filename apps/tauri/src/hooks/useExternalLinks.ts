@@ -8,9 +8,10 @@ import { maybeKey } from '../lib/format';
  *  O backend recusa navegar a janela para fora (`links.rs`) e o WebView já
  *  nega janela nova; isto aqui faz o clique funcionar em vez de não fazer
  *  nada, e mostra o motivo quando o link é recusado (`file:`, caminho…). */
-export function useExternalLinks() {
+export function useExternalLinks(enabled = true) {
   const { t } = useI18n();
   useEffect(() => {
+    if (!enabled) return;
     const onClick = (e: MouseEvent) => {
       const a = (e.target as Element | null)?.closest?.('a[href]');
       if (!(a instanceof HTMLAnchorElement)) return;
@@ -24,5 +25,5 @@ export function useExternalLinks() {
     };
     document.addEventListener('click', onClick, true);
     return () => document.removeEventListener('click', onClick, true);
-  }, [t]);
+  }, [t, enabled]);
 }
