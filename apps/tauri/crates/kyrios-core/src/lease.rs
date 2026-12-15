@@ -14,10 +14,10 @@
 //! Diferença em relação ao Electron: o registro vivia num JSON lido e regravado
 //! sem trava, e GUI e serviço podiam ler juntos e se acharem ambos donos. Aqui
 //! ele é uma linha do banco e a decisão roda numa transação `IMMEDIATE`, que o
-//! SQLite serializa entre processos.
+//! SQLite serializa entre processos (aberta por `db::transaction`: ver lá).
 
 use chrono::Utc;
-use libsql::{params, Connection, TransactionBehavior};
+use libsql::{params, Connection};
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
@@ -130,7 +130,7 @@ impl<'a> Lease<'a> {
     }
 
     pub async fn refresh_with(&self, pid_alive: impl Fn(u32) -> bool) -> Result<bool> {
-        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate).await?;
+        let tx = crate::db::transaction(self.conn).await?;
         let owner = read_owner(&tx).await?;
         let now = Utc::now().timestamp_millis();
         let allowed = can_claim(owner.as_ref(), self.role, self.pid, now, pid_alive);

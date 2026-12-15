@@ -27,5 +27,6 @@ pub mod settings;
 pub mod sync;
 pub mod syncthing;
 pub mod transfer;
+pub mod trusted;
 
 pub use error::{Error, Result};

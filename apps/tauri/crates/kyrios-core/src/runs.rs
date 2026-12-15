@@ -212,6 +212,8 @@ struct Inner {
 pub struct LiveRun {
     inner: Option<Arc<Inner>>,
     flusher: Option<tokio::task::JoinHandle<()>>,
+    /// Pede ao laço que pare depois do lote em curso (nunca `abort`: ver `finish`).
+    stop: Arc<tokio::sync::Notify>,
 }
 
 /// Começa a registrar. Nunca falha: problema no banco só vai para o log.
@@ -231,16 +233,21 @@ pub async fn start(conn: &Connection, kind: RunKind, target_id: &str, name: &str
     .await;
     if let Err(e) = res {
         tracing::warn!("registro de execução indisponível: {e}");
-        return LiveRun { inner: None, flusher: None };
+        return LiveRun::disabled();
     }
     let inner = Arc::new(Inner { conn: conn.clone(), id, state: Mutex::new(State::default()), write: tokio::sync::Mutex::new(()) });
     let weak = Arc::downgrade(&inner);
+    let stop = Arc::new(tokio::sync::Notify::new());
+    let stopped = stop.clone();
     // Weak: o laço termina sozinho se o LiveRun for descartado sem `finish`
     // (panic no meio). A linha fica `running` e o heartbeat a declara abandonada.
     let flusher = tokio::spawn(async move {
         let mut last_beat = now_ms();
         loop {
-            tokio::time::sleep(Duration::from_millis(FLUSH_MS)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(FLUSH_MS)) => {}
+                _ = stopped.notified() => break,
+            }
             let Some(inner) = weak.upgrade() else { break };
             let beat = now_ms() - last_beat >= HEARTBEAT_MS;
             if beat || inner.state.lock().unwrap().dirty {
@@ -249,13 +256,13 @@ pub async fn start(conn: &Connection, kind: RunKind, target_id: &str, name: &str
             }
         }
     });
-    LiveRun { inner: Some(inner), flusher: Some(flusher) }
+    LiveRun { inner: Some(inner), flusher: Some(flusher), stop }
 }
 
 impl LiveRun {
     /// Um registro que não grava nada (testes, chamadas sem banco).
     pub fn disabled() -> Self {
-        LiveRun { inner: None, flusher: None }
+        LiveRun { inner: None, flusher: None, stop: Arc::new(tokio::sync::Notify::new()) }
     }
 
     pub fn id(&self) -> Option<&str> {
@@ -326,10 +333,14 @@ impl LiveRun {
         });
     }
 
-    /// Termina: grava o estado final e para o laço de gravação.
+    /// Termina: para o laço de gravação, espera o lote que ele estiver
+    /// gravando e grava o estado final. `abort` no laço podia cortá-lo no meio
+    /// de um lote (com réplica Turso as escritas são assíncronas de verdade) e
+    /// as últimas linhas — quase sempre o erro — sumiam.
     pub async fn finish(mut self, status: LiveStatus, message: &str) {
+        self.stop.notify_one();
         if let Some(f) = self.flusher.take() {
-            f.abort();
+            let _ = f.await;
         }
         let Some(inner) = self.inner.take() else { return };
         let now = now_ms();
@@ -349,23 +360,23 @@ impl LiveRun {
 
 impl Drop for LiveRun {
     fn drop(&mut self) {
-        if let Some(f) = self.flusher.take() {
-            f.abort();
-        }
+        self.stop.notify_one();
     }
 }
 
 async fn flush(inner: &Inner, end: Option<(LiveStatus, String, i64)>) {
     let _w = inner.write.lock().await;
+    // Cópia, não `take`: as linhas só saem da fila depois de gravadas. Lote
+    // que falha (banco ocupado) ou é interrompido volta no próximo; o
+    // `INSERT OR IGNORE` por (run_id, seq) absorve o que já tinha entrado.
     let (steps, percent, lines, seq) = {
         let mut st = inner.state.lock().unwrap();
         st.dirty = false;
-        (serde_json::to_string(&st.steps).unwrap_or_else(|_| "[]".into()), st.percent(), std::mem::take(&mut st.pending), st.seq)
+        (serde_json::to_string(&st.steps).unwrap_or_else(|_| "[]".into()), st.percent(), st.pending.clone(), st.seq)
     };
-    // Sem transação: a conexão é compartilhada com o resto do processo (lease,
-    // histórico), e um BEGIN aqui engoliria as escritas deles ou faria o
-    // BEGIN IMMEDIATE do lease falhar. Cada comando é atômico sozinho; as
-    // linhas vão num INSERT de várias linhas.
+    // Sem transação: são comandos atômicos sozinhos na conexão compartilhada
+    // (transação só por `db::transaction`, em conexão própria). As linhas vão
+    // num INSERT de várias linhas.
     let res = async {
         let conn = &inner.conn;
         for chunk in lines.chunks(200) {
@@ -400,8 +411,17 @@ async fn flush(inner: &Inner, end: Option<(LiveStatus, String, i64)>) {
         Ok::<_, crate::Error>(())
     }
     .await;
-    if let Err(e) = res {
-        tracing::debug!("registro de execução não gravou: {e}");
+    let mut st = inner.state.lock().unwrap();
+    match res {
+        Ok(()) => {
+            if let Some(last) = lines.last() {
+                st.pending.retain(|l| l.seq > last.seq);
+            }
+        }
+        Err(e) => {
+            st.dirty = true;
+            tracing::debug!("registro de execução não gravou: {e}");
+        }
     }
 }
 
@@ -601,6 +621,23 @@ mod tests {
         assert_eq!(d.status_for_test(), LiveStatus::Failed);
         let next = detail(db.conn(), &id, d.last_seq).await.unwrap().unwrap();
         assert_eq!(next.lines[0].seq, d.last_seq + 1, "o lote seguinte continua de onde parou");
+    }
+
+    /// Antes, o lote tirado da fila se perdia quando a gravação falhava (ou
+    /// era abortada no meio): as últimas linhas, quase sempre o erro, sumiam.
+    #[tokio::test]
+    async fn lote_que_falha_volta_no_fim() {
+        let (_dir, db) = db().await;
+        let run = start(db.conn(), RunKind::Task, "t", "Ocupada").await;
+        let id = run.id().unwrap().to_string();
+        db.conn().execute("ALTER TABLE live_run_lines RENAME TO fora", ()).await.unwrap();
+        run.output(Stream::Stdout, "1");
+        run.output(Stream::Stderr, "erro final");
+        tokio::time::sleep(Duration::from_millis(FLUSH_MS * 3)).await; // o laço tenta e falha
+        db.conn().execute("ALTER TABLE fora RENAME TO live_run_lines", ()).await.unwrap();
+        run.finish(LiveStatus::Failed, "boom").await;
+        let d = detail(db.conn(), &id, 0).await.unwrap().unwrap();
+        assert_eq!(d.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["1", "erro final"]);
     }
 
     #[tokio::test]

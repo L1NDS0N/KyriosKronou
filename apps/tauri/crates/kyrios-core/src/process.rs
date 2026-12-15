@@ -32,7 +32,13 @@ impl Output {
 }
 
 pub async fn run(program: &Path, args: &[String], timeout: Duration) -> std::io::Result<Output> {
+    run_env(program, args, timeout, &[]).await
+}
+
+/// `run` com variáveis de ambiente trocadas só para o filho.
+pub async fn run_env(program: &Path, args: &[String], timeout: Duration, env: &[(&str, std::ffi::OsString)]) -> std::io::Result<Output> {
     let mut cmd = Command::new(program);
+    cmd.envs(env.iter().map(|(k, v)| (k, v)));
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(windows)]
     {

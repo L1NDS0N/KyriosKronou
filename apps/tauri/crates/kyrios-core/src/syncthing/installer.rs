@@ -13,6 +13,11 @@
 //! install.ps1 novo, a instalação por bootstrap falha com `chocoHashMismatch`
 //! até alguém conferir o script e atualizar a constante (ou apontar
 //! `KYRIOS_CHOCO_SCRIPT_SHA256` para o valor conferido).
+//!
+//! O `choco.exe` que o processo elevado executa vem só de
+//! `%ProgramData%\chocolatey` (pela API, nunca do `PATH` nem da variável) e só
+//! se a pasta e o arquivo forem de Administradores/SYSTEM e não graváveis por
+//! outra conta (`trusted.rs`); senão, `chocoUntrusted` e nada roda.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -67,9 +72,30 @@ pub fn parse_latest_version(out: &str) -> Option<String> {
     re.captures(out).map(|c| c[1].to_string())
 }
 
-pub fn find_choco() -> Option<PathBuf> {
-    let pd = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
-    crate::process::find_tool(None, &[pd.join(r"chocolatey\bin\choco.exe")], &["choco.exe"])
+fn untrusted(why: String) -> Error {
+    Error::Network(format!("network.chocoUntrusted|{why}"))
+}
+
+/// `Ok(None)`: Chocolatey não instalado (bootstrap). Pasta que existe mas
+/// não é confiável é erro, não bootstrap: o install.ps1 instalaria dentro
+/// dela, e quem a criou trocaria o exe depois.
+pub fn find_choco() -> Result<Option<PathBuf>> {
+    let root = crate::trusted::program_data().join("chocolatey");
+    if std::fs::symlink_metadata(&root).is_err() {
+        return Ok(None);
+    }
+    crate::trusted::check_dir(&root).map_err(untrusted)?;
+    let shim = root.join("bin").join("choco.exe");
+    if !shim.is_file() {
+        return Ok(None);
+    }
+    crate::trusted::check_exe(&shim).map_err(untrusted)?;
+    // O shim de `bin` executa o `choco.exe` da raiz.
+    let real = root.join("choco.exe");
+    if real.is_file() {
+        crate::trusted::check_exe(&real).map_err(untrusted)?;
+    }
+    Ok(Some(shim))
 }
 
 /// Sem redirecionamento: um 302 para outro host (ou para http) entregaria
@@ -138,45 +164,90 @@ fn take_result_from(path: &std::path::Path) -> Option<std::result::Result<String
 /// ninguém pediu.
 /// Compila em todo lugar (o tipo é conferido no Linux), mas só roda no Windows.
 pub async fn install() -> Result<InstallReport> {
-    use crate::process::run;
     if !cfg!(windows) {
         return Err(Error::Network("network.installUnsupported".into()));
     }
+    let env = elevated_env();
+    let run = |p: PathBuf, a: Vec<String>, t: u64| {
+        let env = env.clone();
+        async move { crate::process::run_env(&p, &a, Duration::from_secs(t), &env).await }
+    };
     let mut bootstrapped = false;
-    let choco = match find_choco() {
+    let choco = match find_choco()? {
         Some(c) => c,
         None => {
             let body = download_script().await?;
             verify_script(&body)?;
             tracing::info!(sha256 = %&sha256_hex(&body)[..12], "install.ps1 do Chocolatey conferido");
-            // Arquivo novo, nome aleatório, no %TEMP% do admin: ninguém troca
-            // o conteúdo entre a conferência e a execução.
+            // Arquivo novo, nome aleatório, no %TEMP%. O %TEMP% do processo
+            // elevado é o do usuário comum, que pode apagar e recriar arquivos
+            // ali: o arquivo fica aberto SEM compartilhar escrita nem exclusão
+            // até o PowerShell terminar, então ninguém o troca (nem renomeia a
+            // pasta) entre a conferência e a execução.
             let path = std::env::temp_dir().join(format!("kyrios-choco-{}.ps1", uuid::Uuid::new_v4()));
-            {
-                use std::io::Write;
-                let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
-                f.write_all(&body)?;
-            }
+            let held = write_locked(&path, &body)?;
             let ps: Vec<String> = vec!["-NoProfile".into(), "-NonInteractive".into(), "-ExecutionPolicy".into(), "Bypass".into(), "-File".into(), path.display().to_string()];
-            let out = run(std::path::Path::new("powershell.exe"), &ps, Duration::from_secs(600)).await;
+            let out = run(crate::trusted::powershell(), ps, 600).await;
+            drop(held);
             let _ = std::fs::remove_file(&path);
             let out = out?;
             if !out.success() {
                 return Err(Error::Network(format!("network.installFailed|{}", out.message())));
             }
             bootstrapped = true;
-            find_choco().ok_or_else(|| Error::Network("network.installFailed|chocolatey".into()))?
+            find_choco()?.ok_or_else(|| Error::Network("network.installFailed|chocolatey".into()))?
         }
     };
     let search_args: Vec<String> = ["search", "syncthing", "--exact", "--limit-output"].map(String::from).to_vec();
-    let search = run(&choco, &search_args, Duration::from_secs(120)).await?;
+    let search = run(choco.clone(), search_args, 120).await?;
     let version = parse_latest_version(&search.stdout).ok_or_else(|| Error::Network("network.installFailed|versão não encontrada no repositório".into()))?;
     let args: Vec<String> = ["install", "syncthing", "--version", version.as_str(), "-y", "--no-progress"].map(String::from).to_vec();
-    let out = run(&choco, &args, Duration::from_secs(900)).await?;
+    let out = run(choco, args, 900).await?;
     if !out.success() {
         return Err(Error::Network(format!("network.installFailed|{}", out.message())));
     }
     Ok(InstallReport { bootstrapped_chocolatey: bootstrapped, version })
+}
+
+/// O ambiente do processo elevado é o do usuário comum. O Chocolatey (o
+/// install.ps1 e o próprio choco) acha a instalação e carrega extensões de
+/// `ChocolateyInstall`, e o PowerShell carrega módulos de `PSModulePath`
+/// (que inclui os Documentos do usuário): ambos ficam fixos em pastas do
+/// sistema.
+fn elevated_env() -> Vec<(&'static str, std::ffi::OsString)> {
+    let mut env = vec![("ChocolateyInstall", crate::trusted::program_data().join("chocolatey").into_os_string())];
+    if let Some(ps_home) = crate::trusted::powershell().parent() {
+        env.push(("PSModulePath", ps_home.join("Modules").into_os_string()));
+    }
+    env
+}
+
+/// Cria `path` (que não pode existir) com `body` e devolve um handle de
+/// leitura que, no Windows, não compartilha escrita nem exclusão: enquanto
+/// ele está aberto ninguém altera, apaga ou renomeia o arquivo (o PowerShell
+/// ainda consegue lê-lo). Entre gravar e reabrir alguém poderia trocar o
+/// arquivo, por isso o conteúdo é relido pelo handle e conferido.
+fn write_locked(path: &std::path::Path, body: &[u8]) -> Result<std::fs::File> {
+    use std::io::{Read, Write};
+    {
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+        f.write_all(body)?;
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        opts.share_mode(FILE_SHARE_READ);
+    }
+    let mut held = opts.open(path)?;
+    let mut again = Vec::with_capacity(body.len());
+    held.read_to_end(&mut again)?;
+    if again != body {
+        return Err(Error::Network("network.installFailed|script alterado no disco".into()));
+    }
+    Ok(held)
 }
 
 #[cfg(test)]
@@ -187,6 +258,16 @@ mod tests {
     #[tokio::test]
     async fn fora_do_windows_nao_instala() {
         assert_eq!(install().await.unwrap_err().to_string(), "network.installUnsupported");
+    }
+
+    #[test]
+    fn script_gravado_nao_sobrescreve_existente() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("s.ps1");
+        let held = write_locked(&f, b"conferido").unwrap();
+        assert!(write_locked(&f, b"plantado").is_err(), "create_new");
+        drop(held);
+        assert_eq!(std::fs::read(&f).unwrap(), b"conferido");
     }
 
     #[test]

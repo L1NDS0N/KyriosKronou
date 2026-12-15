@@ -15,7 +15,7 @@
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
-use libsql::{params, Connection, TransactionBehavior};
+use libsql::{params, Connection};
 use serde::{Deserialize, Serialize};
 
 use crate::cron::CronSchedule;
@@ -149,7 +149,7 @@ pub async fn import_once(conn: &Connection, config_dir: &Path) -> Result<Option<
     import_network_devices(conn, config_dir).await?;
     import_network_instances(conn, config_dir).await?;
     import_backup_tools(conn, config_dir).await?;
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).await?;
+    let tx = crate::db::transaction(conn).await?;
     {
         let mut rows = tx.query("SELECT 1 FROM app_meta WHERE key = ?1", params![MARKER]).await?;
         if rows.next().await?.is_some() {
@@ -1025,7 +1025,7 @@ struct LegacyDeviceAuth {
 /// autorizada lá e não entra aqui.
 pub async fn import_network_devices(conn: &Connection, config_dir: &Path) -> Result<u32> {
     use crate::syncthing::auth::{is_valid_device_id, normalize_device_id};
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).await?;
+    let tx = crate::db::transaction(conn).await?;
     if tx.query("SELECT 1 FROM app_meta WHERE key = ?1", params![DEVICES_MARKER]).await?.next().await?.is_some() {
         return Ok(0);
     }

@@ -300,14 +300,17 @@ async fn device_poll(State(st): State<WebState>, ConnectInfo(addr): ConnectInfo<
     st.0.flows.lock().unwrap().remove(&body.handle);
     let ip = addr.ip();
 
-    let mut acc: WebAccess = access::load(&st.0.conn).await.map_err(internal)?;
-    let Some(i) = acc.find(&actor).filter(|_| acc.enabled) else {
+    // Decide e grava o id contra a mesma leitura (ver `access::update`).
+    let allowed = access::update(&st.0.conn, |acc: &mut WebAccess| {
+        let Some(i) = acc.find(&actor).filter(|_| acc.enabled) else { return Ok(false) };
+        acc.users[i].github_id.get_or_insert(actor.github_id);
+        Ok(true)
+    })
+    .await
+    .map_err(internal)?;
+    if !allowed {
         tracing::warn!(target: "audit", action = "web.login.denied", actor = %actor.label(), %ip, via = "web", "web");
         return Ok(Json(json!({ "status": "forbidden" })).into_response());
-    };
-    if acc.users[i].github_id.is_none() {
-        acc.users[i].github_id = Some(actor.github_id);
-        access::save(&st.0.conn, &acc).await.map_err(internal)?;
     }
     tracing::info!(target: "audit", action = "web.login", actor = %actor.label(), %ip, via = "web", "web");
     let value = st.0.sessions.create(actor, &ip.to_string());

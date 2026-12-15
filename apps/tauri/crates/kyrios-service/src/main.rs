@@ -102,7 +102,8 @@ fn nssm_op(arg: String) -> Result<(), Box<dyn std::error::Error>> {
     use kyrios_core::nssm::{self, Nssm, Op};
     let op = Op::decode(&arg)?;
     op.validate()?;
-    let path = nssm::find().ok_or_else(|| kyrios_core::Error::Services("services.nssmMissing".into()))?;
+    // Processo elevado: nunca o nssm do PATH/KYRIOS_NSSM do usuário comum.
+    let path = nssm::find_trusted()?;
     let who = std::env::var("USERNAME").unwrap_or_default();
     let r = runtime().block_on(Nssm { path }.apply(&op));
     let result = if r.is_ok() { "success" } else { "failure" };

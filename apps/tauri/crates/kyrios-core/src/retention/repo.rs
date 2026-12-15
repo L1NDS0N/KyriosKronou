@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use chrono::{DateTime, Utc};
-use libsql::{params, Connection, TransactionBehavior};
+use libsql::{params, Connection};
 use serde::{Deserialize, Serialize};
 
 use super::fs::{apply, scan, validate_folder, Applied};
@@ -223,7 +223,7 @@ pub fn folder_key(folder: &str) -> String {
 pub async fn try_lock(conn: &Connection, folder: &str, pid: u32) -> Result<bool> {
     let key = folder_key(folder);
     let now = Utc::now().timestamp_millis();
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).await?;
+    let tx = crate::db::transaction(conn).await?;
     {
         let mut rows = tx.query("SELECT pid, ts FROM retention_locks WHERE folder_key=?1", params![key.clone()]).await?;
         if let Some(r) = rows.next().await? {
@@ -276,12 +276,22 @@ pub async fn run_and_record(conn: &Connection, p: &RetentionProfile) -> Result<R
     let live = crate::runs::start(conn, crate::runs::RunKind::Retention, &p.id, &p.name).await;
     live.expect_steps(1);
     live.step(&format!("runs.step.retention|{}", p.folder_path));
-    if !try_lock(conn, &p.folder_path, pid).await? {
+    // Erro de banco na trava não pode sair por `?` antes do `finish`: a
+    // execução ficaria "rodando" até virar abandonada.
+    let mut unlocked = Ok(());
+    let locked = match try_lock(conn, &p.folder_path, pid).await {
+        Ok(l) => l,
+        Err(e) => {
+            live.finish(crate::runs::LiveStatus::Failed, e.code()).await;
+            return Err(e);
+        }
+    };
+    if !locked {
         run.status = "busy".into();
         run.error = Some("retention.busy".into());
     } else {
         let outcome = execute(p).await;
-        unlock(conn, &p.folder_path, pid).await?;
+        unlocked = unlock(conn, &p.folder_path, pid).await;
         match outcome {
             Ok(a) => {
                 run.status = if a.failed.is_empty() { "success" } else { "partial" }.into();
@@ -303,6 +313,7 @@ pub async fn run_and_record(conn: &Connection, p: &RetentionProfile) -> Result<R
         _ => crate::runs::LiveStatus::Failed,
     };
     live.finish(status, run.error.as_deref().unwrap_or("")).await;
+    unlocked?;
     RetentionRepo(conn).record(&run).await?;
     Ok(run)
 }
@@ -361,6 +372,21 @@ mod tests {
         // Editar mantém metadados de execução.
         let got = repo.update(&p.id, input(&p.folder_path)).await.unwrap();
         assert!(got.last_run.is_some());
+    }
+
+    /// Antes, o `?` da trava saía antes do `finish` e a execução ficava
+    /// "rodando" até virar abandonada.
+    #[tokio::test]
+    async fn erro_de_banco_na_trava_termina_a_execucao() {
+        let db = Db::open(&DbConfig::Memory).await.unwrap();
+        let c = db.conn().clone();
+        let d = tempfile::tempdir().unwrap();
+        let p = RetentionRepo(&c).create(input(&d.path().display().to_string())).await.unwrap();
+        c.execute("DROP TABLE retention_locks", ()).await.unwrap();
+        assert!(run_and_record(&c, &p).await.is_err());
+        assert!(crate::runs::active(&c).await.unwrap().is_empty());
+        let r = crate::runs::recent(&c).await.unwrap();
+        assert_eq!((r.len(), r[0].status), (1, crate::runs::LiveStatus::Failed));
     }
 
     #[tokio::test]

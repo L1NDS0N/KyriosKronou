@@ -138,6 +138,22 @@ pub async fn load(conn: &Connection) -> Result<WebAccess> {
     })
 }
 
+/// Lê, aplica `f` e grava numa transação só. Ler fora e gravar depois perdia
+/// a mudança de quem gravou no meio: a pessoa removida na janela enquanto
+/// concluía o login voltava com os escopos quando o login gravava o id.
+/// Grava só se `f` mudou alguma coisa; erro de `f` não grava nada.
+pub async fn update<T>(conn: &Connection, f: impl FnOnce(&mut WebAccess) -> Result<T>) -> Result<T> {
+    let tx = kyrios_core::db::transaction(conn).await?;
+    let before = load(&tx).await?;
+    let mut acc = before.clone();
+    let out = f(&mut acc)?;
+    if acc != before {
+        save(&tx, &acc).await?;
+    }
+    tx.commit().await?;
+    Ok(out)
+}
+
 pub async fn save(conn: &Connection, a: &WebAccess) -> Result<()> {
     conn.execute("INSERT INTO app_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![KEY, serde_json::to_string(a)?])
         .await?;
@@ -147,6 +163,39 @@ pub async fn save(conn: &Connection, a: &WebAccess) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A janela remove/cadastra enquanto outro (o login no painel) está no
+    /// meio da sua leitura-e-gravação: nenhuma das duas mudanças se perde.
+    /// Antes (ler fora, gravar depois) o segundo lia o estado velho e
+    /// regravava por cima.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn atualizacao_concorrente_nao_se_perde() {
+        let db = kyrios_core::db::Db::open(&kyrios_core::db::DbConfig::Memory).await.unwrap();
+        let held = kyrios_core::db::transaction(db.conn()).await.unwrap();
+        let conn = db.conn().clone();
+        let other = tokio::spawn(async move { update(&conn, |a| a.add_user("bob")).await });
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        let mut a = load(&held).await.unwrap();
+        a.add_user("carol").unwrap();
+        save(&held, &a).await.unwrap();
+        held.commit().await.unwrap();
+        other.await.unwrap().unwrap();
+        let logins: Vec<String> = load(db.conn()).await.unwrap().users.into_iter().map(|u| u.login).collect();
+        assert_eq!(logins, ["carol", "bob"]);
+    }
+
+    #[tokio::test]
+    async fn erro_na_mudanca_nao_grava() {
+        let db = kyrios_core::db::Db::open(&kyrios_core::db::DbConfig::Memory).await.unwrap();
+        update(db.conn(), |a| a.add_user("bob")).await.unwrap();
+        let e = update(db.conn(), |a| {
+            a.remove_user("bob")?;
+            a.add_user("-ruim")
+        })
+        .await;
+        assert!(e.is_err());
+        assert_eq!(load(db.conn()).await.unwrap().users.len(), 1);
+    }
 
     fn actor(id: i64, login: &str) -> Actor {
         Actor { github_id: id, github_login: login.into(), github_name: String::new(), github_avatar: String::new() }

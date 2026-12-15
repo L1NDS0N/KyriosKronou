@@ -106,10 +106,6 @@ pub async fn run_backup_and_record(conn: &Connection, profile: &BackupProfile, t
             results: vec![DbResult { database: String::new(), success: false, message: e.code().into(), file_path: None, size: 0, remote_only: false, uploads: vec![] }],
         },
     };
-    let repo = BackupRepo(conn);
-    for (target, key) in &run.learned_host_keys {
-        repo.pin_host_key(target, key).await?;
-    }
     for r in &run.results {
         let stream = if r.success { Stream::Stdout } else { Stream::Stderr };
         live.output(stream, &format!("{}: {}", r.database, r.message));
@@ -122,7 +118,13 @@ pub async fn run_backup_and_record(conn: &Connection, profile: &BackupProfile, t
         BackupStatus::Partial => LiveStatus::Partial,
         BackupStatus::Error => LiveStatus::Failed,
     };
+    // `finish` antes de qualquer `?`: erro de banco daqui em diante não deixa
+    // a execução "rodando" até virar abandonada.
     live.finish(status, "").await;
+    let repo = BackupRepo(conn);
+    for (target, key) in &run.learned_host_keys {
+        repo.pin_host_key(target, key).await?;
+    }
     repo.record(&run).await?;
     Ok(run)
 }

@@ -204,6 +204,7 @@ export const ptBR = {
     installUac: 'Pede permissão de administrador (UAC). O script de instalação do Chocolatey só roda se o SHA-256 dele bater com o conferido; o resultado fica na Auditoria.',
     confirmInstall: 'Instalar o Syncthing pelo Chocolatey? O Windows vai pedir permissão de administrador.',
     chocoHashMismatch: 'O instalador do Chocolatey mudou e ainda não foi conferido; nada foi executado. SHA-256 recebido: {0}',
+    chocoUntrusted: 'A pasta do Chocolatey pode ser alterada por usuários sem privilégio de administrador; nada foi executado. Corrija as permissões ou reinstale o Chocolatey. Detalhe: {0}',
     installFailed: 'A instalação falhou: {0}', installUnsupported: 'A instalação pelo Chocolatey só existe no Windows.', folderNotFound: 'A pasta não existe no Syncthing.',
     instances: 'Cópias locais (instâncias extras)',
     instancesDesc: 'Um segundo Syncthing nesta máquina, com ID próprio, para sincronizar uma pasta com outro disco (um HD externo, por exemplo). Autorize o ID dele em Dispositivos e compartilhe a pasta com ele.',
@@ -253,7 +254,7 @@ export const ptBR = {
     stdout: 'Arquivo da saída padrão', stderr: 'Arquivo da saída de erro',
     invalidName: 'Nome de serviço inválido.', protected: 'O serviço do Κύριος Χρόνος é controlado em Configurações, não aqui.',
     applicationNotAbsolute: 'Informe o caminho absoluto do aplicativo.', directoryNotAbsolute: 'A pasta de trabalho precisa ser um caminho absoluto.',
-    nssmMissing: 'NSSM não encontrado.', nssmFailed: 'O NSSM recusou: {0}', listFailed: 'Não foi possível listar os serviços: {0}', timeout: 'O NSSM não respondeu a tempo.',
+    nssmMissing: 'NSSM não encontrado.', nssmUntrusted: 'O nssm.exe encontrado pode ser alterado por usuários sem privilégio de administrador e não foi executado. Detalhe: {0}', nssmFailed: 'O NSSM recusou: {0}', listFailed: 'Não foi possível listar os serviços: {0}', timeout: 'O NSSM não respondeu a tempo.',
   },
   upload: {
     hostKeyChanged: 'A chave do servidor SFTP MUDOU (fixada {0}, recebida {1}). O envio foi recusado: confirme com o responsável pelo servidor antes de aceitar a nova chave.',

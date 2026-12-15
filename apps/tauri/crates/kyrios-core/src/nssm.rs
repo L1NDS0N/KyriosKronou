@@ -231,8 +231,45 @@ pub fn candidates() -> Vec<PathBuf> {
     v
 }
 
+/// Para a janela (roda como o próprio usuário): aceita `KYRIOS_NSSM` e `PATH`.
 pub fn find() -> Option<PathBuf> {
     std::env::var("KYRIOS_NSSM").ok().map(PathBuf::from).filter(|p| p.is_file()).or_else(|| crate::process::find_tool(None, &candidates(), &["nssm"]))
+}
+
+/// Para quem roda com mais privilégio que o usuário (o processo do UAC, o
+/// serviço como LocalSystem servindo o painel): sem `KYRIOS_NSSM` e sem
+/// `PATH` (ambos do usuário comum), só caminhos fixos e só o que passa em
+/// `trusted::check_exe` — `C:\nssm` é criável por qualquer um e herda
+/// Modificar para Usuários Autenticados.
+pub fn find_trusted() -> crate::Result<PathBuf> {
+    let mut refused = None;
+    for p in trusted_candidates().into_iter().filter(|p| p.is_file()) {
+        match crate::trusted::check_exe(&p) {
+            Ok(()) => return Ok(p),
+            Err(why) => {
+                tracing::warn!(target: "audit", path = %p.display(), %why, "nssm.exe recusado: gravável por outra conta");
+                refused.get_or_insert(why);
+            }
+        }
+    }
+    Err(crate::Error::Services(match refused {
+        Some(why) => format!("services.nssmUntrusted|{why}"),
+        None => "services.nssmMissing".into(),
+    }))
+}
+
+fn trusted_candidates() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if cfg!(windows) {
+        v.push(crate::trusted::program_data().join("chocolatey\\bin\\nssm.exe"));
+        v.push("C:\\nssm\\win64\\nssm.exe".into());
+        for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(b) = std::env::var_os(var) {
+                v.push(PathBuf::from(b).join("nssm\\nssm.exe"));
+            }
+        }
+    }
+    v
 }
 
 pub struct Nssm {

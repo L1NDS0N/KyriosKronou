@@ -168,16 +168,26 @@ pub async fn run_and_record(conn: &Connection, p: &SyncProfile, trigger: &str, o
     let pid = std::process::id();
     let live = crate::runs::start(conn, crate::runs::RunKind::Sync, &p.id, &p.name).await;
     live.step(&format!("runs.step.sync|{}", run.dest));
-    if !try_lock(conn, &key, pid).await? {
+    // Erros de banco (trava, chave) só sobem depois do `finish`: saindo por
+    // `?` antes, a execução ficava "rodando" até virar abandonada.
+    let mut db_result = Ok(());
+    let locked = match try_lock(conn, &key, pid).await {
+        Ok(l) => l,
+        Err(e) => {
+            live.finish(crate::runs::LiveStatus::Failed, e.code()).await;
+            return Err(e);
+        }
+    };
+    if !locked {
         (run.status, run.error) = ("busy".into(), Some("sync.busy".into()));
     } else {
         let outcome = execute(p, &mut run, &crate::runs::Tap { inner: obs, live: &live }).await;
-        unlock(conn, &key, pid).await?;
+        db_result = unlock(conn, &key, pid).await;
         match outcome {
             Ok(learned) => {
                 run.status = if run.failed.is_empty() && run.retention_error.is_none() { "success" } else { "partial" }.into();
-                if let Some(k) = learned {
-                    SyncRepo(conn).pin_host_key(&p.id, &k).await?;
+                if let (Some(k), Ok(())) = (learned, &db_result) {
+                    db_result = SyncRepo(conn).pin_host_key(&p.id, &k).await;
                 }
             }
             Err(e) => run.error = Some(code_of(e)),
@@ -193,6 +203,7 @@ pub async fn run_and_record(conn: &Connection, p: &SyncProfile, trigger: &str, o
         _ => crate::runs::LiveStatus::Failed,
     };
     live.finish(status, run.error.as_deref().or(run.retention_error.as_deref()).unwrap_or("")).await;
+    db_result?;
     SyncRepo(conn).record(&run).await?;
     Ok(run)
 }
@@ -256,6 +267,20 @@ mod tests {
         assert_eq!((r2.copied, r2.skipped), (0, 2), "segunda vez nada muda");
         assert_eq!(SyncRepo(&c).get(&p.id).await.unwrap().last_status.as_deref(), Some("success"));
         assert_eq!(SyncRepo(&c).history(10).await.unwrap().len(), 2);
+    }
+
+    /// Antes, o `?` da trava saía antes do `finish` e a execução ficava
+    /// "rodando" até virar abandonada.
+    #[tokio::test]
+    async fn erro_de_banco_na_trava_termina_a_execucao() {
+        let db = Db::open(&DbConfig::Memory).await.unwrap();
+        let c = db.conn().clone();
+        let (src, dst) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let p = SyncRepo(&c).create(input(&src.path().display().to_string(), &dst.path().display().to_string(), false)).await.unwrap();
+        c.execute("DROP TABLE retention_locks", ()).await.unwrap();
+        assert!(run_and_record(&c, &p, "manual", &NoObserver).await.is_err());
+        assert!(crate::runs::active(&c).await.unwrap().is_empty());
+        assert_eq!(crate::runs::recent(&c).await.unwrap()[0].status, crate::runs::LiveStatus::Failed);
     }
 
     #[tokio::test]

@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 
-use libsql::{params, Connection, TransactionBehavior};
+use libsql::{params, Connection};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -66,7 +66,7 @@ impl HooksRepo<'_> {
 
     /// Grava (vazio = remove). Quem chama já validou contra a pasta.
     pub async fn set(&self, folder: &str, hooks: FolderHooks) -> Result<()> {
-        let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate).await?;
+        let tx = crate::db::transaction(self.0).await?;
         let mut all: BTreeMap<String, FolderHooks> = {
             let mut rows = tx.query("SELECT value FROM app_meta WHERE key = ?1", params![KEY]).await?;
             match rows.next().await? {
@@ -87,7 +87,7 @@ impl HooksRepo<'_> {
     /// Reivindica o disparo de `phase` na pasta: `false` se outro processo (ou
     /// este) disparou há menos de `min_ms`.
     pub async fn claim(&self, folder: &str, phase: &str, now_ms: i64, min_ms: i64) -> Result<bool> {
-        let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate).await?;
+        let tx = crate::db::transaction(self.0).await?;
         let mut stamps: HashMap<String, i64> = {
             let mut rows = tx.query("SELECT value FROM app_meta WHERE key = ?1", params![STAMPS]).await?;
             match rows.next().await? {

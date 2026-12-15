@@ -797,14 +797,16 @@ async fn net_instance_daemon(State(st): State<WebState>, user: User, Path((id, a
 async fn services_list(user: User) -> ApiResult<Json<Value>> {
     user.need("services:view")?;
     use kyrios_core::nssm::{self, Nssm};
-    let path = nssm::find().ok_or_else(|| kyrios_core::Error::Services("services.nssmMissing".into()))?;
+    // Quem hospeda o painel costuma ser o serviço (LocalSystem): só o nssm
+    // que nenhum usuário comum pode ter plantado.
+    let path = nssm::find_trusted()?;
     ok(Nssm { path }.list().await)
 }
 
 async fn services_status(user: User) -> ApiResult<Response> {
     user.need("services:view")?;
     use kyrios_core::nssm::{self, Nssm, NssmStatus};
-    let s = match nssm::find() {
+    let s = match nssm::find_trusted().ok() {
         Some(path) => {
             let version = Nssm { path: path.clone() }.version().await;
             NssmStatus { installed: true, path: Some(path), version }

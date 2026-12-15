@@ -33,13 +33,12 @@ async fn view(state: &AppState) -> Result<WebAccessView> {
     })
 }
 
-/// Lê, aplica e grava; a mudança vai para a auditoria (quem mexe na janela é
-/// o usuário do Windows logado).
+/// Lê, aplica e grava numa transação (`access::update`: o login pelo painel
+/// grava na mesma chave); a mudança vai para a auditoria (quem mexe na janela
+/// é o usuário do Windows logado).
 async fn change(state: &AppState, what: &str, detail: String, f: impl FnOnce(&mut WebAccess) -> Result<()>) -> Result<WebAccessView> {
     let conn = state.db.conn();
-    let mut acc = access::load(conn).await?;
-    f(&mut acc)?;
-    access::save(conn, &acc).await?;
+    access::update(conn, f).await?;
     let who = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_default();
     tracing::info!(target: "audit", action = what, actor = %who, via = "gui", detail = %detail, "acesso web alterado");
     view(state).await

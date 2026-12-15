@@ -80,6 +80,15 @@ binário é serviço nativo); o lease mora no banco e é decidido numa transaç�
 JSON lido e regravado sem trava (dois processos podiam se achar donos ao mesmo tempo);
 saída limpa solta o lease e o outro processo assume no tique seguinte, sem esperar 45 s.
 
+**Transações** (`db::transaction`): o processo inteiro compartilha uma conexão, e no SQLite a
+transação é da conexão — um `BEGIN` aberto engolia as escritas de outras tarefas (o flusher
+das execuções ao vivo) e fazia o `BEGIN` do lease falhar. Toda transação do núcleo (lease,
+travas de pasta, pré/pós da Rede, importações, acesso web) roda numa segunda conexão ao
+mesmo arquivo, uma por vez no processo; quem grava pela conexão comum espera o
+`busy_timeout`. Ler e gravar o acesso web (`access::update`) é uma transação só: a pessoa
+removida na janela durante o próprio login não volta com os escopos. `DbConfig::Memory`
+(testes) virou arquivo temporário, porque `:memory:` daria um banco por conexão.
+
 ## Substituição do app Electron
 
 Decisão: **o instalador novo sobrescreve a instalação antiga.** Como
@@ -195,6 +204,12 @@ podem levar senha). A saída do `nssm` em pipe é UTF-16LE e é decodificada com
 UTF-8, `SERVICE_RUNNING` nunca casaria). O serviço `KyriosChronos` é recusado aqui: ele se
 controla em Configurações. Não portado do Electron: renomear (que reinstalava o serviço) e
 tarefas/backups implantados como serviço próprio — aqui o agendador do Kyrios executa tudo.
+O processo elevado e o painel (servido pelo serviço, LocalSystem) usam `nssm::find_trusted`:
+sem `PATH` nem `KYRIOS_NSSM` (ambiente do usuário comum) e só um `nssm.exe` que passe em
+`trusted::check_exe` — dono Administradores/SYSTEM/TrustedInstaller, nem o arquivo nem a pasta
+graváveis por outra conta, pastas acima sem trocar/renomear, sem junção; `C:\nssm` criado à
+mão costuma ser recusado (herda Modificar para Usuários Autenticados). A janela, que roda como
+o próprio usuário, continua com `find`.
 ⚠️ Ainda não medido contra um NSSM real no Windows (testado com um `nssm` falso em UTF-16).
 
 ## Atualização automática
@@ -281,7 +296,13 @@ Fase 2:
   subcomando fixo `syncthing-install` (nenhum texto do usuário); o script do Chocolatey é
   baixado só por HTTPS, sem redirecionamento, e conferido contra SHA-256 fixo
   (`KYRIOS_CHOCO_SCRIPT_SHA256` para atualizar); versão do Syncthing fixada com
-  `--version`. O resultado volta por `syncthing-install.json` na pasta de dados.
+  `--version`. O resultado volta por `syncthing-install.json` na pasta de dados. O processo
+  elevado nunca usa `PATH`: `choco.exe` só de `%ProgramData%\chocolatey` (pela API) e só se
+  passar em `trusted::check_exe` (pasta pré-criada por usuário comum = `chocoUntrusted`, sem
+  bootstrap dentro dela); `powershell.exe` da pasta do sistema; `ChocolateyInstall` e
+  `PSModulePath` fixados para o filho; o script baixado fica aberto sem compartilhar escrita
+  nem exclusão (e é relido e conferido) até o PowerShell terminar. ⚠️ A leitura de dono/ACL
+  (Win32) não foi compilada nem medida num Windows real; a regra é testada no Linux.
 
 ## Painel web
 
@@ -374,8 +395,11 @@ e o recurso `web/` no instalador.
   `live_run_lines` (migração 9). No Electron era memória do processo; aqui quem executa
   costuma ser o serviço, e o banco (WAL) é o único canal entre os dois — então a janela
   lê de lá e mostra também o que o serviço está rodando. Gravação em lote a cada 0,5 s,
-  sem transação (a conexão é compartilhada com o lease), 2000 linhas × 2000 caracteres
-  por execução, terminadas somem após 10 min. Processo que morre deixa de bater e a
+  sem transação, 2000 linhas × 2000 caracteres
+  por execução, terminadas somem após 10 min. Linha só sai da fila depois de gravada (lote que
+  falha volta no seguinte) e o `finish` espera o lote em curso em vez de abortar o laço — as
+  últimas linhas, quase sempre o erro, não se perdem. Erro de banco depois de começar
+  (trava, chave SSH) só sobe depois do `finish`: nada fica "rodando" até ser dado como abandonado. Processo que morre deixa de bater e a
   execução aparece como interrompida em 60 s (sem depender de PID). A tela consulta a
   cada 2 s (barra no rodapé, selos nas listas, uma consulta só) e o visualizador a cada
   0,7 s, só as linhas novas.
@@ -454,7 +478,7 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Aviso de conflito de agenda e sugestão de horário livre; criação rápida de tarefas em lote
 - [x] Exportar/importar tarefas e perfis de backup (lê o JSON do Electron); exportar histórico
 - [x] Agendador por minuto + eventos de execução para a janela
-- [x] Lease GUI × serviço (no banco, transação `IMMEDIATE`) e serviço Windows nativo (`kyrios-chronos-service`)
+- [x] Lease GUI × serviço (no banco, transação `IMMEDIATE` em conexão própria) e serviço Windows nativo (`kyrios-chronos-service`)
 - [ ] Serviço: validar instalação/UAC num Windows real e no instalador NSIS
 - [x] Backups: MySQL/MariaDB (`--defaults-file` UTF-8, testado contra MariaDB real com senha não-ASCII), SQL Server `.bak` (TDS nativo) e `.bacpac` (SqlPackage), `.zip` nativo / `.7z`, agendamento, histórico, senha cifrada
 - [x] Uploads de backup: FTP/FTPS, SFTP (chave fixada) e pasta de rede, sem senha em linha de comando (testados contra servidores reais)
@@ -462,10 +486,10 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Sincronismo: local, rede, FTP/FTPS, SFTP; incremental/completo, espelho, exclusões, limpeza do destino, agenda e gatilho por tarefa, simulação
 - [x] Sincronismo: vigiar a pasta
 - [x] Rede (Syncthing): daemon, métricas, pastas (tipo, avançado, versionamento, filtros), dispositivos com autorização GitHub
-- [x] Rede: instâncias, pré/pós-sincronismo, compressão, instalação pelo Chocolatey (falta medir no Windows)
+- [x] Rede: instâncias, pré/pós-sincronismo, compressão, instalação pelo Chocolatey (`choco.exe` com dono/ACL de admin, sem `PATH`; falta medir no Windows)
 - [x] Caminho do mysqldump/SqlPackage/7-Zip e erros da janela no log (`renderer-error`)
 - [x] Logs: arquivo compartilhado GUI × serviço, abas logs/erros/auditoria, filtros, exportação
-- [x] Serviços NSSM: listar, criar, editar, iniciar/parar/reiniciar, remover (UAC)
+- [x] Serviços NSSM: listar, criar, editar, iniciar/parar/reiniciar, remover (UAC; processo elevado só roda `nssm.exe` com dono/ACL de admin)
 - [x] Bandeja (menu, fechar para a bandeja, iniciar com o Windows)
 - [x] Atualização automática (cliente, guardas, `latest.json`, workflow manual `tauri-release.yml`) — falta a chave de assinatura
 - [x] Painel web: rotas com escopo/CSRF/auditoria, login Device Flow, allowlist por id, monitor de recursos, tela Acesso web, frontend React (`build:web`)

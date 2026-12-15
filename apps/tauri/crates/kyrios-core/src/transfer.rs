@@ -16,7 +16,7 @@
 //! arquivos da versão anterior.
 
 use chrono::{DateTime, Utc};
-use libsql::{Connection, TransactionBehavior};
+use libsql::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -173,7 +173,7 @@ pub async fn import_tasks(conn: &Connection, text: &str) -> Result<TaskImport> {
         }
     }
 
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).await?;
+    let tx = crate::db::transaction(conn).await?;
     let mut imported = Vec::new();
     for (index, mut input) in inputs {
         input.enabled = false;

@@ -204,6 +204,7 @@ export const en: Messages = {
     installUac: 'Asks for administrator permission (UAC). The Chocolatey install script only runs if its SHA-256 matches the reviewed one; the result goes to the Audit log.',
     confirmInstall: 'Install Syncthing with Chocolatey? Windows will ask for administrator permission.',
     chocoHashMismatch: 'The Chocolatey installer changed and has not been reviewed; nothing was run. SHA-256 received: {0}',
+    chocoUntrusted: 'The Chocolatey folder can be changed by users without administrator rights; nothing was run. Fix its permissions or reinstall Chocolatey. Detail: {0}',
     installFailed: 'Installation failed: {0}', installUnsupported: 'Installing with Chocolatey only exists on Windows.', folderNotFound: 'The folder does not exist in Syncthing.',
     instances: 'Local copies (extra instances)',
     instancesDesc: 'A second Syncthing on this machine, with its own ID, to sync a folder to another disk (an external drive, for example). Allow its ID under Devices and share the folder with it.',
@@ -253,7 +254,7 @@ export const en: Messages = {
     stdout: 'Standard output file', stderr: 'Error output file',
     invalidName: 'Invalid service name.', protected: 'The Κύριος Χρόνος service is controlled in Settings, not here.',
     applicationNotAbsolute: 'Enter the absolute path of the application.', directoryNotAbsolute: 'The working folder must be an absolute path.',
-    nssmMissing: 'NSSM not found.', nssmFailed: 'NSSM refused: {0}', listFailed: 'Could not list services: {0}', timeout: 'NSSM did not answer in time.',
+    nssmMissing: 'NSSM not found.', nssmUntrusted: 'The nssm.exe found can be changed by users without administrator rights and was not run. Detail: {0}', nssmFailed: 'NSSM refused: {0}', listFailed: 'Could not list services: {0}', timeout: 'NSSM did not answer in time.',
   },
   upload: {
     hostKeyChanged: 'The SFTP server key CHANGED (pinned {0}, received {1}). The upload was refused: check with the server owner before accepting the new key.',
