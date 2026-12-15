@@ -1,6 +1,7 @@
 //! Casca Tauri: abre o banco, sobe o agendador e expõe os comandos.
 //! Regra de negócio não mora aqui — fica em `kyrios-core`.
 
+mod agenda;
 mod commands;
 mod events;
 mod files;
@@ -8,6 +9,7 @@ mod links;
 mod network;
 mod nssm;
 mod service;
+mod transfer;
 mod tray;
 mod updater;
 
@@ -47,7 +49,8 @@ pub fn run() {
     }
     let app = builder
         // Aberto pelo "Iniciar com o Windows": sobe escondido na bandeja.
-        // Diálogo nativo só pelos comandos `browse_*`: nenhuma permissão
+        // Diálogo nativo só pelos comandos `browse_*` e dos import/export,
+        // abertos pelo Rust: nenhuma permissão
         // `dialog:*` vai para a janela (capabilities/default.json).
         .plugin(tauri_plugin_dialog::init())
         // Navegação da janela restrita ao app; o resto vai para o navegador.
@@ -186,6 +189,13 @@ pub fn run() {
             files::read_script_file,
             files::save_script_file,
             links::open_external_link,
+            agenda::get_calendar,
+            agenda::check_schedule_conflicts,
+            transfer::export_tasks,
+            transfer::import_tasks,
+            transfer::export_backup_profile,
+            transfer::import_backup_profile,
+            transfer::export_history,
         ])
         .build(tauri::generate_context!())
         .expect("falha ao iniciar o Kyrios Chronos");

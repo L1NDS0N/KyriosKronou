@@ -194,7 +194,7 @@ export function BackupFormModal({ profile, onClose, onSaved }: { profile?: Backu
         )}
 
         <h4 className="form-section">{t('backup.sectionSchedule')}</h4>
-        <CronField value={form.cronExpression} onChange={(v) => set('cronExpression', v)} />
+        <CronField value={form.cronExpression} onChange={(v) => set('cronExpression', v)} exclude={profile && { kind: 'backup', id: profile.id }} />
         <div className="form-row">
           <Field label={t('backup.timeout')}>
             {(id) => <Input id={id} type="number" min={1} value={Math.round((form.timeoutSecs ?? DEFAULT_TIMEOUT_MIN * 60) / 60)} onChange={(e) => set('timeoutSecs', Number(e.target.value) * 60)} />}

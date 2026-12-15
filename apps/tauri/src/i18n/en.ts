@@ -5,7 +5,7 @@ export const en: Messages = {
   titlebar: { minimize: 'Minimize', maximize: 'Maximize', close: 'Close' },
   nav: {
     dashboard: 'Dashboard', tasks: 'Tasks', backups: 'Backups', sync: 'Sync', retention: 'Retention',
-    network: 'Network', services: 'Services', history: 'History', logs: 'Logs', settings: 'Settings',
+    network: 'Network', services: 'Services', history: 'History', logs: 'Logs', settings: 'Settings', calendar: 'Calendar',
   },
   common: {
     refresh: 'Refresh', save: 'Save', cancel: 'Cancel', delete: 'Delete', edit: 'Edit', create: 'Create',
@@ -24,6 +24,9 @@ export const en: Messages = {
     everyMinute: 'Every minute', everyNMinutes: 'Every {n} minutes', everyNHours: 'Every {n} hours, at minute {minute}',
     dailyAt: 'Every day at {time}', weeklyAt: '{days} at {time}', monthlyAt: 'Day {day} of every month at {time}', custom: 'Custom: {expression}',
     nextRuns: 'Next runs', days: 'Sun,Mon,Tue,Wed,Thu,Fri,Sat',
+    conflictsOne: 'Another scheduled item fires in the same minute', conflictsMany: '{n} scheduled items fire in the same minute',
+    conflictFree: 'Nothing else scheduled in the same minute over the next 7 days.', suggest: 'Use {expression}', suggestHint: 'Moves only the minute ({n} min), keeping hour and days.',
+    sharedTimes: '{n}× this week', firstAt: 'first: {when}', pending: 'in this list',
   },
   scheduler: {
     thisWindow: 'Scheduler active in this window',
@@ -282,6 +285,35 @@ export const en: Messages = {
   link: {
     empty: 'Empty link.', localPath: 'A local path does not open as a link.', noScheme: 'Link without protocol (http or https).', unparseable: 'Invalid link.',
     noHost: 'Link without address.', schemeNotAllowed: 'Only http, https and mailto links open in the browser.', openFailed: 'The system browser did not open the link.',
+  },
+  calendar: {
+    views: { month: 'Month', week: 'Week', agenda: 'Agenda', load: 'Load by hour' },
+    prev: 'Previous', next: 'Next', today: 'Today', viewLabel: 'View', filterLabel: 'Kinds',
+    kinds: { task: 'Tasks', backup: 'Backups', sync: 'Syncs', retention: 'Retention' },
+    states: { scheduled: 'Scheduled', success: 'Success', partial: 'Partial', failed: 'Failed', busy: 'Busy' },
+    showDisabled: 'Include disabled',
+    totals: '{scheduled} scheduled · {success} succeeded · {failed} failed · {partial} partial',
+    truncated: 'Too many runs to show them all; capped at {n} per item: {names}.',
+    more: '+{n} more', empty: 'Nothing scheduled or run in this period.', dayEmpty: 'Nothing on this day.',
+    loadTitle: 'Runs by hour of day', loadHint: 'Next 14 days: the past from history, the future from cron. Crowded hours are good candidates for spreading work out.',
+    hourBar: '{h}:00: {n}', open: 'Open {name} in {kind}', disabledTag: 'disabled',
+  },
+  quick: {
+    open: 'Quick create', title: 'Create tasks in bulk', linesLabel: 'One task per line',
+    hint: 'One task per line: cron | name | script | arguments | description. Cron also accepts shortcuts like daily, hourly or 02:30. Quote arguments that contain spaces.',
+    validCount: '{n} valid', invalidCount: '{n} with problems', create: 'Create {n}', created: '{n} task(s) created.',
+    createFailed: 'Not created: {names}.', nextRun: 'next: {when}',
+    conflictsWith: 'collides with {who}', notChecked: 'collisions not checked (long list)',
+    errors: { minFields: 'Use at least: cron | name | script', noName: 'Enter a name', noScript: 'Enter the script', ext: 'Extension {ext} not supported (use .ps1, .bat, .cmd or .exe)', quote: 'Unclosed quote in the arguments' },
+  },
+  transfer: {
+    export: 'Export', import: 'Import', exportProfile: 'Export profile (no passwords)', importProfile: 'Import profile',
+    exportCsv: 'Export CSV', exportJson: 'Export JSON', exported: '{n} item(s) exported to {path}.',
+    importedTasks: '{n} task(s) imported, disabled: review and enable them.',
+    nssm: 'In the Electron app these ran as their own NSSM service: {names}. Enable them only after removing that service, so they do not run twice.',
+    rejected: 'Nothing was imported: {n} item(s) with problems.', itemError: 'Item {index}{name}: {error}',
+    importedBackup: '“{name}” imported and disabled. Enter the database password{targets} and enable it.', targetsNote: ' and the one for {n} target(s)',
+    errors: { importFile: 'This file is not a Κύριος Χρόνος export.', importEmpty: 'The file has no items.', importVersion: 'The file was made by a newer Κύριος Χρόνος.', importTooLarge: 'File too large to be an export.', importItem: 'unrecognized format' },
   },
   error: {
     invalidCron: 'Invalid cron expression.', taskNotFound: 'Task not found.', validation: 'Fill in the required fields.',

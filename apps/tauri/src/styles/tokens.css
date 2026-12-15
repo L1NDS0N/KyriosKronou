@@ -21,6 +21,9 @@
   --amber: #8a7a5a; --amber-dim: rgba(138,122,90,.10); --amber-line: rgba(138,122,90,.12); --amber-glow: rgba(138,122,90,.15);
   --cyan: #5a7a8a;  --cyan-dim: rgba(90,122,138,.10);
 
+  /* tipos de item agendado (calendário) */
+  --kind-task: #8a8aa8; --kind-backup: #5a7a8a; --kind-sync: #6a8a7e; --kind-retention: #8a6a7c;
+
   /* texto */
   --text: #c0c0d0; --text2: #808094; --text3: #4a4a5c;
 

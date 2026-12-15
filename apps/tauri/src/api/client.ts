@@ -6,6 +6,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { mockBackend } from './mock';
 import type { UpdateState } from './types';
 import type { BackupHistoryStats, FileFilter, PathOptions, PathValidation, Revealed, RunDetail, RunSummary, ScriptFile, ScriptType, SuggestResult } from './types';
+import type { BackupImportReport, CalendarData, ExportDone, HistoryExportFormat, PendingSchedule, ScheduleAdvice, ScheduleExclude, TaskImportReport } from './types';
 import type { TrayLabels, WindowPrefs } from './types';
 import type { NssmOp, NssmService, NssmStatus } from './types';
 import type { ExportFormat, LogEntry, LogKind } from './types';
@@ -151,6 +152,20 @@ export const api = {
   links: {
     /** Abre no navegador do sistema (só http/https/mailto). */
     openExternal: (url: string) => call<void>('open_external_link', { url }),
+  },
+  schedule: {
+    /** Dias locais inteiros entre `from` e `to` (no máximo 62). */
+    calendar: (from: string, to: string, includeDisabled = false) => call<CalendarData>('get_calendar', { from, to, includeDisabled }),
+    /** Colisões por horário real de disparo nos próximos 7 dias. */
+    conflicts: (expression: string, exclude?: ScheduleExclude, pending?: PendingSchedule[]) => call<ScheduleAdvice>('check_schedule_conflicts', { expression, exclude, pending }),
+  },
+  // O caminho é escolhido no diálogo nativo aberto pelo backend; `null` = cancelado.
+  transfer: {
+    exportTasks: (ids?: string[]) => call<ExportDone | null>('export_tasks', { ids }),
+    importTasks: () => call<TaskImportReport | null>('import_tasks'),
+    exportBackupProfile: (id: string) => call<ExportDone | null>('export_backup_profile', { id }),
+    importBackupProfile: () => call<BackupImportReport | null>('import_backup_profile'),
+    exportHistory: (format: HistoryExportFormat) => call<ExportDone | null>('export_history', { format }),
   },
   cron: {
     preview: (expression: string, count = 5) => call<CronPreview>('cron_preview', { expression, count }),

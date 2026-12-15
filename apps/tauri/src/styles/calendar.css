@@ -1,0 +1,83 @@
+/* ── Calendário, aviso de conflito de agenda e criação rápida ── */
+
+/* Botões grudados (visão, filtro de tipo). */
+.segmented { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--glass-border); border-radius: var(--radius-xs); background: var(--glass); }
+.segmented .btn { border-color: transparent; }
+.cal-title { margin-left: 6px; font-size: 13px; font-weight: 600; color: var(--text2); text-transform: capitalize; }
+.cal-summary { margin: 0 0 12px; font-size: 11.5px; color: var(--text3); }
+.cal-inline-toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text3); }
+
+[data-kind="task"] { --kind: var(--kind-task); }
+[data-kind="backup"] { --kind: var(--kind-backup); }
+[data-kind="sync"] { --kind: var(--kind-sync); }
+[data-kind="retention"] { --kind: var(--kind-retention); }
+.cal-kind-btn[aria-pressed="true"] { color: var(--kind); border-color: var(--kind); background: var(--glass2); }
+.cal-kind-btn[aria-pressed="false"] { opacity: .5; }
+
+/* Execução: borda na cor do tipo, ponto na cor do estado. */
+.cal-chip {
+  display: flex; align-items: center; gap: 5px; width: 100%; min-width: 0; padding: 2px 6px; margin-top: 3px;
+  border: 0; border-left: 2px solid var(--kind); border-radius: 4px; background: var(--glass2);
+  color: var(--text2); font: inherit; font-size: 10.5px; text-align: left; cursor: pointer;
+}
+.cal-chip:hover, .cal-chip:focus-visible { background: var(--glass3); color: var(--text); outline: none; }
+.cal-chip[data-disabled] { opacity: .5; }
+.cal-dot { width: 6px; height: 6px; flex: 0 0 auto; border-radius: 50%; background: var(--text3); }
+.cal-chip[data-state="scheduled"] .cal-dot { background: transparent; box-shadow: inset 0 0 0 1px var(--kind); }
+.cal-chip[data-state="success"] .cal-dot { background: var(--green); }
+.cal-chip[data-state="partial"] .cal-dot { background: var(--amber); }
+.cal-chip[data-state="failed"] .cal-dot { background: var(--red); }
+.cal-chip-time { font-family: var(--mono); color: var(--text3); }
+.cal-chip-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+/* Mês: 7 colunas, 6 semanas. */
+.cal-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-bottom: 16px; }
+.cal-weekday { padding: 4px 6px; font-size: 10px; font-weight: 600; color: var(--text3); text-transform: uppercase; letter-spacing: .6px; }
+.cal-weekday[data-today] { color: var(--text); }
+.cal-day { min-height: 96px; padding: 4px; border: 1px solid var(--glass-border); border-radius: var(--radius-xs); background: var(--glass); }
+.cal-day[data-outside] { opacity: .45; }
+.cal-day[data-today] { border-color: var(--focus-ring); }
+.cal-day[data-selected] { background: var(--glass2); border-color: var(--glass-border2); }
+.cal-day-num { padding: 0 4px; border: 0; background: none; color: var(--text3); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
+.cal-day[data-today] .cal-day-num { color: var(--text); }
+.cal-more { display: block; margin-top: 3px; padding: 0 6px; border: 0; background: none; color: var(--text3); font: inherit; font-size: 10.5px; cursor: pointer; }
+.cal-more:hover { color: var(--text2); }
+
+/* Semana: coluna das horas + 7 dias, só as horas usadas. */
+.cal-week { display: grid; grid-template-columns: 44px repeat(7, minmax(0, 1fr)); gap: 4px; }
+.cal-week-hour { padding-top: 5px; font-size: 10.5px; color: var(--text3); text-align: right; }
+.cal-week-cell { min-height: 28px; padding: 0 3px 3px; border-top: 1px solid var(--glass-border); }
+
+/* Agenda / painel do dia. */
+.cal-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.cal-list li { display: grid; grid-template-columns: 48px 92px minmax(120px, 240px) 1fr; align-items: center; gap: 10px; font-size: 11.5px; }
+.cal-list .cal-chip { margin-top: 0; }
+.cal-list-time { color: var(--text2); }
+.cal-list-kind { color: var(--text3); }
+.cal-list-meta { min-width: 0; overflow: hidden; color: var(--text3); white-space: nowrap; text-overflow: ellipsis; }
+
+/* Carga por hora: barras. */
+.cal-load { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 4px; height: 200px; align-items: end; }
+.cal-load-col { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; gap: 4px; }
+.cal-load-bar { width: 100%; min-height: 1px; border-radius: 3px 3px 0 0; background: var(--primary-dim); box-shadow: inset 0 1px 0 var(--primary); }
+.cal-load-bar[data-peak] { background: var(--amber-dim); box-shadow: inset 0 1px 0 var(--amber); }
+.cal-load-n { font-size: 10px; color: var(--text2); }
+.cal-load-h { font-size: 9.5px; color: var(--text3); }
+
+/* Aviso de conflito sob o campo cron. */
+.cron-conflicts { margin: -6px 0 14px; padding: 8px 12px; border-left: 3px solid var(--amber); border-radius: 0 8px 8px 0; background: var(--amber-dim); font-size: 11.5px; color: var(--text2); }
+.cron-conflicts[data-ok] { border-color: var(--green); background: var(--green-dim); }
+.cron-conflicts-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-weight: 600; }
+.cron-conflicts-head svg { width: 13px; height: 13px; color: var(--amber); }
+.cron-conflicts ul { margin: 6px 0 0; padding-left: 16px; }
+.cron-conflicts li { margin: 2px 0; }
+
+/* Criação rápida: prévia linha a linha. */
+.quick-lines { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow: auto; margin: 0 0 12px; padding: 0; list-style: none; }
+.quick-line { padding: 6px 10px; border-left: 2px solid var(--green); border-radius: 0 6px 6px 0; background: var(--glass); font-size: 11.5px; }
+.quick-line[data-invalid] { border-color: var(--red); }
+.quick-line-main { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.quick-line-num { color: var(--text3); font-family: var(--mono); }
+.quick-line-meta { margin-top: 2px; color: var(--text3); }
+.quick-line-meta[data-warn] { color: var(--amber); }
+.quick-line-error { color: var(--red); }

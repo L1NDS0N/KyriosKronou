@@ -20,10 +20,12 @@ pub mod pathsuggest;
 pub mod repo;
 pub mod retention;
 pub mod runs;
+pub mod schedule;
 pub mod scheduler;
 pub mod scripts;
 pub mod settings;
 pub mod sync;
 pub mod syncthing;
+pub mod transfer;
 
 pub use error::{Error, Result};

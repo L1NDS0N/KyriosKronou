@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { CalendarClock, Database, DatabaseBackup, FileSearch, FolderOpen, History, Pencil, Play, Plus, Trash2, Upload } from 'lucide-react';
+import { CalendarClock, Database, DatabaseBackup, Download, FileSearch, FileUp, FolderOpen, History, Pencil, Play, Plus, Trash2, Upload } from 'lucide-react';
 import { api, EVENTS } from '../../api/client';
 import { ALL_DATABASES, type BackupProfile, type BackupRun, type BackupStepEvent } from '../../api/types';
 import { Badge, Button, Callout, Card, DataTable, EmptyState, SearchInput, Toggle, Toolbar, type Column } from '../../components/ui';
@@ -15,6 +15,7 @@ import { refreshRuns } from '../runs/store';
 /** Nome do arquivo no caminho gravado no histórico. Só o NOME vai ao
  *  backend, que refaz o caminho pela pasta do perfil. */
 export const fileName = (path: string) => path.split(/[\\/]/).pop() ?? '';
+import { backupImportText, exportedText, transferErrorText } from '../transfer/messages';
 
 type Editing = { profile?: BackupProfile } | null;
 
@@ -28,6 +29,7 @@ export function BackupsPage() {
   /** perfil → banco em andamento ('' = começando). */
   const [running, setRunning] = useState<Record<string, string>>({});
   const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const reloadAll = () => { void profiles.reload(); void runs.reload(); void stats.reload(); };
   const stop = (id: string) => setRunning((r) => { const n = { ...r }; delete n[id]; return n; });
@@ -50,6 +52,16 @@ export function BackupsPage() {
     setRunning((r) => ({ ...r, [p.id]: '' }));
     void act(() => api.backups.runNow(p.id)).finally(() => stop(p.id));
     window.setTimeout(refreshRuns, 300);
+  };
+
+  const exportProfile = async (p: BackupProfile) => {
+    setActionError(null); setNotice(null);
+    try { const r = await api.transfer.exportBackupProfile(p.id); if (r) setNotice(exportedText(t, r)); } catch (e) { setActionError(transferErrorText(t, e)); }
+  };
+
+  const importProfile = async () => {
+    setActionError(null); setNotice(null);
+    try { const r = await api.transfer.importBackupProfile(); if (r) { setNotice(backupImportText(t, r)); reloadAll(); } } catch (e) { setActionError(transferErrorText(t, e)); }
   };
 
   const remove = (p: BackupProfile) => {
@@ -102,8 +114,14 @@ export function BackupsPage() {
     <>
       <Toolbar
         left={<SearchInput value={query} onChange={setQuery} placeholder={t('common.search')} />}
-        right={<Button variant="primary" icon={Plus} onClick={() => setEditing({})}>{t('backup.new')}</Button>}
+        right={
+          <>
+            <Button icon={FileUp} onClick={() => void importProfile()}>{t('transfer.importProfile')}</Button>
+            <Button variant="primary" icon={Plus} onClick={() => setEditing({})}>{t('backup.new')}</Button>
+          </>
+        }
       />
+      {notice && <Callout>{notice}</Callout>}
       {(profiles.error || actionError) && <Callout tone="red">{actionError ?? errorText(t, profiles.error)}</Callout>}
       {profiles.data && visible.length === 0 && <EmptyState icon={DatabaseBackup} title={t('backup.emptyTitle')} text={t('backup.emptyText')} />}
 
@@ -133,6 +151,7 @@ export function BackupsPage() {
                 {busy ? t('backup.running', { database: dbLabel(running[p.id]) }) : t('backup.runNow')}
               </Button>
               <Button size="sm" icon={FolderOpen} aria-label={t('artifact.openFolder')} title={t('artifact.openFolder')} onClick={() => void act(() => api.files.openBackupFolder(p.id))} />
+              <Button size="sm" icon={Download} aria-label={t('transfer.exportProfile')} title={t('transfer.exportProfile')} onClick={() => void exportProfile(p)} />
               <Button size="sm" icon={Pencil} aria-label={t('common.edit')} title={t('common.edit')} onClick={() => setEditing({ profile: p })} />
               <Button size="sm" variant="danger" icon={Trash2} aria-label={t('common.delete')} title={t('common.delete')} onClick={() => remove(p)} />
             </div>

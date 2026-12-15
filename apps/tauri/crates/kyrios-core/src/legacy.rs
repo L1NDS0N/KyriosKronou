@@ -756,6 +756,70 @@ async fn import_backups(tx: &libsql::Transaction, config_dir: &Path, rep: &mut I
     Ok(())
 }
 
+/// Tarefa no formato do Electron (`tasks.json` e o "Exportar" de lá) como
+/// entrada da UI, para a importação por arquivo passar pela mesma validação
+/// do formulário. `None` se não for um objeto de tarefa; o booleano diz se
+/// ela rodava como serviço NSSM próprio.
+pub(crate) fn electron_task_input(v: serde_json::Value) -> Option<(crate::model::TaskInput, bool)> {
+    let t: LegacyTask = serde_json::from_value(v).ok()?;
+    let script = t.script_path.unwrap_or_default();
+    let kind = match t.script_type.as_deref().map(str::to_ascii_lowercase).as_deref() {
+        Some("ps1") => ScriptKind::Ps1,
+        Some("bat") | Some("cmd") => ScriptKind::Bat,
+        _ => ScriptKind::from_path(&script),
+    };
+    let input = crate::model::TaskInput {
+        name: t.name.unwrap_or_default(),
+        cron_expression: t.cron_expression.unwrap_or_default(),
+        script_kind: Some(kind),
+        script_path: script,
+        // Mesmo corte do Electron (`split(/\s+/)`): argumentos de antes.
+        arguments: t.arguments.unwrap_or_default().split_whitespace().map(String::from).collect(),
+        working_directory: t.working_directory,
+        description: t.description.unwrap_or_default(),
+        enabled: t.enabled.unwrap_or(true),
+        timeout_secs: None,
+    };
+    Some((input, t.management_mode.as_deref() == Some("nssm")))
+}
+
+/// Perfil de backup no formato do Electron (o "Exportar perfil" de lá) como
+/// entrada da UI. Senhas ficam de fora: a do banco vinha mascarada (`***`)
+/// e a dos destinos não deve viajar em arquivo.
+pub(crate) fn electron_backup_input(v: serde_json::Value) -> Option<crate::backup::BackupProfileInput> {
+    use crate::backup::{BackupProfileInput, Compression, Engine, SqlServerFormat, TargetInput, ALL_DATABASES};
+    let b: LegacyBackupProfile = serde_json::from_value(v).ok()?;
+    let engine = Engine::parse(b.engine.as_deref().unwrap_or("mysql"));
+    let targets = serde_json::from_value::<Vec<LegacyTarget>>(b.upload_targets).unwrap_or_default();
+    let targets = targets
+        .into_iter()
+        .filter_map(|t| convert_target(LegacyTarget { password: None, ..t }).ok().flatten())
+        .map(|t| TargetInput { id: None, kind: t.kind, host: t.host, port: t.port, user: t.user, password: None, path: t.path, tls: t.tls, host_key: None, enabled: t.enabled })
+        .collect();
+    Some(BackupProfileInput {
+        name: b.name.unwrap_or_default(),
+        description: b.description.unwrap_or_default(),
+        engine,
+        host: b.host.unwrap_or_else(|| "localhost".into()),
+        port: b.port,
+        user: b.user.unwrap_or_default(),
+        password: None,
+        databases: b.databases.iter().map(|d| if d == "--all-databases" { ALL_DATABASES.to_string() } else { d.clone() }).collect(),
+        backup_path: b.backup_path.unwrap_or_default(),
+        naming_pattern: b.naming_pattern,
+        compression: Compression::parse(b.compression.as_deref().unwrap_or("none")),
+        compression_level: b.compression_level,
+        extra_args: b.extra_args.map(|a| a.split_whitespace().map(String::from).collect()),
+        sqlserver_format: if b.backup_format.as_deref().is_some_and(|f| f.eq_ignore_ascii_case("bacpac")) { SqlServerFormat::Bacpac } else { SqlServerFormat::Bak },
+        encrypt: b.encrypt != Some(false),
+        cron_expression: b.cron_expression.unwrap_or_else(|| "0 2 * * *".into()),
+        enabled: b.enabled.unwrap_or(true) && b.management_mode.as_deref() != Some("nssm"),
+        timeout_secs: None,
+        targets,
+        keep_local: b.keep_local != Some(false),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
