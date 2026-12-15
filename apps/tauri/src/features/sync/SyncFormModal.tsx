@@ -167,7 +167,7 @@ export function SyncFormModal({ profile, onClose, onSaved }: { profile?: SyncPro
 
         <h4 className="form-section">{t('sync.sectionSchedule')}</h4>
         <Field label={t('sync.cronOff')}>{() => <Toggle label={t('sync.cronOff')} checked={noCron} onChange={(v) => set('cronExpression', v ? '' : '0 * * * *')} />}</Field>
-        {!noCron && <CronField value={form.cronExpression} onChange={(v) => set('cronExpression', v)} />}
+        {!noCron && <CronField value={form.cronExpression} onChange={(v) => set('cronExpression', v)} exclude={profile && { kind: 'sync', id: profile.id }} />}
         <div className="form-row">
           <Field label={t('sync.triggerTask')}>{(id) => <Select id={id} value={form.triggerTaskId ?? ''} options={taskOptions} onChange={(v: string) => set('triggerTaskId', v || null)} />}</Field>
           {form.triggerTaskId && (

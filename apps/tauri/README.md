@@ -29,6 +29,8 @@ apps/tauri/
 │   ├── executor.rs         spawn com saída em fluxo, timeout, args em lista
 │   ├── scheduler.rs        motor: tique de 15 s, só o dono do lease executa
 │   ├── lease.rs            quem executa: serviço toma da GUI, GUI nunca toma de volta
+│   ├── schedule/           calendário e conflitos de agenda (todos os tipos com cron)
+│   ├── transfer.rs         exportar/importar tarefas, perfis de backup e histórico
 │   └── paths.rs            %ProgramData%\KyriosChronos
 ├── crates/kyrios-service/  Serviço Windows nativo (SCM, sem NSSM) + controle (status/install)
 ├── src-tauri/              Casca fina: estado, comandos e eventos
@@ -285,6 +287,32 @@ Rotas por enquanto: `/api/health`, `/auth/device/{start,poll}`, `/auth/logout`, 
 - a tela de allowlist no app;
 - o frontend web, que vai reaproveitar o React com outro `client.ts`.
 
+## Agenda e dados
+
+`crates/kyrios-core/src/schedule/` porta `calendarData.js` e `scheduleAdvisor.js`;
+`transfer.rs` porta o exportar/importar do `main.js`.
+
+- **Calendário** (tela própria no menu): tarefas, backups, sincronismos e retenção — no
+  Electron só tarefas e backups. Passado pelos quatro históricos, futuro pelo `cron.rs`
+  (`next_after`, não minuto a minuto), teto de 500 ocorrências por item com aviso de quais
+  foram cortados, no máximo 62 dias por consulta, dia em data **local**. Visões mês, semana
+  (só horas usadas), agenda e carga por hora; filtro por tipo; clicar abre a tela do item.
+- **Conflito de agenda** no `CronField` de tarefa, backup, sincronismo e retenção: compara
+  horários reais de disparo dos próximos 7 dias, ignora o item em edição (por tipo + id) e
+  sugere mudar só o minuto. Sem o teto de 400 amostras do Electron, que fazia um cron por
+  minuto "esquecer" a colisão das 02:00.
+- **Criação rápida** (Tarefas): `cron | nome | script | [args] | [descrição]`, atalhos
+  (`daily`, `02:30`…), argumentos com aspas; prévia linha a linha com o parser do Rust e
+  colisões, inclusive entre linhas do próprio lote; cria só as válidas. Só `.ps1/.bat/.cmd/.exe`
+  (o Electron aceitava `.py/.js/.sh`, que aqui falhariam no spawn).
+- **Exportar/importar**: caminho escolhido no diálogo nativo aberto pelo Rust
+  (`tauri-plugin-dialog`) — a janela nunca manda caminho de arquivo. Importação valida tudo
+  pelo mesmo código do formulário e é **tudo ou nada**; itens entram com ids novos e
+  **desativados**. Perfil de backup sai **sem senha nenhuma** (o Electron exportava a dos
+  destinos em claro) e nenhuma senha é lida de arquivo. Lê também o JSON exportado pelo
+  Electron. Histórico de tarefas em CSV (fórmulas neutralizadas) ou JSON. Tudo vai para a
+  auditoria.
+
 ## Turso no lugar do SQLite?
 
 **Sim, via libSQL** — e sem perder desempenho em escrita recorrente, desde que o banco
@@ -306,6 +334,9 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Painel (estatísticas + histórico recente)
 - [x] Tarefas: criar, editar, excluir, habilitar, executar agora, busca, prévia do cron
 - [x] Histórico
+- [x] Calendário (tarefas, backups, sincronismos, retenção; mês/semana/agenda/carga)
+- [x] Aviso de conflito de agenda e sugestão de horário livre; criação rápida de tarefas em lote
+- [x] Exportar/importar tarefas e perfis de backup (lê o JSON do Electron); exportar histórico
 - [x] Agendador por minuto + eventos de execução para a janela
 - [x] Lease GUI × serviço (no banco, transação `IMMEDIATE`) e serviço Windows nativo (`kyrios-chronos-service`)
 - [ ] Serviço: validar instalação/UAC num Windows real e no instalador NSIS

@@ -96,7 +96,7 @@ export function RetentionFormModal({ profile, onClose, onSaved }: { profile?: Re
         <h4 className="form-section">{t('retention.sectionPolicy')}</h4>
         <PolicyFields policy={form.policy} extText={form.extText} onChange={setP} onExtText={(v) => { setPlan(null); set('extText', v); }} />
         <h4 className="form-section">{t('retention.sectionSchedule')}</h4>
-        <CronField value={form.cronExpression} onChange={(v) => set('cronExpression', v)} />
+        <CronField value={form.cronExpression} onChange={(v) => set('cronExpression', v)} exclude={profile && { kind: 'retention', id: profile.id }} />
         <Field label={t('retention.enabledLabel')}>{() => <Toggle label={t('retention.enabledLabel')} checked={form.enabled} onChange={(v) => set('enabled', v)} />}</Field>
         <Field label={t('retention.description')}>{(id) => <Textarea id={id} rows={2} value={form.description} onChange={(e) => set('description', e.target.value)} />}</Field>
         <button type="submit" hidden />

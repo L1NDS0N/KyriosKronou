@@ -1,9 +1,10 @@
 import { ServicesPage } from '../features/services/ServicesPage';
 import { LogsPage } from '../features/logs/LogsPage';
 import { NetworkPage } from '../features/network/NetworkPage';
+import { CalendarPage } from '../features/calendar/CalendarPage';
 import type { ComponentType } from 'react';
 import {
-  ClipboardList, Clock3, FileText, FolderSync, HardDriveDownload, LayoutDashboard, Network, Server, Settings, Trash2,
+  CalendarDays, ClipboardList, Clock3, FileText, FolderSync, HardDriveDownload, LayoutDashboard, Network, Server, Settings, Trash2,
   type LucideIcon,
 } from 'lucide-react';
 import type { MessageKey } from '../i18n';
@@ -28,6 +29,7 @@ export interface Route {
 export const ROUTES = [
   { id: 'dashboard', label: 'nav.dashboard', icon: LayoutDashboard, component: DashboardPage },
   { id: 'tasks', label: 'nav.tasks', icon: Clock3, component: TasksPage },
+  { id: 'calendar', label: 'nav.calendar', icon: CalendarDays, component: CalendarPage },
   { id: 'backup', label: 'nav.backups', icon: HardDriveDownload, component: BackupsPage },
   { id: 'sync', label: 'nav.sync', icon: FolderSync, component: SyncPage },
   { id: 'retention', label: 'nav.retention', icon: Trash2, component: RetentionPage },

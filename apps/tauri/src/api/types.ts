@@ -480,3 +480,47 @@ export interface WindowPrefs { closeToTray: boolean; autostart: boolean }
 // ─── Atualização ───
 export type UpdateStatus = 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'blocked' | 'error';
 export interface UpdateState { status: UpdateStatus; current: string; version: string; notes: string; percent: number; reason: string }
+
+// ─── Agenda (kyrios-core::schedule) ───
+export type ScheduleKind = 'task' | 'backup' | 'sync' | 'retention';
+export type OccurrenceState = 'scheduled' | 'success' | 'partial' | 'failed' | 'busy';
+export interface Occurrence {
+  at: string;
+  /** Data local AAAA-MM-DD. */
+  day: string;
+  kind: ScheduleKind;
+  id: string;
+  name: string;
+  state: OccurrenceState;
+  cron: string | null;
+  enabled: boolean;
+  durationMs: number | null;
+  message: string | null;
+  historyId: string | null;
+}
+export interface CalendarData {
+  from: string;
+  to: string;
+  days: Record<string, Occurrence[]>;
+  totals: { scheduled: number; success: number; partial: number; failed: number; sources: number };
+  /** Carga por hora local (0..23). */
+  hours: number[];
+  truncated: { kind: ScheduleKind; id: string; name: string }[];
+}
+export interface ScheduleExclude { kind: ScheduleKind; id: string }
+export interface PendingSchedule { name: string; cron: string }
+export interface ScheduleConflict { kind: ScheduleKind; id: string; name: string; cron: string; at: string; sharedCount: number; pending: boolean }
+export interface ScheduleAdvice {
+  conflicts: ScheduleConflict[];
+  totalConflicts: number;
+  suggestion: { expression: string; minute: number; movedBy: number } | null;
+  totalScheduled: number;
+}
+
+// ─── Exportar/importar (kyrios-core::transfer) ───
+export interface ExportDone { path: string; count: number }
+export interface ImportItemError { index: number; name: string; code: string; message: string }
+export type ImportFormat = 'kyrios' | 'electron';
+export interface TaskImportReport { format: ImportFormat; imported: string[]; errors: ImportItemError[]; nssm: string[] }
+export interface BackupImportReport { format: ImportFormat; id: string; name: string; targets: number }
+export type HistoryExportFormat = 'csv' | 'json';

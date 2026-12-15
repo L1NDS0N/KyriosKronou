@@ -1,11 +1,13 @@
 //! Casca Tauri: abre o banco, sobe o agendador e expõe os comandos.
 //! Regra de negócio não mora aqui — fica em `kyrios-core`.
 
+mod agenda;
 mod commands;
 mod events;
 mod network;
 mod nssm;
 mod service;
+mod transfer;
 mod tray;
 mod updater;
 
@@ -45,6 +47,8 @@ pub fn run() {
     }
     let app = builder
         // Aberto pelo "Iniciar com o Windows": sobe escondido na bandeja.
+        // Diálogos de abrir/salvar dos import/export, abertos pelo Rust.
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![AUTOSTART_FLAG])))
         .manage(tray::TrayState::default())
         .manage(updater::UpdaterState::default())
@@ -164,6 +168,13 @@ pub fn run() {
             updater::update_install,
             service::service_status,
             service::service_control,
+            agenda::get_calendar,
+            agenda::check_schedule_conflicts,
+            transfer::export_tasks,
+            transfer::import_tasks,
+            transfer::export_backup_profile,
+            transfer::import_backup_profile,
+            transfer::export_history,
         ])
         .build(tauri::generate_context!())
         .expect("falha ao iniciar o Kyrios Chronos");

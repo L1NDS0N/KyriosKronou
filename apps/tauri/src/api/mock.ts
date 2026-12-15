@@ -1,6 +1,7 @@
 // Backend falso para `npm run dev` no navegador: permite iterar no visual sem
 // compilar Rust. Nunca é usado dentro do app Tauri.
 import type { LogEntry, NssmOp, NssmParams, NssmService } from './types';
+import type { CalendarData, Occurrence, OccurrenceState, PendingSchedule, ScheduleAdvice, ScheduleConflict, ScheduleExclude, ScheduleKind } from './types';
 import type { DeviceView, FolderView, GithubActor, NetworkStatus, StFolder } from './types';
 import type { SyncInput, SyncProfile, SyncRun } from './types';
 import type { RetentionInput, RetentionPolicy, RetentionProfile, RetentionRun } from './types';
@@ -178,6 +179,98 @@ let netDevices: DeviceView[] = [
 let netIgnores: Record<string, string[]> = { 'docs-fin': ['*.tmp'] };
 const netErr = (message: string) => ({ code: 'error.network', message });
 
+
+// ─── Agenda (prévia): cron simplificado em JS, só para o navegador ───
+function cronField(f: string, min: number, max: number): Set<number> {
+  const out = new Set<number>();
+  for (const item of f.split(',')) {
+    const [range, stepS] = item.split('/');
+    const step = stepS ? Number(stepS) : 1;
+    let [a, b] = range === '*' ? [min, max] : range.split('-').map(Number);
+    if (b === undefined) b = stepS ? max : a;
+    for (let v = a; v <= b; v += step) out.add(v === 7 && max === 7 ? 0 : v);
+  }
+  return out;
+}
+function cronMatcher(expr: string): ((d: Date) => boolean) | null {
+  const p = expr.trim().split(/\s+/);
+  if (p.length !== 5) return null;
+  const [mi, h, dom, mo, dow] = [cronField(p[0], 0, 59), cronField(p[1], 0, 23), cronField(p[2], 1, 31), cronField(p[3], 1, 12), cronField(p[4], 0, 7)];
+  return (d) => {
+    if (!mi.has(d.getMinutes()) || !h.has(d.getHours()) || !mo.has(d.getMonth() + 1)) return false;
+    const a = dom.has(d.getDate()), b = dow.has(d.getDay());
+    return p[2] === '*' && p[4] === '*' ? true : p[2] === '*' ? b : p[4] === '*' ? a : a || b;
+  };
+}
+function fireTimes(expr: string, from: number, to: number, cap = Infinity): number[] {
+  const m = cronMatcher(expr);
+  const out: number[] = [];
+  if (!m) return out;
+  for (let t = Math.ceil(from / 60_000) * 60_000; t <= to && out.length < cap; t += 60_000) if (m(new Date(t))) out.push(t);
+  return out;
+}
+function scheduleSources(): { kind: ScheduleKind; id: string; name: string; cron: string; enabled: boolean }[] {
+  return [
+    ...tasks.map((x) => ({ kind: 'task' as const, id: x.id, name: x.name, cron: x.cronExpression, enabled: x.enabled })),
+    ...backups.map((x) => ({ kind: 'backup' as const, id: x.id, name: x.name, cron: x.cronExpression, enabled: x.enabled })),
+    ...syncs.filter((x) => x.cronExpression).map((x) => ({ kind: 'sync' as const, id: x.id, name: x.name, cron: x.cronExpression, enabled: x.enabled })),
+    ...retention.map((x) => ({ kind: 'retention' as const, id: x.id, name: x.name, cron: x.cronExpression, enabled: x.enabled })),
+  ];
+}
+const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function mockCalendar(fromIso: string, toIso: string, includeDisabled: boolean): CalendarData {
+  const from = Date.parse(fromIso), to = Date.parse(toIso), nowMs = Date.now();
+  const occ: Occurrence[] = [];
+  const truncated: CalendarData['truncated'] = [];
+  const base = { cron: null, enabled: true, durationMs: null, message: null, historyId: null };
+  const past = (kind: ScheduleKind, id: string, name: string, at: string, state: OccurrenceState, durationMs: number) => {
+    const ms = Date.parse(at);
+    if (ms >= from && ms <= Math.min(to, nowMs)) occ.push({ ...base, at, day: localDay(new Date(ms)), kind, id, name, state, durationMs, historyId: id });
+  };
+  history.forEach((h) => past('task', h.taskId, h.taskName, h.startedAt, h.status === 'success' ? 'success' : 'failed', h.durationMs));
+  backupRuns.forEach((r) => past('backup', r.profileId, r.profileName, r.startedAt, r.status === 'error' ? 'failed' : r.status, r.durationMs));
+  syncRuns.forEach((r) => past('sync', r.profileId, r.profileName, r.startedAt, r.status as OccurrenceState, r.durationMs));
+  retentionRuns.forEach((r) => past('retention', r.profileId, r.profileName, r.startedAt, r.status as OccurrenceState, r.durationMs));
+  const sources = scheduleSources().filter((s) => s.enabled || includeDisabled);
+  for (const s of sources) {
+    const times = fireTimes(s.cron, Math.max(from, nowMs + 60_000), to, 501);
+    if (times.length > 500) { times.pop(); truncated.push({ kind: s.kind, id: s.id, name: s.name }); }
+    for (const t of times) occ.push({ ...base, at: new Date(t).toISOString(), day: localDay(new Date(t)), kind: s.kind, id: s.id, name: s.name, state: 'scheduled', cron: s.cron, enabled: s.enabled });
+  }
+  occ.sort((a, b) => a.at.localeCompare(b.at));
+  const days: Record<string, Occurrence[]> = {};
+  const hours = new Array<number>(24).fill(0);
+  for (const o of occ) { (days[o.day] ??= []).push(o); hours[new Date(o.at).getHours()]++; }
+  const count = (st: OccurrenceState) => occ.filter((o) => o.state === st).length;
+  return { from: fromIso, to: toIso, days, hours, truncated, totals: { scheduled: count('scheduled'), success: count('success'), partial: count('partial'), failed: count('failed'), sources: sources.length } };
+}
+function mockAdvice(expression: string, exclude?: ScheduleExclude, pending: PendingSchedule[] = []): ScheduleAdvice {
+  preview(expression);
+  const from = Date.now(), to = from + 7 * 86_400_000;
+  const others = [
+    ...scheduleSources().filter((s) => s.enabled && !(exclude && exclude.kind === s.kind && exclude.id === s.id)).map((s) => ({ ...s, pending: false })),
+    ...pending.map((p) => ({ kind: 'task' as const, id: '', name: p.name, cron: p.cron, enabled: true, pending: true })),
+  ].map((o) => ({ ...o, times: new Set(fireTimes(o.cron, from, to)) }));
+  const mine = fireTimes(expression, from, to);
+  const conflicts: ScheduleConflict[] = others.flatMap((o) => {
+    const shared = mine.filter((t) => o.times.has(t));
+    return shared.length ? [{ kind: o.kind, id: o.id, name: o.name, cron: o.cron, at: new Date(shared[0]).toISOString(), sharedCount: shared.length, pending: o.pending }] : [];
+  }).sort((a, b) => a.at.localeCompare(b.at));
+  let suggestion: ScheduleAdvice['suggestion'] = null;
+  const parts = expression.trim().split(/\s+/);
+  if (conflicts.length && /^\d{1,2}$/.test(parts[0])) {
+    const busy = new Set(others.flatMap((o) => [...o.times]));
+    const cur = Number(parts[0]);
+    for (let d = 1; d < 60 && !suggestion; d++) {
+      for (const m of [(cur + d) % 60, (cur + 60 - d) % 60]) {
+        const cand = [String(m), ...parts.slice(1)].join(' ');
+        if (fireTimes(cand, from, to).every((t) => !busy.has(t))) { suggestion = { expression: cand, minute: m, movedBy: d }; break; }
+      }
+    }
+  }
+  return { conflicts, totalConflicts: conflicts.length, suggestion, totalScheduled: others.length };
+}
+
 export async function mockBackend<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   await new Promise((r) => setTimeout(r, 120));
   const id = args.id as string;
@@ -313,6 +406,21 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
       case 'list_backup_databases': return ['erp', 'financeiro', 'estoque', 'rh'];
       case 'test_upload_target': { const tg = args.target as { kind: string; host: string }; if (tg.kind !== 'smb' && !tg.host) throw { code: 'error.backupConnection', message: 'upload.authFailed' }; return { detail: '/volume1/backups', hostKey: tg.kind === 'sftp' ? 'SHA256:8diCqHalbGeoTKEe5LGvcB7b5X65KbEm1TKPsz5THa0' : null }; }
       case 'backup_tools': return { mysqldump: 'C:\\Program Files\\MariaDB 10.11\\bin\\mysqldump.exe', sqlpackage: null, sevenZip: 'C:\\Program Files\\7-Zip\\7z.exe' };
+      case 'get_calendar': return mockCalendar(args.from as string, args.to as string, !!args.includeDisabled);
+      case 'check_schedule_conflicts': return mockAdvice(args.expression as string, args.exclude as ScheduleExclude | undefined, (args.pending as PendingSchedule[] | undefined) ?? []);
+      case 'export_tasks': return { path: 'C:\\Users\\operador\\Documents\\kyrios-tarefas-20261215-1030.json', count: (args.ids as string[] | undefined)?.length ?? tasks.length };
+      case 'import_tasks': {
+        const t = { ...mk(crypto.randomUUID(), 'Relatório importado', '0 7 * * 1', 'C:\\Tools\\relatorio.exe', false) };
+        tasks.push(t);
+        return { format: 'electron', imported: [t.name], errors: [], nssm: [] };
+      }
+      case 'export_backup_profile': return { path: 'C:\\Users\\operador\\Documents\\kyrios-backup-ERP-producao.json', count: 1 };
+      case 'import_backup_profile': {
+        const b = { ...bk(crypto.randomUUID(), 'ERP (importado)', 'mysql', ['erp'], 'zip', '15 2 * * *', null, 1), enabled: false, hasPassword: false };
+        backups.push(b);
+        return { format: 'kyrios', id: b.id, name: b.name, targets: b.targets.length };
+      }
+      case 'export_history': return { path: `C:\\Users\\operador\\Documents\\kyrios-historico-20261215-1030.${args.format as string}`, count: history.length };
       case 'cron_preview': return preview(args.expression as string);
       default: throw { code: 'error.unknown', message: `comando desconhecido: ${cmd}` };
     }

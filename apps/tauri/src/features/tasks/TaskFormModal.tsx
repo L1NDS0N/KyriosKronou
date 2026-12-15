@@ -51,7 +51,7 @@ export function TaskFormModal({ task, onClose, onSaved }: { task?: Task; onClose
       <form onSubmit={submit}>
         {error && <Callout tone="red">{error}</Callout>}
         <Field label={t('tasks.name')}>{(id) => <Input id={id} value={form.name} onChange={(e) => set('name', e.target.value)} />}</Field>
-        <CronField value={form.cronExpression} onChange={(v) => set('cronExpression', v)} />
+        <CronField value={form.cronExpression} onChange={(v) => set('cronExpression', v)} exclude={task && { kind: 'task', id: task.id }} />
         <Field label={t('tasks.script')}>{(id) => <Input id={id} className="input mono" value={form.scriptPath} placeholder="C:\Scripts\backup.ps1" onChange={(e) => set('scriptPath', e.target.value)} />}</Field>
         <Field label={t('tasks.args')} hint={t('tasks.argsHint')}>
           {(id, d) => <Textarea id={id} aria-describedby={d} className="input mono" rows={2} value={form.arguments.join('\n')} onChange={(e) => set('arguments', e.target.value.split('\n'))} />}

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, EVENTS } from './api/client';
 import { useEvent } from './hooks/useEvent';
 import { ROUTES, type RouteId } from './app/routes';
+import { NavigationContext } from './app/navigation';
 import { AppShell } from './components/layout/AppShell';
 import { SchedulerPill } from './components/layout/SchedulerPill';
 import { UpdatePill } from './components/layout/UpdatePill';
@@ -33,6 +34,7 @@ export function App() {
     const h = window.setTimeout(() => void api.update.check().catch(() => undefined), UPDATE_CHECK_DELAY_MS);
     return () => window.clearTimeout(h);
   }, []);
+  const navigate = (id: string) => { if (ROUTES.some((r) => r.id === id)) setRoute(id as RouteId); };
   const current = ROUTES.find((r) => r.id === route) ?? ROUTES[0];
   const Page = current.component;
 
@@ -50,7 +52,7 @@ export function App() {
 
   return (
     <AppShell route={route} onNavigate={setRoute} title={t(current.label)} topbarRight={topbarRight}>
-      <Page />
+      <NavigationContext.Provider value={navigate}><Page /></NavigationContext.Provider>
     </AppShell>
   );
 }
