@@ -102,7 +102,7 @@ pub async fn legacy_report(state: State<'_, AppState>) -> Result<Option<kyrios_c
 // ---- Backups ----------------------------------------------------------------
 
 use kyrios_core::backup::repo::BackupRepo;
-use kyrios_core::backup::{self, BackupProfileInput, BackupProfileView, BackupRun, Engine, ToolPaths};
+use kyrios_core::backup::{self, BackupProfileInput, BackupProfileView, BackupRun, Engine};
 
 #[tauri::command]
 pub async fn list_backup_profiles(state: State<'_, AppState>) -> Result<Vec<BackupProfileView>> {
@@ -134,7 +134,8 @@ pub async fn run_backup_now(app: AppHandle, state: State<'_, AppState>, id: Stri
     let conn = state.db.conn();
     let profile = BackupRepo(conn).get(&id).await?;
     let hooks = WindowHooks(app.clone());
-    let run = scheduler::run_backup_and_record(conn, &profile, &ToolPaths::default(), &hooks).await?;
+    let tools = backup::tools::load(conn).await?.paths();
+    let run = scheduler::run_backup_and_record(conn, &profile, &tools, &hooks).await?;
     kyrios_core::scheduler::SchedulerHooks::on_backup_finished(&hooks, &run);
     Ok(run)
 }
@@ -210,14 +211,37 @@ pub struct BackupTools {
     seven_zip: Option<String>,
 }
 
+/// O caminho escolhido em Configurações vale antes da busca automática.
 #[tauri::command]
-pub fn backup_tools() -> BackupTools {
+pub async fn backup_tools(state: State<'_, AppState>) -> Result<BackupTools> {
+    let c = backup::tools::load(state.db.conn()).await?.paths();
     let s = |p: Option<std::path::PathBuf>| p.map(|p| p.display().to_string());
-    BackupTools {
-        mysqldump: s(backup::mysql::find_mysqldump(None)),
-        sqlpackage: s(backup::sqlserver::find_sqlpackage(None)),
-        seven_zip: s(backup::compress::find_7z(None)),
-    }
+    Ok(BackupTools {
+        mysqldump: s(backup::mysql::find_mysqldump(c.mysqldump.as_deref())),
+        sqlpackage: s(backup::sqlserver::find_sqlpackage(c.sqlpackage.as_deref())),
+        seven_zip: s(backup::compress::find_7z(c.seven_zip.as_deref())),
+    })
+}
+
+#[tauri::command]
+pub async fn backup_tool_config(state: State<'_, AppState>) -> Result<backup::tools::ToolConfig> {
+    backup::tools::load(state.db.conn()).await
+}
+
+#[tauri::command]
+pub async fn set_backup_tool_config(state: State<'_, AppState>, config: backup::tools::ToolConfig) -> Result<BackupTools> {
+    let saved = backup::tools::save(state.db.conn(), &config).await?;
+    tracing::info!(target: "audit", mysqldump = %saved.mysqldump, sqlpackage = %saved.sqlpackage, seven_zip = %saved.seven_zip, "caminhos das ferramentas de backup alterados");
+    backup_tools(state).await
+}
+
+/// Erro não tratado na janela vai para o log (o Electron fazia o mesmo pelo
+/// `renderer-error`): sem isso uma tela quebrada no cliente não deixa rastro.
+/// Tamanho limitado: a janela não enche o disco de log.
+#[tauri::command]
+pub fn log_renderer_error(message: String, stack: Option<String>, source: Option<String>) {
+    let cut = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+    tracing::error!(target: "renderer", source = %cut(source.as_deref().unwrap_or(""), 300), stack = %cut(stack.as_deref().unwrap_or(""), 4000), "erro na janela: {}", cut(&message, 1000));
 }
 
 #[derive(Serialize)]

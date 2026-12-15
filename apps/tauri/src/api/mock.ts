@@ -2,9 +2,10 @@
 // compilar Rust. Nunca é usado dentro do app Tauri.
 import type { LogEntry, NssmOp, NssmParams, NssmService } from './types';
 import type { DeviceView, FolderView, GithubActor, NetworkStatus, StFolder } from './types';
+import type { CompressionOutcome, FolderHooks, NetworkInstance } from './types';
 import type { SyncInput, SyncProfile, SyncRun } from './types';
 import type { RetentionInput, RetentionPolicy, RetentionProfile, RetentionRun } from './types';
-import type { BackupProfile, BackupProfileInput, BackupRun, CronPreview, HistoryEntry, ServiceStatus, Task, TaskInput } from './types';
+import type { BackupProfile, BackupProfileInput, BackupRun, CronPreview, HistoryEntry, ServiceStatus, Task, TaskInput, ToolConfig } from './types';
 
 const now = Date.now();
 const iso = (offsetMin: number) => new Date(now + offsetMin * 60_000).toISOString();
@@ -128,6 +129,7 @@ function fromInput(input: TaskInput, base?: Task): Task {
 }
 
 let updateState = { status: 'idle', current: '2.0.0', version: '', notes: '', percent: 0, reason: '' };
+let mockToolConfig: ToolConfig = { mysqldump: '', sqlpackage: '', sevenZip: '' };
 let windowPrefs = { closeToTray: true, autostart: false };
 
 // ─── Serviços NSSM (prévia) ───
@@ -177,6 +179,29 @@ let netDevices: DeviceView[] = [
 ];
 let netIgnores: Record<string, string[]> = { 'docs-fin': ['*.tmp'] };
 const netErr = (message: string) => ({ code: 'error.network', message });
+const LOCAL_PEER = 'CR3RMNA-6ZVB4MX-P2LKEGR-SQSM5ZM-BSTNPAA-2LQTNLV-WNDB7VO-OCBGRA4';
+let netInstances: NetworkInstance[] = [
+  { id: 'default', name: 'Local', home: 'C:\\ProgramData\\KyriosChronos\\syncthing', deviceId: ME, running: true, port: 8384, isDefault: true },
+  { id: 'hd-externo', name: 'HD Externo', home: 'C:\\ProgramData\\KyriosChronos\\syncthing-hd-externo', deviceId: LOCAL_PEER, running: false, port: null, isDefault: false },
+];
+let netHooks: Record<string, FolderHooks> = {
+  'docs-fin': { preTaskId: '', preBlocks: false, postTaskId: '', compression: { mode: 'none', level: 5, archivePath: '', extensions: [], excludes: [], minSizeBytes: 0 } },
+};
+const okOutcome = (o: Partial<CompressionOutcome>): CompressionOutcome => ({ ok: true, mode: 'archive', reason: null, detail: null, file: null, added: 0, updated: 0, removed: 0, bytesBefore: 0, bytesAfter: 0, failed: [], ...o });
+function mockSaveHooks(id: string, h: FolderHooks): FolderHooks {
+  const folder = netFolders.find((f) => f.folder.id === id);
+  if (!folder) throw netErr('network.folderNotFound');
+  for (const t of [h.preTaskId, h.postTaskId]) if (t && !tasks.some((x) => x.id === t)) throw netErr('network.hookTaskNotFound');
+  const c = h.compression;
+  if (c.mode === 'archive') {
+    if (!c.archivePath) throw netErr('network.compression.archivePathRequired');
+    const norm = (p: string) => p.replace(/[\\/]+$/, '').toLowerCase();
+    if (norm(c.archivePath).startsWith(norm(folder.folder.path) + '\\')) throw netErr('network.compression.archiveInsideFolder');
+  }
+  const saved = { ...h, preBlocks: h.preTaskId ? h.preBlocks : false };
+  netHooks = { ...netHooks, [id]: saved };
+  return saved;
+}
 
 export async function mockBackend<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   await new Promise((r) => setTimeout(r, 120));
@@ -232,6 +257,33 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
         netDevices = [...netDevices.filter((d) => d.device.deviceID !== dev), { device: { deviceID: dev, name: auth.name }, authorized: true, auth, connected: false, lastSeen: '', isSelf: false }];
         return auth;
       }
+      case 'network_install': net = { ...net, installed: true, reason: null }; return net;
+      case 'network_instances': return netInstances;
+      case 'network_create_instance': {
+        const name = (args.name as string).trim();
+        const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+        if (!slug) throw netErr('network.instanceNeedsName');
+        if (slug === 'default' || netInstances.some((i) => i.id === slug)) throw netErr('network.instanceExists');
+        const inst: NetworkInstance = { id: slug, name, home: `C:\\ProgramData\\KyriosChronos\\syncthing-${slug}`, deviceId: LOCAL_PEER, running: false, port: null, isDefault: false };
+        netInstances = [...netInstances, inst];
+        return inst;
+      }
+      case 'network_remove_instance':
+        if (id === 'default') throw netErr('network.cannotRemoveDefault');
+        netInstances = netInstances.filter((i) => i.id !== id); return undefined;
+      case 'network_start_instance': case 'network_stop_instance': {
+        const on = cmd === 'network_start_instance';
+        netInstances = netInstances.map((i) => (i.id === id ? { ...i, running: on, port: on ? 8385 : null } : i)); return false;
+      }
+      case 'network_folder_hooks': return netHooks;
+      case 'network_save_folder_hooks': return mockSaveHooks(id, args.hooks as FolderHooks);
+      case 'network_compress_folder': {
+        const c = netHooks[id]?.compression;
+        if (!c || c.mode === 'none') throw netErr('network.compression.off');
+        return okOutcome({ mode: c.mode, added: 12, removed: 1 });
+      }
+      case 'network_restore_folder': return okOutcome({ added: 12 });
+      case 'network_resume_folder': netFolders = netFolders.map((f) => (f.folder.id === id ? { ...f, folder: { ...f.folder, paused: false } } : f)); return undefined;
       case 'network_revoke': netDevices = netDevices.filter((d) => d.device.deviceID !== args.deviceId); return undefined;
       case 'list_tasks': return [...tasks].sort((a, b) => a.name.localeCompare(b.name));
       case 'create_task': { const t = fromInput(args.input as TaskInput); tasks.push(t); return t; }
@@ -312,6 +364,14 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
       case 'test_backup_connection': return 'MariaDB 10.11.6 (prévia)';
       case 'list_backup_databases': return ['erp', 'financeiro', 'estoque', 'rh'];
       case 'test_upload_target': { const tg = args.target as { kind: string; host: string }; if (tg.kind !== 'smb' && !tg.host) throw { code: 'error.backupConnection', message: 'upload.authFailed' }; return { detail: '/volume1/backups', hostKey: tg.kind === 'sftp' ? 'SHA256:8diCqHalbGeoTKEe5LGvcB7b5X65KbEm1TKPsz5THa0' : null }; }
+      case 'backup_tool_config': return { ...mockToolConfig };
+      case 'set_backup_tool_config': {
+        const c = (args as { config: ToolConfig }).config;
+        if (c.mysqldump && !/mysqldump(\.exe)?$/i.test(c.mysqldump)) throw { code: 'error.backupConnection', message: 'tool.pathInvalid|mysqldump' };
+        mockToolConfig = { ...c };
+        return { mysqldump: c.mysqldump || 'C:\\Program Files\\MariaDB 10.11\\bin\\mysqldump.exe', sqlpackage: c.sqlpackage || null, sevenZip: c.sevenZip || 'C:\\Program Files\\7-Zip\\7z.exe' };
+      }
+      case 'log_renderer_error': return undefined as T;
       case 'backup_tools': return { mysqldump: 'C:\\Program Files\\MariaDB 10.11\\bin\\mysqldump.exe', sqlpackage: null, sevenZip: 'C:\\Program Files\\7-Zip\\7z.exe' };
       case 'cron_preview': return preview(args.expression as string);
       default: throw { code: 'error.unknown', message: `comando desconhecido: ${cmd}` };

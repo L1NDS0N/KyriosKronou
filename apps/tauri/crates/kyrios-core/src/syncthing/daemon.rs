@@ -261,6 +261,21 @@ impl Daemon {
         s
     }
 
+    /// Esquece a detecção cacheada (depois de instalar pelo Chocolatey).
+    pub async fn forget_detection(&self) {
+        *self.detected.lock().await = None;
+    }
+
+    /// Gera o perfil se ainda não existir (instância nova precisa do device
+    /// ID antes de subir, para parear).
+    pub async fn ensure_generated(&self) -> Result<()> {
+        if is_generated(&self.home) {
+            return Ok(());
+        }
+        let inst = self.installed().await.ok_or_else(|| Error::Network("network.notInstalled".into()))?;
+        self.generate(&inst).await
+    }
+
     /// Cria config.xml/cert.pem no NOSSO home. Sem isso o Syncthing geraria
     /// um perfil no %LOCALAPPDATA% de quem chamou.
     async fn generate(&self, inst: &Installed) -> Result<()> {

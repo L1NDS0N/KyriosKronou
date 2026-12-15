@@ -20,6 +20,7 @@ tokio.workspace = true
 tracing.workspace = true
 libsql = { version = "0.10", default-features = false, features = ["core"] }
 base64 = "0.22"
+sha2 = "0.10"
 # SQL Server em Rust puro: senha não-ASCII chega intacta (o sqlcmd a passaria
 # pela code page ANSI, o mesmo bug do mysqldump com -p).
 tiberius = { version = "0.12", features = ["tds73"] }

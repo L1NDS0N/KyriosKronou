@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { FolderSync } from 'lucide-react';
 import { api } from '../../api/client';
-import type { DeviceView, FolderType, FolderView, StFolder, VersioningType } from '../../api/types';
+import type { DeviceView, FolderHooks, FolderType, FolderView, StFolder, Task, VersioningType } from '../../api/types';
 import { Button, Callout, Field, Input, Modal, Select, Textarea } from '../../components/ui';
 import { useI18n } from '../../i18n';
 import { errorText } from '../../lib/format';
 import { shortId } from './NetworkPage';
+import { emptyHooks, FolderHooksSection, outcomeText } from './FolderHooksSection';
 
 const TYPES: FolderType[] = ['sendreceive', 'sendonly', 'receiveonly', 'receiveencrypted'];
 const VERSIONING: VersioningType[] = ['', 'trashcan', 'simple', 'staggered'];
@@ -34,12 +35,17 @@ export function FolderModal({ view, selfId, devices, onClose, onSaved }: Props) 
   const [ignores, setIgnores] = useState<string | null>(view ? null : '');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [hooks, setHooks] = useState<FolderHooks>(emptyHooks);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [result, setResult] = useState<{ error: boolean; text: string } | null>(null);
   const set = (patch: Partial<StFolder>) => setF((x) => ({ ...x, ...patch }));
   const param = (k: string) => f.versioning.params[k] ?? '';
   const setParam = (k: string, v: string) => setF((x) => ({ ...x, versioning: { ...x.versioning, params: { ...x.versioning.params, [k]: v } } }));
 
   useEffect(() => {
     if (view) api.network.ignores(view.folder.id).then((l) => setIgnores(l.join('\n')), () => setIgnores(''));
+    api.tasks.list().then(setTasks, () => setTasks([]));
+    if (view) api.network.folderHooks().then((all) => { if (all[view.folder.id]) setHooks(all[view.folder.id]); }, () => undefined);
   }, [view]);
 
   const shared = new Set(f.devices.map((d) => d.deviceID));
@@ -51,9 +57,25 @@ export function FolderModal({ view, selfId, devices, onClose, onSaved }: Props) 
     setSaving(true);
     try {
       await api.network.saveFolder(f);
+      await api.network.saveFolderHooks(f.id, hooks);
       if (ignores !== null) await api.network.saveIgnores(f.id, ignores.split('\n').map((l) => l.trimEnd()).filter(Boolean));
       onSaved();
     } catch (e) { setError(errorText(t, e)); } finally { setSaving(false); }
+  };
+
+  // Compactar/restaurar usam a política GRAVADA: grava antes, para o manual
+  // e o automático nunca divergirem.
+  const runCompression = async (restore: boolean) => {
+    if (!view) return;
+    const name = f.label || f.id;
+    if (!window.confirm(restore ? t('network.confirmRestore') : t('network.confirmCompress', { name }))) return;
+    setResult(null);
+    setSaving(true);
+    try {
+      await api.network.saveFolderHooks(f.id, hooks);
+      const o = restore ? await api.network.restoreFolder(f.id) : await api.network.compressFolder(f.id);
+      setResult({ error: !o.ok, text: outcomeText(t, o, restore) });
+    } catch (e) { setResult({ error: true, text: errorText(t, e) }); } finally { setSaving(false); }
   };
 
   return (
@@ -89,6 +111,9 @@ export function FolderModal({ view, selfId, devices, onClose, onSaved }: Props) 
       {f.versioning.type === 'simple' && <Field label={t('network.keep')}>{(id) => <Input id={id} type="number" min={1} value={param('keep') || '5'} onChange={(e) => setParam('keep', e.target.value)} />}</Field>}
       {f.versioning.type === 'trashcan' && <Field label={t('network.cleanoutDays')}>{(id) => <Input id={id} type="number" min={1} value={param('cleanoutDays') || '30'} onChange={(e) => setParam('cleanoutDays', e.target.value)} />}</Field>}
       {f.versioning.type === 'staggered' && <Field label={t('network.maxAgeDays')}>{(id) => <Input id={id} type="number" min={1} value={Math.round(Number(param('maxAge') || 31_536_000) / 86400)} onChange={(e) => setParam('maxAge', String(Number(e.target.value) * 86400))} />}</Field>}
+
+      <FolderHooksSection hooks={hooks} tasks={tasks} onChange={setHooks} busy={saving} result={result}
+        onCompress={view ? () => void runCompression(false) : undefined} onRestore={view ? () => void runCompression(true) : undefined} />
 
       <div className="form-section-title">{t('network.folderTabIgnores')}</div>
       <Field label={t('network.ignorePatterns')}>{(id) => <Textarea id={id} rows={4} value={ignores ?? ''} disabled={ignores === null} onChange={(e) => setIgnores(e.target.value)} />}</Field>

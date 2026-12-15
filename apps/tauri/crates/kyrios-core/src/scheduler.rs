@@ -16,6 +16,7 @@ use crate::sync::run::SyncObserver;
 use crate::sync::{SyncProfile, SyncRepo, SyncRun};
 use crate::retention::repo::{self as retention_repo, RetentionProfile, RetentionRepo, RetentionRun};
 use crate::backup::{self, BackupObserver, BackupProfile, BackupRun, BackupStatus, DbResult, ToolPaths};
+
 use crate::cron::CronSchedule;
 use crate::executor::{self, RunObserver};
 use crate::lease::{Lease, Owner, Role, TICK_SECS};
@@ -181,11 +182,13 @@ pub struct Scheduler<H: SchedulerHooks + 'static> {
     owns: bool,
     /// Criado no primeiro tique (precisa do runtime para o despachante).
     watchers: Option<crate::sync::watch::Watchers>,
+    /// Última leitura de cada pasta da Rede (vira borda para pré/pós).
+    network_hooks: Arc<tokio::sync::Mutex<crate::syncthing::hooks::Bridge>>,
 }
 
 impl<H: SchedulerHooks + 'static> Scheduler<H> {
     pub fn new(conn: Connection, role: Role, hooks: Arc<H>) -> Self {
-        Self { conn, role, hooks, guard: Default::default(), owns: false, watchers: None }
+        Self { conn, role, hooks, guard: Default::default(), owns: false, watchers: None, network_hooks: Default::default() }
     }
 
     /// Um tique: renova o lease e, se for o dono, dispara o que venceu.
@@ -229,7 +232,8 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
             }
             let (conn, hooks, guard) = (self.conn.clone(), self.hooks.clone(), self.guard.clone());
             tokio::spawn(async move {
-                match run_backup_and_record(&conn, &profile, &ToolPaths::default(), hooks.as_ref()).await {
+                let tools = crate::backup::tools::load(&conn).await.unwrap_or_default().paths();
+                match run_backup_and_record(&conn, &profile, &tools, hooks.as_ref()).await {
                     Ok(run) => hooks.on_backup_finished(&run),
                     Err(e) => tracing::error!("falha ao registrar backup {}: {e}", profile.name),
                 }
@@ -271,7 +275,49 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
                 guard.lock().unwrap().finish(&key);
             });
         }
+        self.spawn_network_hooks().await?;
         Ok(true)
+    }
+
+    /// Tarefa antes/depois do sincronismo das pastas da Rede e compactação.
+    /// Fora do caminho do tique: a leitura do progresso vai ao daemon e não
+    /// pode atrasar o que agenda. Sem pasta configurada nem procura o daemon.
+    async fn spawn_network_hooks(&self) -> Result<()> {
+        use crate::syncthing::{compress::Compressor, daemon::Daemon, hooks::HooksRepo};
+        if HooksRepo(&self.conn).all().await?.is_empty() {
+            return Ok(());
+        }
+        let key = "network:hooks".to_string();
+        if !self.guard.lock().unwrap().try_start_now(&key) {
+            return Ok(());
+        }
+        let (conn, hooks, guard, bridge) = (self.conn.clone(), self.hooks.clone(), self.guard.clone(), self.network_hooks.clone());
+        tokio::spawn(async move {
+            if let Some((client, _)) = Daemon::new(crate::syncthing::home()).find_running().await {
+                let run = |task: Task| {
+                    let (conn, hooks) = (conn.clone(), hooks.clone());
+                    async move {
+                        match run_and_record(&conn, &task, hooks.as_ref()).await {
+                            Ok(entry) => {
+                                hooks.on_finished(&entry);
+                                run_task_syncs(&conn, &entry, hooks.as_ref()).await;
+                                entry.status == crate::model::RunStatus::Success
+                            }
+                            Err(e) => {
+                                tracing::error!("falha ao registrar {}: {e}", task.name);
+                                false
+                            }
+                        }
+                    }
+                };
+                let compressor = Compressor::configured(&conn).await;
+                if let Err(e) = bridge.lock().await.check(&conn, &client, &compressor, run).await {
+                    tracing::warn!("verificação do sincronismo da rede falhou: {e}");
+                }
+            }
+            guard.lock().unwrap().finish(&key);
+        });
+        Ok(())
     }
 
     /// Despachante do vigia: dispara o sincronismo com gatilho `watch` se o

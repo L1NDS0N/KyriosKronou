@@ -9,6 +9,7 @@
 //!   kyrios-chronos-service start|stop|status
 //!   kyrios-chronos-service console     mesmo motor em primeiro plano (Ctrl+C para)
 //!   kyrios-chronos-service run         ponto de entrada do SCM (não chame à mão)
+//!   kyrios-chronos-service syncthing-install   Syncthing pelo Chocolatey (admin)
 
 use tracing_subscriber::prelude::*;
 use std::sync::Arc;
@@ -151,6 +152,26 @@ fn main() {
         "nssm" => {
             init_file_log();
             nssm_op(std::env::args().nth(2).unwrap_or_default())
+        }
+        // Instala o Syncthing pelo Chocolatey, elevado pela janela (UAC). Não
+        // recebe argumento nenhum: versão e script são resolvidos aqui.
+        "syncthing-install" => {
+            init_file_log();
+            let who = std::env::var("USERNAME").unwrap_or_default();
+            let r = runtime().block_on(kyrios_core::syncthing::installer::install());
+            // A janela só vê o código de saída; o motivo (hash divergente,
+            // rede...) vai num arquivo que ela lê depois do UAC.
+            kyrios_core::syncthing::installer::write_result(&r);
+            match r {
+                Ok(r) => {
+                    tracing::info!(target: "audit", actor = %who, version = %r.version, chocolatey = r.bootstrapped_chocolatey, "Syncthing instalado pelo Chocolatey");
+                    Ok(())
+                }
+                Err(e) => {
+                    tracing::warn!(target: "audit", actor = %who, error = %e, "instalação do Syncthing falhou");
+                    Err(e.into())
+                }
+            }
         }
         "status" => {
             println!("{:?}", kyrios_service::status());

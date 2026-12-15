@@ -190,7 +190,7 @@ pub fn overview(status: &Value, conns: &Value, version: &Value, db: &[Value], ra
 
 /// Normalização léxica: `..` sobe, `.` some. Sem isso
 /// `C:\ProgramData\KyriosChronos\..\KyriosChronos` passaria pela checagem.
-fn lexical(p: &Path) -> PathBuf {
+pub(crate) fn lexical(p: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in p.components() {
         match c {

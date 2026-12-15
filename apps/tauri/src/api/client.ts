@@ -9,9 +9,10 @@ import type { TrayLabels, WindowPrefs } from './types';
 import type { NssmOp, NssmService, NssmStatus } from './types';
 import type { ExportFormat, LogEntry, LogKind } from './types';
 import type { DeviceAuth, DeviceFlow, DeviceView, FolderView, GithubActor, LoginPoll, NetworkOverview, NetworkStatus, StFolder } from './types';
+import type { CompressionOutcome, FolderHooks, NetworkInstance } from './types';
 import type { SyncDestination, SyncInput, SyncPreview, SyncProfile, SyncRun } from './types';
 import type { RetentionAnalysis, RetentionInput, RetentionPlan, RetentionPolicy, RetentionProfile, RetentionRun } from './types';
-import type { BackupProfile, BackupProfileInput, BackupRun, BackupTools, ConnectionInput, TargetInput, TargetTest, CronPreview, DashboardStats, HistoryEntry, ImportReport, SchedulerStatus, ServiceAction, ServiceStatus, Task, TaskInput } from './types';
+import type { BackupProfile, BackupProfileInput, BackupRun, BackupTools, ConnectionInput, TargetInput, TargetTest, CronPreview, DashboardStats, HistoryEntry, ImportReport, SchedulerStatus, ServiceAction, ServiceStatus, Task, TaskInput, ToolConfig } from './types';
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -68,6 +69,7 @@ export const api = {
     read: (kind: LogKind, days?: number, limit?: number) => call<LogEntry[]>('read_logs', { kind, days, limit }),
     /** Devolve o caminho do arquivo gerado. */
     export: (kind: LogKind, format: ExportFormat, days?: number) => call<string>('export_logs', { kind, format, days }),
+    rendererError: (message: string, stack?: string, source?: string) => call<void>('log_renderer_error', { message, stack, source }),
   },
   network: {
     status: () => call<NetworkStatus>('network_status'),
@@ -89,6 +91,19 @@ export const api = {
     /** Sem githubId: o backend vincula à conta da sessão. */
     authorize: (deviceId: string, name: string) => call<DeviceAuth>('network_authorize', { deviceId, name }),
     revoke: (deviceId: string) => call<void>('network_revoke', { deviceId }),
+    /** Pede elevação (UAC) no Windows; devolve o status depois de instalar. */
+    install: () => call<NetworkStatus>('network_install'),
+    instances: () => call<NetworkInstance[]>('network_instances'),
+    createInstance: (name: string) => call<NetworkInstance>('network_create_instance', { name }),
+    removeInstance: (id: string) => call<void>('network_remove_instance', { id }),
+    startInstance: (id: string) => call<boolean>('network_start_instance', { id }),
+    stopInstance: (id: string) => call<boolean>('network_stop_instance', { id }),
+    folderHooks: () => call<Record<string, FolderHooks>>('network_folder_hooks'),
+    saveFolderHooks: (id: string, hooks: FolderHooks) => call<FolderHooks>('network_save_folder_hooks', { id, hooks }),
+    /** Usa a política gravada: salve antes. */
+    compressFolder: (id: string) => call<CompressionOutcome>('network_compress_folder', { id }),
+    restoreFolder: (id: string) => call<CompressionOutcome>('network_restore_folder', { id }),
+    resumeFolder: (id: string) => call<void>('network_resume_folder', { id }),
   },
   sync: {
     list: () => call<SyncProfile[]>('list_sync_profiles'),
@@ -123,6 +138,8 @@ export const api = {
     testConnection: (conn: ConnectionInput) => call<string>('test_backup_connection', { conn }),
     listDatabases: (conn: ConnectionInput) => call<string[]>('list_backup_databases', { conn }),
     tools: () => call<BackupTools>('backup_tools'),
+    toolConfig: () => call<ToolConfig>('backup_tool_config'),
+    setToolConfig: (config: ToolConfig) => call<BackupTools>('set_backup_tool_config', { config }),
     testTarget: (target: TargetInput, profileId?: string) => call<TargetTest>('test_upload_target', { target, profileId }),
   },
   cron: {

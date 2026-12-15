@@ -236,6 +236,8 @@ export interface BackupRun {
 }
 
 export interface BackupTools { mysqldump: string | null; sqlpackage: string | null; sevenZip: string | null }
+/** Caminho escolhido pelo usuário; vazio = busca automática. */
+export interface ToolConfig { mysqldump: string; sqlpackage: string; sevenZip: string }
 export interface BackupStepEvent { profileId: string; database: string }
 
 // ---- Retenção ----
@@ -442,6 +444,17 @@ export interface DeviceAuth { deviceID: string; githubId: number; githubLogin: s
 export interface DeviceView {
   device: { deviceID: string; name?: string; [k: string]: unknown };
   authorized: boolean; auth: DeviceAuth | null; connected: boolean; lastSeen: string; isSelf: boolean;
+}
+/** Instância do Syncthing; a principal (`isDefault`) é a dos botões do daemon. */
+export interface NetworkInstance { id: string; name: string; home: string; deviceId: string; running: boolean; port: number | null; isDefault: boolean }
+export type CompressionMode = 'none' | 'perFile' | 'archive';
+export interface CompressionPolicy { mode: CompressionMode; level: number; archivePath: string; extensions: string[]; excludes: string[]; minSizeBytes: number }
+export interface FolderHooks { preTaskId: string; preBlocks: boolean; postTaskId: string; compression: CompressionPolicy }
+export interface CompressionOutcome {
+  ok: boolean; mode: CompressionMode | null;
+  /** Código i18n (`network.compression.*`) quando falhou. */
+  reason: string | null; detail: string | null; file: string | null;
+  added: number; updated: number; removed: number; bytesBefore: number; bytesAfter: number; failed: string[];
 }
 export interface GithubActor { githubId: number; githubLogin: string; githubName: string; githubAvatar: string }
 export interface DeviceFlow { deviceCode: string; userCode: string; verificationUri: string; expiresIn: number; interval: number }

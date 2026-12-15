@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Activity, UserCheck, ArrowDownToLine, ArrowUpFromLine, Clock, Compass, Database, FolderSync, HardDrive, LogOut, MonitorSmartphone, Pencil, Play, Plus, Radio, RefreshCw, ShieldCheck, Square, Trash2, Unplug } from 'lucide-react';
+import { Activity, Download, HardDriveDownload, UserCheck, ArrowDownToLine, ArrowUpFromLine, Clock, Compass, Database, FolderSync, HardDrive, LogOut, MonitorSmartphone, Pencil, Play, Plus, Radio, RefreshCw, ShieldCheck, Square, Trash2, Unplug } from 'lucide-react';
 import { api } from '../../api/client';
-import type { DeviceFlow, DeviceView, FolderView, NetworkOverview } from '../../api/types';
+import type { DeviceFlow, DeviceView, FolderView, NetworkInstance, NetworkOverview } from '../../api/types';
 import { Badge, Button, Callout, Card, DataTable, EmptyState, Field, Input, Modal, StatCard, StatsGrid, type Column } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
 import { useI18n } from '../../i18n';
@@ -34,6 +34,8 @@ export function NetworkPage() {
   const [loginMsg, setLoginMsg] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ folder?: FolderView } | null>(null);
   const [newDevice, setNewDevice] = useState({ id: '', name: '' });
+  const instances = useAsync(() => api.network.instances(), [running]);
+  const [newInstance, setNewInstance] = useState('');
 
   useEffect(() => {
     if (!running) { setOverview(null); return; }
@@ -73,7 +75,7 @@ export function NetworkPage() {
     setBusy(true);
     try { await fn(); } catch (e) { setError(errorText(t, e)); } finally {
       setBusy(false);
-      void status.reload(); void devices.reload(); void folders.reload();
+      void status.reload(); void devices.reload(); void folders.reload(); void instances.reload();
     }
   };
 
@@ -110,11 +112,12 @@ export function NetworkPage() {
     { key: 'path', header: t('network.colPath'), render: (f) => <code>{f.folder.path}</code> },
     { key: 'type', header: t('network.colType'), width: '150px', render: (f) => t(`network.folderTypes.${f.folder.type}`) },
     { key: 'devs', header: t('network.colDevices'), width: '90px', render: (f) => f.folder.devices.filter((d) => d.deviceID !== st?.deviceId).length },
-    { key: 'state', header: t('network.colState'), width: '130px', render: (f) => f.completion === null ? f.state : `${Math.floor(f.completion)}%` },
+    { key: 'state', header: t('network.colState'), width: '130px', render: (f) => f.folder.paused === true ? <Badge tone="amber">{t('network.paused')}</Badge> : f.completion === null ? f.state : `${Math.floor(f.completion)}%` },
     {
-      key: 'act', header: '', width: '150px',
+      key: 'act', header: '', width: '190px',
       render: (f) => (
         <div className="list-item-actions">
+          {f.folder.paused === true && <Button size="sm" icon={Play} aria-label={t('network.resume')} title={t('network.resume')} onClick={() => void act(() => api.network.resumeFolder(f.folder.id))} />}
           <Button size="sm" icon={RefreshCw} aria-label={t('network.rescan')} title={t('network.rescan')} onClick={() => void act(() => api.network.rescan(f.folder.id))} />
           <Button size="sm" icon={Pencil} aria-label={t('common.edit')} title={t('common.edit')} onClick={() => setEditing({ folder: f })} />
           <Button size="sm" variant="danger" icon={Trash2} aria-label={t('common.delete')} title={t('common.delete')} onClick={() => { if (window.confirm(t('network.confirmDeleteFolder', { name: f.folder.label || f.folder.id }))) void act(() => api.network.deleteFolder(f.folder.id)); }} />
@@ -122,6 +125,25 @@ export function NetworkPage() {
       ),
     },
   ];
+
+  const instanceCols: Column<NetworkInstance>[] = [
+    { key: 'name', header: t('network.colName'), render: (i) => i.name },
+    { key: 'id', header: t('network.colDeviceId'), render: (i) => i.deviceId ? <code title={i.deviceId}>{shortId(i.deviceId)}</code> : '—' },
+    { key: 'state', header: t('network.colState'), width: '150px', render: (i) => <Badge tone={i.running ? 'green' : undefined}>{i.running ? t('network.running') : t('network.stopped')}</Badge> },
+    { key: 'home', header: t('network.home'), render: (i) => <code>{i.home}</code> },
+    {
+      key: 'act', header: '', width: '150px',
+      render: (i) => (
+        <div className="list-item-actions">
+          {i.running
+            ? <Button size="sm" icon={Square} aria-label={t('network.instanceStop')} title={t('network.instanceStop')} disabled={busy} onClick={() => void act(() => api.network.stopInstance(i.id))} />
+            : <Button size="sm" icon={Play} aria-label={t('network.instanceStart')} title={t('network.instanceStart')} disabled={busy} onClick={() => void act(() => api.network.startInstance(i.id))} />}
+          <Button size="sm" variant="danger" icon={Trash2} aria-label={t('common.delete')} title={t('common.delete')} disabled={busy} onClick={() => { if (window.confirm(t('network.confirmRemoveInstance', { name: i.name }))) void act(() => api.network.removeInstance(i.id)); }} />
+        </div>
+      ),
+    },
+  ];
+  const extraInstances = (instances.data ?? []).filter((i) => !i.isDefault);
 
   const unauthorizedFolders = (folders.data ?? []).filter((f) => !f.authorized).length;
 
@@ -133,7 +155,13 @@ export function NetworkPage() {
         ? <Button icon={Square} disabled={busy} onClick={() => void act(() => api.network.stop())}>{t('network.stop')}</Button>
         : <Button variant="primary" icon={Play} disabled={busy} onClick={() => void act(() => api.network.start())}>{busy ? t('network.starting') : t('network.start')}</Button>)}>
         {st && !st.installed && (
-          <EmptyState icon={Unplug} title={t('network.installTitle')} text={t('network.installDesc')} />
+          <>
+            <EmptyState icon={Unplug} title={t('network.installTitle')} text={t('network.installDesc')} />
+            <div className="list-item-actions">
+              <Button variant="primary" icon={Download} disabled={busy} onClick={() => { if (window.confirm(t('network.confirmInstall'))) void act(() => api.network.install()); }}>{busy ? t('network.installing') : t('network.install')}</Button>
+            </div>
+            <p className="field-hint">{t('network.installUac')}</p>
+          </>
         )}
         {st?.installed && (
           <div className="list-item-meta">
@@ -174,6 +202,17 @@ export function NetworkPage() {
           <Button type="submit" variant="primary" icon={Plus} disabled={!actor || busy || !newDevice.id.trim()} title={actor ? undefined : t('network.loginRequired')}>{t('network.addDevice')}</Button>
         </form>
       </Card>
+
+      {st?.installed && (
+        <Card title={t('network.instances')} icon={HardDriveDownload} flush>
+          <p className="field-hint">{t('network.instancesDesc')}</p>
+          <DataTable columns={instanceCols} rows={extraInstances} rowKey={(i) => i.id} empty={<EmptyState icon={HardDriveDownload} title={t('network.noInstances')} />} />
+          <form className="inline-form" onSubmit={(e) => { e.preventDefault(); void act(async () => { await api.network.createInstance(newInstance); setNewInstance(''); }); }}>
+            <Field label={t('network.instanceName')}>{(id) => <Input id={id} value={newInstance} placeholder="HD Externo" onChange={(e) => setNewInstance(e.target.value)} />}</Field>
+            <Button type="submit" icon={Plus} disabled={busy || !newInstance.trim()}>{t('network.newInstance')}</Button>
+          </form>
+        </Card>
+      )}
 
       {running && (
         <Card title={t('network.folders')} icon={FolderSync} flush actions={<Button variant="primary" icon={Plus} onClick={() => setEditing({})}>{t('network.newFolder')}</Button>}>
