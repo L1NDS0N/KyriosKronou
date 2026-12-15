@@ -105,6 +105,9 @@ jobs:
       - run: node scripts/build-sidecar.mjs
       - run: cargo test --workspace
 
+      # Painel web servido pelo kyrios-web a partir de <exe>\web.
+      - run: npm run build:web
+
       - name: Instalador NSIS com artefatos do updater
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -114,7 +117,7 @@ jobs:
         run: |
           # Config em arquivo: JSON na linha de comando passa pelo cmd.exe do
           # npx e perde as aspas.
-          @{ version = $env:VERSION; bundle = @{ createUpdaterArtifacts = $true } } | ConvertTo-Json -Compress | Set-Content -Encoding utf8NoBOM release.conf.json
+          @{ version = $env:VERSION; bundle = @{ createUpdaterArtifacts = $true; resources = @{ '../dist-web/' = 'web/' } } } | ConvertTo-Json -Compress | Set-Content -Encoding utf8NoBOM release.conf.json
           npx tauri build --config release.conf.json
           if ($LASTEXITCODE -ne 0) { throw "tauri build falhou ($LASTEXITCODE)" }
 

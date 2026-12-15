@@ -494,7 +494,7 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Atualização automática (cliente, guardas, `latest.json`, workflow manual `tauri-release.yml`) — falta a chave de assinatura
 - [x] Painel web: rotas com escopo/CSRF/auditoria, login Device Flow, allowlist por id, monitor de recursos, tela Acesso web, frontend React (`build:web`)
 - [x] Painel web: execuções ao vivo, calendário, conflito de agenda, estatísticas de backup e Rede fase 2 (filtrados pelo tipo); o que é da máquina oculto na web
-- [ ] Painel web: validar num Windows real (serviço em sessão 0, métricas) e incluir `dist-web` no release
+- [ ] Painel web: validar num Windows real (serviço em sessão 0, métricas); `dist-web` já entra no `tauri-release.yml`
 - [x] Substituir o Electron no instalador e importar tarefas/histórico (JSON → libSQL)
 - [x] Importar perfis e histórico de backup
 - [x] Importar perfis e histórico de retenção
