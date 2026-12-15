@@ -147,6 +147,8 @@ pub async fn import_once(conn: &Connection, config_dir: &Path) -> Result<Option<
     // Marcador próprio: a tabela chegou depois, e bancos que já importaram o
     // resto também precisam trazer os dispositivos autorizados.
     import_network_devices(conn, config_dir).await?;
+    import_network_instances(conn, config_dir).await?;
+    import_backup_tools(conn, config_dir).await?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).await?;
     {
         let mut rows = tx.query("SELECT 1 FROM app_meta WHERE key = ?1", params![MARKER]).await?;
@@ -1056,6 +1058,119 @@ pub async fn import_network_devices(conn: &Connection, config_dir: &Path) -> Res
     tx.execute("INSERT INTO app_meta (key, value) VALUES (?1, ?2)", params![DEVICES_MARKER, n.to_string()]).await?;
     tx.commit().await?;
     Ok(n)
+}
+
+const INSTANCES_MARKER: &str = "legacy_syncthing_instances";
+
+/// Instâncias extras do Electron (`SyncNetworkInstances`). O home é o mesmo
+/// (`syncthing-<slug>` na pasta de dados), então o certificado — o device ID
+/// já pareado — continua valendo. Tarefa pré/pós e compactação não são
+/// importadas: o Electron as mandava dentro do objeto da pasta para o
+/// Syncthing, que descarta campo desconhecido, então nunca ficaram gravadas.
+pub async fn import_network_instances(conn: &Connection, config_dir: &Path) -> Result<u32> {
+    use crate::syncthing::instances::{home_for, slugify, Instance, InstanceRepo, DEFAULT_ID};
+    {
+        let mut rows = conn.query("SELECT 1 FROM app_meta WHERE key = ?1", params![INSTANCES_MARKER]).await?;
+        if rows.next().await?.is_some() {
+            return Ok(0);
+        }
+    }
+    let settings: serde_json::Value = std::fs::read_to_string(config_dir.join("profiles").join("default.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
+        .unwrap_or_default();
+    let list = settings.get("SyncNetworkInstances").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let repo = InstanceRepo(conn);
+    let mut n = 0u32;
+    for v in list {
+        let id = slugify(v.get("Id").and_then(serde_json::Value::as_str).unwrap_or_default());
+        if id.is_empty() || id == DEFAULT_ID {
+            continue;
+        }
+        let name = v.get("Name").and_then(serde_json::Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or(&id).trim().to_string();
+        if repo.insert_raw(Instance { home: home_for(&id), id, name }).await? {
+            n += 1;
+        }
+    }
+    // INSERT OR IGNORE: GUI e serviço abrindo juntos gravam o marcador uma vez;
+    // a lista já é idempotente pelo id.
+    conn.execute("INSERT OR IGNORE INTO app_meta (key, value) VALUES (?1, ?2)", params![INSTANCES_MARKER, n.to_string()]).await?;
+    Ok(n)
+}
+
+const TOOLS_MARKER: &str = "legacy_backup_tools";
+
+/// `MysqldumpPath` e `7zPath` do Electron. Cada caminho passa pela mesma
+/// conferência da tela (nome de executável conhecido, arquivo existente); o
+/// que não passa fica vazio e cai na busca automática, em vez de travar a
+/// importação inteira por um caminho que não existe mais.
+pub async fn import_backup_tools(conn: &Connection, config_dir: &Path) -> Result<bool> {
+    use crate::backup::tools::{self, ToolConfig};
+    {
+        let mut rows = conn.query("SELECT 1 FROM app_meta WHERE key = ?1", params![TOOLS_MARKER]).await?;
+        if rows.next().await?.is_some() {
+            return Ok(false);
+        }
+    }
+    let settings: serde_json::Value = std::fs::read_to_string(config_dir.join("profiles").join("default.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
+        .unwrap_or_default();
+    let get = |k: &str| settings.get(k).and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
+    let keep = |c: ToolConfig| tools::validate(&c).ok();
+    let cfg = ToolConfig {
+        mysqldump: keep(ToolConfig { mysqldump: get("MysqldumpPath"), ..Default::default() }).map(|c| c.mysqldump).unwrap_or_default(),
+        sqlpackage: String::new(),
+        seven_zip: keep(ToolConfig { seven_zip: get("7zPath"), ..Default::default() }).map(|c| c.seven_zip).unwrap_or_default(),
+    };
+    let changed = cfg != ToolConfig::default() && tools::load(conn).await? == ToolConfig::default();
+    if changed {
+        tools::save(conn, &cfg).await?;
+    }
+    conn.execute("INSERT OR IGNORE INTO app_meta (key, value) VALUES (?1, '1')", params![TOOLS_MARKER]).await?;
+    Ok(changed)
+}
+
+#[cfg(test)]
+mod instance_tests {
+    use super::*;
+    use crate::db::{Db, DbConfig};
+
+    #[tokio::test]
+    async fn importa_instancias_extras_uma_vez() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("profiles")).unwrap();
+        let json = serde_json::json!({"SyncNetworkInstances": [
+            {"Id": "default", "Name": "Local", "Home": "C:\\x"},
+            {"Id": "HD Externo", "Name": "HD Externo", "Home": "C:\\Windows"},
+            {"Id": "!!"}
+        ]});
+        std::fs::write(dir.path().join("profiles/default.json"), json.to_string()).unwrap();
+        let db = Db::open(&DbConfig::Memory).await.unwrap();
+        assert_eq!(import_network_instances(db.conn(), dir.path()).await.unwrap(), 1);
+        assert_eq!(import_network_instances(db.conn(), dir.path()).await.unwrap(), 0, "roda uma vez só");
+        let list = crate::syncthing::instances::InstanceRepo(db.conn()).list().await.unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[1].id, "hd-externo");
+        assert!(list[1].home.ends_with("syncthing-hd-externo"), "home vem do id, não do JSON");
+    }
+
+    #[tokio::test]
+    async fn importa_caminho_valido_e_descarta_o_resto() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("profiles")).unwrap();
+        let name = if cfg!(windows) { "7z.exe" } else { "7z" };
+        let seven = dir.path().join(name);
+        std::fs::write(&seven, b"").unwrap();
+        let json = serde_json::json!({"MysqldumpPath": "C:\\nao\\existe\\calc.exe", "7zPath": seven.display().to_string()});
+        std::fs::write(dir.path().join("profiles/default.json"), json.to_string()).unwrap();
+        let db = Db::open(&DbConfig::Memory).await.unwrap();
+        assert!(import_backup_tools(db.conn(), dir.path()).await.unwrap());
+        assert!(!import_backup_tools(db.conn(), dir.path()).await.unwrap(), "roda uma vez só");
+        let c = crate::backup::tools::load(db.conn()).await.unwrap();
+        assert_eq!(c.mysqldump, "", "executável fora da lista não entra");
+        assert_eq!(c.seven_zip, seven.display().to_string());
+    }
 }
 
 #[cfg(test)]

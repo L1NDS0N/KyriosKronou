@@ -20,6 +20,7 @@ pub mod repo;
 pub mod upload;
 pub mod runner;
 pub mod sqlserver;
+pub mod tools;
 
 use chrono::{DateTime, Local, Utc};
 use serde::{Deserialize, Serialize};

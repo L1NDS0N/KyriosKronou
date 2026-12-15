@@ -99,11 +99,13 @@ Decisão: **o instalador novo sobrescreve a instalação antiga.** Como
 | Perfis e histórico de retenção são importados (política PascalCase → camelCase); política ou cron recusados entram desativados, nunca com outra interpretação | `legacy.rs` |
 | Perfis e histórico de sincronismo são importados com senha cifrada; configuração recusada (pasta inexistente, destino dentro da origem…) entra desativada; FTP continua sem TLS como era | `legacy.rs` |
 | Dispositivos autorizados na Rede (`SyncNetworkDevices`) são importados; entrada sem id numérico do GitHub não era autorizada lá e não entra aqui | `legacy.rs` |
+| Instâncias extras da Rede (`SyncNetworkInstances`) são importadas com o home derivado do id (o mesmo do Electron, então o device ID continua). Tarefa pré/pós e compactação **não**: o Electron as mandava ao Syncthing dentro da pasta e ele as descartava | `legacy.rs` |
+| Caminhos do mysqldump e do 7-Zip (`MysqldumpPath`, `7zPath`) entram se passarem na mesma conferência da tela; senão, busca automática | `legacy.rs` |
 
 Versão `2.0.0`: substitui o 1.x; um número menor apareceria como downgrade.
 
-> ⚠️ A Rede ainda não tem instâncias extras, tarefa pós-sincronismo, compressão de pasta nem
-> instalação do Syncthing pelo Chocolatey (veja "Rede"). Quem depende disso deveria esperar.
+> ⚠️ Instâncias extras, pré/pós e compactação da Rede e a instalação pelo Chocolatey ainda não
+> foram medidas num Windows real (veja "Rede").
 
 ## Backups
 
@@ -128,6 +130,9 @@ Diferenças deliberadas em relação ao `backupManager.js`:
   - Arquivo remoto enviado como `.part`, tamanho conferido e só então renomeado.
   - Upload falho com dump bom = execução **parcial**. Sem "manter cópia local", o arquivo
     local só é apagado se **todos** os envios deram certo (o Electron apagava mesmo com falha).
+- Caminho do mysqldump/SqlPackage/7-Zip em Configurações (`backup/tools.rs`, vale também para o
+  serviço): só caminho absoluto de um executável com nome conhecido e que exista — o serviço
+  roda o caminho como LocalSystem.
 - Limitação conhecida: o SqlPackage (`.bacpac`) só aceita a senha por `/SourcePassword` na
   linha de comando.
 
@@ -211,7 +216,9 @@ confirmação, baixa com progresso e roda o NSIS em modo passivo.
 3. No build de release: `KYRIOS_UPDATER_PUBKEY` no ambiente,
    `npx tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'`, depois
    `node scripts/updater-manifest.mjs <versão> <setup.exe> latest.json` e anexar o `.exe` e o
-   `latest.json` à release `v<versão>`. (O release.yml ainda publica só o Electron.)
+   `latest.json` à release `v<versão>`. Isso é o que faz o workflow manual
+   `.github/workflows/tauri-release.yml` (`workflow_dispatch`: versão, tag, rascunho/pré-release
+   ligados por padrão); o `release.yml` continua publicando só o Electron.
 
 Testado: os dois modos de build abrem no app real (com e sem chave); guardas, contador de
 execuções e o `latest.json`. Não testado: o ciclo baixar → verificar → instalar num Windows.
@@ -258,8 +265,23 @@ a política de autorização de dispositivos do Kyrios.
 Teste contra um daemon real: `KYRIOS_TEST_SYNCTHING=/usr/bin/syncthing cargo test -p kyrios-core --test syncthing_real`
 (validado com o 1.27; a v2 só pelos argumentos medidos no Electron).
 
-Fica para a fase 2: instâncias extras (cópia local), tarefa antes/depois do sincronismo da
-pasta, compressão 7z da pasta e instalação do Syncthing pelo Chocolatey com hash fixo.
+Fase 2:
+
+- **Instâncias extras** (`instances.rs`, cópia local): home `syncthing-<slug>` na pasta de
+  dados, daemon próprio em outra porta da faixa; remover não apaga o home. O device ID é
+  calculado do `cert.pem` (o Electron lia o primeiro `<device>` do config.xml).
+  Limite: a porta de sincronismo 22000 e a descoberta local são as do padrão do Syncthing.
+- **Pré/pós e compactação por pasta** (`hooks.rs`, `compress.rs`, no banco — não no
+  Syncthing): o agendador dono do lease acompanha `/rest/db/completion`; pré na borda de
+  "há o que receber" (falhou e "bloquear" ligado → pasta pausada, retomável na tela), pós na
+  volta a 100 %. Compactação 7z (por arquivo ou num container fora da pasta, com manifesto)
+  só com a pasta completa, no máximo a cada 5 min e com trava por pasta; restaurar extrai
+  de volta. Argumentos em lista, com `--` antes dos nomes.
+- **Instalar pelo Chocolatey** (`installer.rs`): elevação pelo UAC chamando o serviço com o
+  subcomando fixo `syncthing-install` (nenhum texto do usuário); o script do Chocolatey é
+  baixado só por HTTPS, sem redirecionamento, e conferido contra SHA-256 fixo
+  (`KYRIOS_CHOCO_SCRIPT_SHA256` para atualizar); versão do Syncthing fixada com
+  `--version`. O resultado volta por `syncthing-install.json` na pasta de dados.
 
 ## Painel web
 
@@ -382,11 +404,12 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Sincronismo: local, rede, FTP/FTPS, SFTP; incremental/completo, espelho, exclusões, limpeza do destino, agenda e gatilho por tarefa, simulação
 - [x] Sincronismo: vigiar a pasta
 - [x] Rede (Syncthing): daemon, métricas, pastas (tipo, avançado, versionamento, filtros), dispositivos com autorização GitHub
-- [ ] Rede: instâncias, pré/pós-sincronismo, compressão, instalação pelo Chocolatey
+- [x] Rede: instâncias, pré/pós-sincronismo, compressão, instalação pelo Chocolatey (falta medir no Windows)
+- [x] Caminho do mysqldump/SqlPackage/7-Zip e erros da janela no log (`renderer-error`)
 - [x] Logs: arquivo compartilhado GUI × serviço, abas logs/erros/auditoria, filtros, exportação
 - [x] Serviços NSSM: listar, criar, editar, iniciar/parar/reiniciar, remover (UAC)
 - [x] Bandeja (menu, fechar para a bandeja, iniciar com o Windows)
-- [x] Atualização automática (cliente, guardas, `latest.json`) — falta a chave de assinatura e o passo no release.yml
+- [x] Atualização automática (cliente, guardas, `latest.json`, workflow manual `tauri-release.yml`) — falta a chave de assinatura
 - [ ] Painel web — servidor, login, allowlist, CSRF e auditoria prontos; faltam rotas restantes, tela de allowlist e frontend
 - [x] Substituir o Electron no instalador e importar tarefas/histórico (JSON → libSQL)
 - [x] Importar perfis e histórico de backup

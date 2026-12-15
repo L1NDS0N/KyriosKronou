@@ -120,3 +120,87 @@ pub async fn network_authorize(state: State<'_, AppState>, device_id: String, na
 pub async fn network_revoke(state: State<'_, AppState>, device_id: String) -> Result<()> {
     state.network.revoke(&device_id, actor(&state).as_ref()).await
 }
+
+// ─── Fase 2: instâncias, pré/pós, compactação, instalação ───
+
+use kyrios_core::syncthing::compress::Outcome;
+use kyrios_core::syncthing::hooks::FolderHooks;
+use kyrios_core::syncthing::InstanceView;
+
+fn who(state: &AppState) -> String {
+    actor(state).map(|a| a.label()).unwrap_or_else(|| "local".into())
+}
+
+#[tauri::command]
+pub async fn network_instances(state: State<'_, AppState>) -> Result<Vec<InstanceView>> {
+    state.network.instances().await
+}
+
+#[tauri::command]
+pub async fn network_create_instance(state: State<'_, AppState>, name: String) -> Result<InstanceView> {
+    state.network.create_instance(&name).await
+}
+
+#[tauri::command]
+pub async fn network_remove_instance(state: State<'_, AppState>, id: String) -> Result<()> {
+    state.network.remove_instance(&id).await
+}
+
+#[tauri::command]
+pub async fn network_start_instance(state: State<'_, AppState>, id: String) -> Result<bool> {
+    state.network.start_instance(&id).await
+}
+
+#[tauri::command]
+pub async fn network_stop_instance(state: State<'_, AppState>, id: String) -> Result<bool> {
+    state.network.stop_instance(&id).await
+}
+
+#[tauri::command]
+pub async fn network_folder_hooks(state: State<'_, AppState>) -> Result<std::collections::BTreeMap<String, FolderHooks>> {
+    state.network.folder_hooks().await
+}
+
+#[tauri::command]
+pub async fn network_save_folder_hooks(state: State<'_, AppState>, id: String, hooks: FolderHooks) -> Result<FolderHooks> {
+    let saved = state.network.save_folder_hooks(&id, &hooks).await?;
+    tracing::info!(target: "audit", folder = %id, actor = %who(&state), pre = %saved.pre_task_id, post = %saved.post_task_id, compression = ?saved.compression.mode, "tarefas/compactação da pasta da rede gravadas");
+    Ok(saved)
+}
+
+/// Apaga os originais depois do container conferido: fica na auditoria
+/// (o núcleo registra o resultado).
+#[tauri::command]
+pub async fn network_compress_folder(state: State<'_, AppState>, id: String) -> Result<Outcome> {
+    tracing::info!(target: "audit", folder = %id, actor = %who(&state), "compactação manual da pasta da rede");
+    state.network.compress_folder(&id).await
+}
+
+#[tauri::command]
+pub async fn network_restore_folder(state: State<'_, AppState>, id: String) -> Result<Outcome> {
+    tracing::info!(target: "audit", folder = %id, actor = %who(&state), "restauração da pasta da rede pedida");
+    state.network.restore_folder(&id).await
+}
+
+#[tauri::command]
+pub async fn network_resume_folder(state: State<'_, AppState>, id: String) -> Result<()> {
+    state.network.resume_folder(&id).await?;
+    tracing::info!(target: "audit", folder = %id, actor = %who(&state), "pasta da rede retomada");
+    Ok(())
+}
+
+/// Instala o Syncthing pelo Chocolatey no processo elevado (UAC). Nada da
+/// tela vai para o script: o argumento é uma palavra fixa.
+#[tauri::command]
+pub async fn network_install(state: State<'_, AppState>) -> std::result::Result<DaemonStatus, crate::service::ServiceError> {
+    use kyrios_core::syncthing::installer;
+    let _ = installer::take_result(); // resultado velho não se passa por este
+    let elevated = crate::service::elevate("syncthing-install").await;
+    match installer::take_result() {
+        Some(Err(code)) => return Err(crate::service::ServiceError::from_core(&Error::Network(code))),
+        Some(Ok(_)) => {}
+        None => elevated?,
+    }
+    state.network.daemon.forget_detection().await;
+    Ok(state.network.status().await)
+}

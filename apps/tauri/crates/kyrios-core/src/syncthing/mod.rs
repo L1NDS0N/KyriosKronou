@@ -6,11 +6,17 @@
 
 pub mod auth;
 pub mod client;
+pub mod compress;
 pub mod daemon;
 pub mod github;
+pub mod hooks;
+pub mod installer;
+pub mod instances;
 pub mod model;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use libsql::Connection;
 use reqwest::Method;
@@ -53,6 +59,19 @@ pub struct DeviceView {
     pub is_self: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceView {
+    pub id: String,
+    pub name: String,
+    pub home: PathBuf,
+    /// Vazio enquanto o perfil não foi gerado.
+    pub device_id: String,
+    pub running: bool,
+    pub port: Option<u16>,
+    pub is_default: bool,
+}
+
 pub struct Network {
     conn: Connection,
     pub daemon: Daemon,
@@ -60,6 +79,9 @@ pub struct Network {
     /// Kyrios, instalação).
     reserved: Vec<PathBuf>,
     tracker: Mutex<RateTracker>,
+    /// Um `Daemon` por instância extra: a trava de start/stop é dele, e
+    /// recriar a cada chamada deixaria dois starts simultâneos passarem.
+    extra: Mutex<HashMap<String, Arc<Daemon>>>,
 }
 
 impl Network {
@@ -68,7 +90,7 @@ impl Network {
         if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)) {
             reserved.push(dir);
         }
-        Self { conn, daemon, reserved, tracker: Mutex::new(RateTracker::default()) }
+        Self { conn, daemon, reserved, tracker: Mutex::new(RateTracker::default()), extra: Mutex::new(HashMap::new()) }
     }
 
     pub fn with_reserved(mut self, extra: PathBuf) -> Self {
@@ -160,7 +182,129 @@ impl Network {
     }
 
     pub async fn delete_folder(&self, id: &str) -> Result<()> {
-        self.client().await?.req(Method::DELETE, &format!("/rest/config/folders/{}", enc(id)), None).await.map(|_| ())
+        self.client().await?.req(Method::DELETE, &format!("/rest/config/folders/{}", enc(id)), None).await?;
+        // Sem a pasta, tarefa e compactação presas a ela não têm o que vigiar.
+        hooks::HooksRepo(&self.conn).set(id, hooks::FolderHooks::default()).await
+    }
+
+    /// Retoma a pasta (o pré-sincronismo bloqueante a pausa quando falha).
+    pub async fn resume_folder(&self, id: &str) -> Result<()> {
+        self.client().await?.req(Method::PATCH, &format!("/rest/config/folders/{}", enc(id)), Some(&json!({ "paused": false }))).await.map(|_| ())
+    }
+
+    pub async fn folder_hooks(&self) -> Result<std::collections::BTreeMap<String, hooks::FolderHooks>> {
+        hooks::HooksRepo(&self.conn).all().await
+    }
+
+    /// O caminho vem do Syncthing, nunca da tela: é contra ele que a
+    /// compactação é validada (container fora da pasta).
+    async fn folder_path(&self, c: &Client, id: &str) -> Result<String> {
+        use hooks::Probe;
+        c.folder_path(id).await.ok_or_else(|| Error::Network("network.folderNotFound".into()))
+    }
+
+    pub async fn save_folder_hooks(&self, id: &str, input: &hooks::FolderHooks) -> Result<hooks::FolderHooks> {
+        let c = self.client().await?;
+        let path = self.folder_path(&c, id).await?;
+        let h = hooks::validate(&self.conn, input, &path).await?;
+        hooks::HooksRepo(&self.conn).set(id, h.clone()).await?;
+        Ok(h)
+    }
+
+    /// Compactar agora, com a política GRAVADA (a tela salva antes): o ciclo
+    /// automático e o manual nunca usam políticas diferentes.
+    pub async fn compress_folder(&self, id: &str) -> Result<compress::Outcome> {
+        let c = self.client().await?;
+        let policy = hooks::HooksRepo(&self.conn).get(id).await?.compression;
+        if policy.mode == compress::Mode::None {
+            return Err(Error::Network("network.compression.off".into()));
+        }
+        hooks::compress_folder(&self.conn, &c, &compress::Compressor::configured(&self.conn).await, id, &policy).await.ok_or_else(|| Error::Network("network.folderNotFound".into()))
+    }
+
+    pub async fn restore_folder(&self, id: &str) -> Result<compress::Outcome> {
+        let c = self.client().await?;
+        let path = self.folder_path(&c, id).await?;
+        let policy = hooks::HooksRepo(&self.conn).get(id).await?.compression;
+        let key = format!("stcompress:{id}");
+        let pid = std::process::id();
+        if !crate::retention::repo::try_lock(&self.conn, &key, pid).await? {
+            return Err(Error::Network("network.compression.busy".into()));
+        }
+        let o = compress::Compressor::configured(&self.conn).await.restore(std::path::Path::new(&path), &policy).await;
+        let _ = crate::retention::repo::unlock(&self.conn, &key, pid).await;
+        if o.ok {
+            tracing::info!(target: "audit", folder = %id, files = o.added, "pasta da rede restaurada do container");
+        }
+        Ok(o)
+    }
+
+    // ─── Instâncias extras ───
+
+    async fn daemon_for(&self, id: &str) -> Result<Arc<Daemon>> {
+        let inst = instances::InstanceRepo(&self.conn).get(id).await?;
+        if inst.id == instances::DEFAULT_ID {
+            return Err(Error::Network("network.instanceIsDefault".into()));
+        }
+        let mut map = self.extra.lock().await;
+        let d = map.entry(inst.id.clone()).or_insert_with(|| {
+            let mut d = Daemon::new(inst.home.clone());
+            d.binary = self.daemon.binary.clone();
+            d.base_port = self.daemon.base_port;
+            Arc::new(d)
+        });
+        Ok(d.clone())
+    }
+
+    pub async fn instances(&self) -> Result<Vec<InstanceView>> {
+        let mut out = Vec::new();
+        for i in instances::InstanceRepo(&self.conn).list().await? {
+            let is_default = i.id == instances::DEFAULT_ID;
+            let found = if is_default { self.daemon.find_running().await } else { self.daemon_for(&i.id).await?.find_running().await };
+            out.push(InstanceView {
+                device_id: instances::device_id(&i.home).unwrap_or_default(),
+                running: found.is_some(),
+                port: found.map(|(c, _)| c.port),
+                is_default,
+                id: i.id,
+                name: i.name,
+                home: i.home,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Cria e já gera o perfil: sem ele não há device ID para autorizar.
+    pub async fn create_instance(&self, name: &str) -> Result<InstanceView> {
+        if self.daemon.installed().await.is_none() {
+            return Err(Error::Network("network.notInstalled".into()));
+        }
+        let inst = instances::InstanceRepo(&self.conn).add(name).await?;
+        if let Err(e) = self.daemon_for(&inst.id).await?.ensure_generated().await {
+            let _ = instances::InstanceRepo(&self.conn).remove(&inst.id).await;
+            self.extra.lock().await.remove(&inst.id);
+            return Err(e);
+        }
+        tracing::info!(target: "audit", instance = %inst.id, "instância extra do Syncthing criada");
+        Ok(InstanceView { device_id: instances::device_id(&inst.home).unwrap_or_default(), running: false, port: None, is_default: false, id: inst.id, name: inst.name, home: inst.home })
+    }
+
+    /// Para o daemon dela e tira da lista; o home fica no disco.
+    pub async fn remove_instance(&self, id: &str) -> Result<()> {
+        let d = self.daemon_for(id).await?;
+        d.stop().await?;
+        instances::InstanceRepo(&self.conn).remove(id).await?;
+        self.extra.lock().await.remove(id);
+        tracing::info!(target: "audit", instance = %id, "instância extra do Syncthing removida");
+        Ok(())
+    }
+
+    pub async fn start_instance(&self, id: &str) -> Result<bool> {
+        Ok(self.daemon_for(id).await?.start().await?.1)
+    }
+
+    pub async fn stop_instance(&self, id: &str) -> Result<bool> {
+        self.daemon_for(id).await?.stop().await
     }
 
     pub async fn rescan(&self, id: &str) -> Result<()> {
