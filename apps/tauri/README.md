@@ -259,6 +259,32 @@ Teste contra um daemon real: `KYRIOS_TEST_SYNCTHING=/usr/bin/syncthing cargo tes
 Fica para a fase 2: instâncias extras (cópia local), tarefa antes/depois do sincronismo da
 pasta, compressão 7z da pasta e instalação do Syncthing pelo Chocolatey com hash fixo.
 
+## Painel web
+
+Crate `crates/kyrios-web` (axum, sem Tauri), hospedado pelo serviço: é ele que fica
+de pé com ninguém logado. Desligado (padrão), não abre porta nenhuma.
+
+- Configuração em `app_meta` (`web_access`): `enabled`, `port` (7600), `bindAll`, `users`.
+- Escuta em `127.0.0.1`; todas as interfaces só com `bindAll` ligado de propósito.
+- Login por GitHub Device Flow (só client ID). O `device_code` fica no servidor; o
+  navegador recebe um apelido opaco.
+- Allowlist nega por padrão e casa pelo **id numérico** do GitHub. Usuário cadastrado só
+  pelo login fixa o id no primeiro acesso, então renomear a conta não abre para outra pessoa.
+- Escopos `tela:ação` (mesmo catálogo do Electron, curingas `*`, `tela`, `*:view`).
+- Cookie `kyrios_sid` = id aleatório + HMAC-SHA256, HttpOnly e SameSite=Strict, conferido
+  em tempo constante. A allowlist é relida a cada requisição: tirar alguém derruba a sessão na hora.
+- Escrita exige mesma origem e `X-CSRF-Token` (HMAC da sessão).
+- Limite por IP: 20 por 5 min em `/auth/*`, 600 por minuto no resto.
+- Cabeçalhos CSP, `X-Frame-Options` e `no-store`.
+- Login, recusa e logout vão para a auditoria com autor e IP.
+
+Rotas por enquanto: `/api/health`, `/auth/device/{start,poll}`, `/auth/logout`, `/api/me`,
+`/api/tasks`, `/api/history`. Ainda faltam:
+
+- as demais rotas;
+- a tela de allowlist no app;
+- o frontend web, que vai reaproveitar o React com outro `client.ts`.
+
 ## Turso no lugar do SQLite?
 
 **Sim, via libSQL** — e sem perder desempenho em escrita recorrente, desde que o banco
@@ -294,7 +320,7 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Serviços NSSM: listar, criar, editar, iniciar/parar/reiniciar, remover (UAC)
 - [x] Bandeja (menu, fechar para a bandeja, iniciar com o Windows)
 - [x] Atualização automática (cliente, guardas, `latest.json`) — falta a chave de assinatura e o passo no release.yml
-- [ ] Painel web (login GitHub Device Flow, allowlist, auditoria)
+- [ ] Painel web — servidor, login, allowlist, CSRF e auditoria prontos; faltam rotas restantes, tela de allowlist e frontend
 - [x] Substituir o Electron no instalador e importar tarefas/histórico (JSON → libSQL)
 - [x] Importar perfis e histórico de backup
 - [x] Importar perfis e histórico de retenção

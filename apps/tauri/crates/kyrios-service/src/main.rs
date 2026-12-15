@@ -58,7 +58,22 @@ async fn engine(stop: impl std::future::Future<Output = ()>) -> Result<(), Box<d
         Ok(None) => {}
         Err(e) => tracing::error!("importação do Electron falhou: {e}"),
     }
+    // O painel web mora no serviço: é ele que fica de pé com ninguém logado.
+    // Falha do painel (porta ocupada...) vai para o log e não para o agendador.
+    let (web_stop, web_rx) = tokio::sync::oneshot::channel::<()>();
+    let web_conn = db.conn().clone();
+    let web = tokio::spawn(async move {
+        if let Err(e) = kyrios_web::serve(web_conn, async move {
+            let _ = web_rx.await;
+        })
+        .await
+        {
+            tracing::error!("painel web: {e}");
+        }
+    });
     Scheduler::new(db.conn().clone(), Role::Service, Arc::new(ServiceHooks)).run_until(stop).await;
+    let _ = web_stop.send(());
+    let _ = web.await;
     tracing::info!("serviço parado");
     Ok(())
 }

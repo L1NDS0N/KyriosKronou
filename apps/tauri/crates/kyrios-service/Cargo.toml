@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 kyrios-core = { path = "../kyrios-core" }
+kyrios-web = { path = "../kyrios-web" }
 serde.workspace = true
 tokio.workspace = true
 tracing.workspace = true
