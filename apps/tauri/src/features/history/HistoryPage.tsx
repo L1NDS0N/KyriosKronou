@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ClipboardList, Download, RefreshCw } from 'lucide-react';
-import { api } from '../../api/client';
+import { api, isWeb } from '../../api/client';
 import { Button, Callout, Card } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
 import { useI18n } from '../../i18n';
@@ -24,8 +24,8 @@ export function HistoryPage() {
   };
   const actions = (
     <div className="toolbar-group">
-      <Button size="sm" icon={Download} onClick={() => void exportAs('csv')}>{t('transfer.exportCsv')}</Button>
-      <Button size="sm" icon={Download} onClick={() => void exportAs('json')}>{t('transfer.exportJson')}</Button>
+      {!isWeb && <Button size="sm" icon={Download} onClick={() => void exportAs('csv')}>{t('transfer.exportCsv')}</Button>}
+      {!isWeb && <Button size="sm" icon={Download} onClick={() => void exportAs('json')}>{t('transfer.exportJson')}</Button>}
       <Button size="sm" icon={RefreshCw} onClick={history.reload}>{t('common.refresh')}</Button>
     </div>
   );

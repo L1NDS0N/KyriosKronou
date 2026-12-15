@@ -4,6 +4,7 @@ import { api } from '../../api/client';
 import type { WebMe } from '../../api/types';
 import { UNAUTHORIZED_EVENT } from '../../api/web';
 import { useI18n } from '../../i18n';
+import { setRunsAllowed } from '../runs/store';
 import { LoginPage } from './LoginPage';
 
 /** Raiz do painel web: sem sessão, a tela de login; com sessão, o mesmo app
@@ -12,7 +13,11 @@ export function WebRoot() {
   const { t } = useI18n();
   const [me, setMe] = useState<WebMe | null | undefined>(undefined);
   const load = useCallback(async () => {
-    try { setMe(await api.web.me()); } catch { setMe(null); }
+    try {
+      const m = await api.web.me();
+      setRunsAllowed(m.scopes.includes('runs:view'));
+      setMe(m);
+    } catch { setMe(null); }
   }, []);
   useEffect(() => { void load(); }, [load]);
   // Sessão caída no meio (expirou, conta removida): volta ao login.

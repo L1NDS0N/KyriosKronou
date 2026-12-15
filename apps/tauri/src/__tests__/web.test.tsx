@@ -76,6 +76,8 @@ describe('telas por superfície e escopo', () => {
     const ids = (r: { id: string }[]) => r.map((x) => x.id);
     expect(ids(visibleRoutes(true, ['tasks:view', 'monitor:view']))).toEqual(['monitor', 'tasks']);
     expect(ids(visibleRoutes(true, []))).toEqual([]);
+    // Calendário na web com o próprio escopo (o servidor filtra cada tipo).
+    expect(ids(visibleRoutes(true, ['tasks:view', 'calendar:view']))).toEqual(['tasks', 'calendar']);
     const desktop = ids(visibleRoutes(false));
     expect(desktop).toContain('settings');
     expect(desktop).not.toContain('monitor');

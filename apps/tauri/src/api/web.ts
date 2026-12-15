@@ -74,6 +74,25 @@ const ROUTES: Record<string, (a: Args) => Target> = {
   network_identity: () => get('/api/network/identity'),
   network_authorize: (a) => post(`/api/network/devices/${enc(String(a.deviceId))}/authorize`, { name: a.name }),
   network_revoke: (a) => del(`/api/network/devices/${enc(String(a.deviceId))}/authorize`),
+  network_resume_folder: (a) => post(`/api/network/folders/${enc(String(a.id))}/resume`),
+  network_compress_folder: (a) => post(`/api/network/folders/${enc(String(a.id))}/compress`),
+  network_restore_folder: (a) => post(`/api/network/folders/${enc(String(a.id))}/restore`),
+  network_folder_hooks: () => get('/api/network/hooks'),
+  network_save_folder_hooks: (a) => put(`/api/network/hooks/${enc(String(a.id))}`, { hooks: a.hooks }),
+  network_instances: () => get('/api/network/instances'),
+  network_create_instance: (a) => post('/api/network/instances', { name: a.name }),
+  network_remove_instance: (a) => del(`/api/network/instances/${enc(String(a.id))}`),
+  network_start_instance: (a) => post(`/api/network/instances/${enc(String(a.id))}/start`),
+  network_stop_instance: (a) => post(`/api/network/instances/${enc(String(a.id))}/stop`),
+  // Execuções ao vivo e agenda: leitura, filtrada no servidor pelo tipo.
+  active_runs: () => get('/api/runs/active'),
+  recent_runs: () => get('/api/runs/recent'),
+  run_detail: (a) => get(`/api/runs/${enc(String(a.runId))}${qs({ since: a.sinceSeq })}`),
+  run_for_target: (a) => get(`/api/runs/target/${enc(String(a.targetId))}`),
+  get_calendar: (a) => get(`/api/calendar${qs({ from: a.from, to: a.to, includeDisabled: a.includeDisabled })}`),
+  check_schedule_conflicts: (a) => post('/api/schedule/conflicts', { expression: a.expression, exclude: a.exclude, pending: a.pending }),
+  backup_history_stats: (a) => get(`/api/backups/stats${qs({ profile: a.profileId })}`),
+  log_renderer_error: (a) => post('/api/renderer-error', { message: a.message, stack: a.stack, source: a.source }),
   nssm_status: () => get('/api/services/status'),
   nssm_list: () => get('/api/services'),
   metrics_current: () => get('/api/metrics'),
@@ -84,7 +103,9 @@ const ROUTES: Record<string, (a: Args) => Target> = {
   web_logout: () => post('/auth/logout'),
 };
 
-/** Sem rota: só existe na janela (UAC, arquivo no servidor, bandeja...). */
+/** Sem rota: só existe na janela (UAC, diálogo nativo, Explorer, arquivo
+ *  que o serviço executaria, bandeja...). A tela esconde o botão na web; o
+ *  servidor recusa de novo (`web.desktopOnly`) se alguém chamar direto. */
 export function webRoute(cmd: string, args: Args = {}): Target | null {
   const f = ROUTES[cmd];
   return f ? f(args) : null;

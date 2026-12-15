@@ -9,6 +9,7 @@ pub mod api;
 pub mod assets;
 pub mod error;
 pub mod host;
+pub mod live;
 pub mod metrics;
 pub mod perms;
 pub mod retarget;

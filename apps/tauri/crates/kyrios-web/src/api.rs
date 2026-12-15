@@ -13,7 +13,7 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::{Local, Utc};
 use kyrios_core::backup::repo::BackupRepo;
-use kyrios_core::backup::{self, BackupProfileInput, BackupProfileView, Engine, TargetInput, ToolPaths};
+use kyrios_core::backup::{self, BackupProfileInput, BackupProfileView, Engine, TargetInput};
 use kyrios_core::cron::CronSchedule;
 use kyrios_core::lease::{Lease, Role};
 use kyrios_core::logs::{self, LogKind};
@@ -28,6 +28,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::error::{ApiError, ApiResult};
+use crate::live;
 use crate::retarget;
 use crate::server::{User, WebState};
 
@@ -92,6 +93,11 @@ pub fn routes() -> Router<WebState> {
         .route("/api/backups", get(backups).post(backup_create))
         .route("/api/backups/history", get(backup_history))
         .route("/api/backups/tools", get(backup_tools))
+        .route("/api/backups/stats", get(backup_stats))
+        // Caminho do mysqldump/SqlPackage/7-Zip: o serviço executa o que estiver
+        // ali como LocalSystem. Pela web seria `backups:write` virando execução
+        // de qualquer programa; fica na janela (ver README).
+        .route("/api/backups/tool-config", post(desktop_only))
         .route("/api/backups/test-connection", post(backup_test_connection))
         .route("/api/backups/databases", post(backup_databases))
         .route("/api/backups/test-target", post(backup_test_target))
@@ -128,6 +134,26 @@ pub fn routes() -> Router<WebState> {
         .route("/api/network/folders/{id}/ignores", get(net_ignores).put(net_save_ignores))
         .route("/api/network/devices", get(net_devices))
         .route("/api/network/devices/{id}/authorize", post(net_authorize).delete(net_revoke))
+        .route("/api/network/folders/{id}/resume", post(net_resume))
+        .route("/api/network/folders/{id}/compress", post(net_compress))
+        .route("/api/network/folders/{id}/restore", post(net_restore))
+        .route("/api/network/hooks", get(net_hooks))
+        .route("/api/network/hooks/{id}", put(net_save_hooks))
+        .route("/api/network/instances", get(net_instances).post(net_create_instance))
+        .route("/api/network/instances/{id}", axum::routing::delete(net_remove_instance))
+        .route("/api/network/instances/{id}/{action}", post(net_instance_daemon))
+        // Instalar o Syncthing pede UAC na máquina.
+        .route("/api/network/install", post(desktop_only))
+        // Execuções ao vivo e agenda (leitura filtrada por tipo, ver live.rs)
+        .route("/api/runs/active", get(live::runs_active))
+        .route("/api/runs/recent", get(live::runs_recent))
+        .route("/api/runs/target/{id}", get(live::run_for_target))
+        .route("/api/runs/{id}", get(live::run_detail))
+        .route("/api/calendar", get(live::calendar_get))
+        .route("/api/schedule/conflicts", post(live::schedule_conflicts))
+        .route("/api/renderer-error", post(live::renderer_error))
+        // Exportar/importar escolhe arquivo num diálogo nativo da máquina.
+        .route("/api/transfer/{op}", post(desktop_only))
         // Serviços: leitura sim; alteração pede UAC na máquina (ver README).
         .route("/api/services", get(services_list))
         .route("/api/services/status", get(services_status))
@@ -254,14 +280,28 @@ async fn backup_history(State(st): State<WebState>, user: User, Query(q): Query<
     ok(BackupRepo(st.conn()).history(q.limit.unwrap_or(200).min(2000)).await)
 }
 
-async fn backup_tools(user: User) -> ApiResult<Json<Value>> {
+/// Com os caminhos configurados na janela, como o comando `backup_tools`
+/// (antes procurava só nos lugares padrão e dizia "ausente" para quem
+/// configurou o caminho à mão).
+async fn backup_tools(State(st): State<WebState>, user: User) -> ApiResult<Json<Value>> {
     user.need("backups:view")?;
+    let c = backup::tools::load(st.conn()).await?.paths();
     let s = |p: Option<std::path::PathBuf>| p.map(|p| p.display().to_string());
     Ok(Json(json!({
-        "mysqldump": s(backup::mysql::find_mysqldump(None)),
-        "sqlpackage": s(backup::sqlserver::find_sqlpackage(None)),
-        "sevenZip": s(backup::compress::find_7z(None)),
+        "mysqldump": s(backup::mysql::find_mysqldump(c.mysqldump.as_deref())),
+        "sqlpackage": s(backup::sqlserver::find_sqlpackage(c.sqlpackage.as_deref())),
+        "sevenZip": s(backup::compress::find_7z(c.seven_zip.as_deref())),
     })))
+}
+
+#[derive(Deserialize)]
+struct StatsQ {
+    profile: Option<String>,
+}
+
+async fn backup_stats(State(st): State<WebState>, user: User, Query(q): Query<StatsQ>) -> ApiResult<Json<Value>> {
+    user.need("backups:view")?;
+    ok(BackupRepo(st.conn()).stats(q.profile.as_deref()).await)
 }
 
 async fn backup_create(State(st): State<WebState>, user: User, Json(input): Json<BackupProfileInput>) -> ApiResult<Json<Value>> {
@@ -297,7 +337,10 @@ async fn backup_run(State(st): State<WebState>, user: User, Path(id): Path<Strin
     let id2 = id.clone();
     let r = detached(async move {
         let profile = BackupRepo(&conn).get(&id2).await?;
-        scheduler::run_backup_and_record(&conn, &profile, &ToolPaths::default(), &WebHooks).await
+        // Os mesmos caminhos do agendador: "executar agora" pela web não pode
+        // usar outro mysqldump que o backup agendado.
+        let tools = backup::tools::load(&conn).await.unwrap_or_default().paths();
+        scheduler::run_backup_and_record(&conn, &profile, &tools, &WebHooks).await
     })
     .await;
     audited(&user, "web.backup.run", json!({ "id": id }), r)
@@ -671,6 +714,82 @@ async fn net_revoke(State(st): State<WebState>, user: User, Path(id): Path<Strin
     user.need("network:write")?;
     let r = st.network().revoke(&id, Some(&user.actor)).await;
     audited(&user, "web.network.revoke", json!({ "deviceId": id }), r)
+}
+
+// ─── Rede, fase 2: instâncias, pré/pós, compactação ───
+
+async fn net_resume(State(st): State<WebState>, user: User, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    user.need("network:run")?;
+    audited(&user, "web.network.resume", json!({ "id": id }), st.network().resume_folder(&id).await)
+}
+
+/// Compactar apaga os originais depois do container conferido; restaurar
+/// grava de volta na pasta. Os dois são execução, como o rescan.
+async fn net_compress(State(st): State<WebState>, user: User, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    user.need("network:run")?;
+    let (st2, id2) = (st.clone(), id.clone());
+    let r = detached(async move { st2.network().compress_folder(&id2).await }).await;
+    audited(&user, "web.network.compress", json!({ "id": id }), r)
+}
+
+async fn net_restore(State(st): State<WebState>, user: User, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    user.need("network:run")?;
+    let (st2, id2) = (st.clone(), id.clone());
+    let r = detached(async move { st2.network().restore_folder(&id2).await }).await;
+    audited(&user, "web.network.restore", json!({ "id": id }), r)
+}
+
+async fn net_hooks(State(st): State<WebState>, user: User) -> ApiResult<Json<Value>> {
+    user.need("network:view")?;
+    ok(st.network().folder_hooks().await)
+}
+
+/// Pré/pós referenciam tarefas que o serviço executa a cada sincronismo.
+/// Trocar qual tarefa roda é decidir execução: além de `network:write`, pede
+/// `tasks:run` — mas só quando a tarefa muda, para quem cuida só da
+/// compactação continuar podendo salvar.
+async fn net_save_hooks(State(st): State<WebState>, user: User, Path(id): Path<String>, Json(b): Json<HooksBody>) -> ApiResult<Json<Value>> {
+    user.need("network:write")?;
+    let stored = st.network().folder_hooks().await?.remove(&id).unwrap_or_default();
+    let changed = |new: &str, old: &str| !new.trim().is_empty() && new.trim() != old;
+    if changed(&b.hooks.pre_task_id, &stored.pre_task_id) || changed(&b.hooks.post_task_id, &stored.post_task_id) {
+        user.need("tasks:run")?;
+    }
+    let detail = json!({ "id": id, "pre": b.hooks.pre_task_id.trim(), "post": b.hooks.post_task_id.trim(), "compression": b.hooks.compression.mode });
+    audited(&user, "web.network.saveHooks", detail, st.network().save_folder_hooks(&id, &b.hooks).await)
+}
+
+#[derive(Deserialize)]
+struct HooksBody {
+    hooks: kyrios_core::syncthing::hooks::FolderHooks,
+}
+
+async fn net_instances(State(st): State<WebState>, user: User) -> ApiResult<Json<Value>> {
+    user.need("network:view")?;
+    ok(st.network().instances().await)
+}
+
+async fn net_create_instance(State(st): State<WebState>, user: User, Json(b): Json<NameBody>) -> ApiResult<Json<Value>> {
+    user.need("network:write")?;
+    let name = b.name.clone();
+    audited(&user, "web.network.createInstance", json!({ "name": name }), st.network().create_instance(&b.name).await)
+}
+
+/// Remover para o daemon e tira a instância da lista (o home fica no disco):
+/// é exclusão, pede `network:delete` (no Electron bastava `write`).
+async fn net_remove_instance(State(st): State<WebState>, user: User, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    user.need("network:delete")?;
+    audited(&user, "web.network.removeInstance", json!({ "id": id }), st.network().remove_instance(&id).await)
+}
+
+async fn net_instance_daemon(State(st): State<WebState>, user: User, Path((id, action)): Path<(String, String)>) -> ApiResult<Json<Value>> {
+    user.need("network:run")?;
+    let r = match action.as_str() {
+        "start" => st.network().start_instance(&id).await,
+        "stop" => st.network().stop_instance(&id).await,
+        _ => return Err(ApiError::web(StatusCode::NOT_FOUND, "notFound")),
+    };
+    audited(&user, "web.network.instanceDaemon", json!({ "id": id, "action": action }), r)
 }
 
 // ─── Serviços NSSM (só leitura) ───

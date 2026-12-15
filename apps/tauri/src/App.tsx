@@ -65,7 +65,7 @@ export function App({ me, onLogout }: { me?: WebMe; onLogout?(): void } = {}) {
   );
 
   return (
-    <AppShell route={route} routes={routes} onNavigate={setRoute} title={current ? t(current.label) : ''} topbarRight={topbarRight} footer={<RunStatusBar />}>
+    <AppShell route={route} routes={routes} onNavigate={setRoute} title={current ? t(current.label) : ''} topbarRight={topbarRight} footer={!me || me.scopes.includes('runs:view') ? <RunStatusBar /> : undefined}>
       {Page ? <NavigationContext.Provider value={navigate}><Page /></NavigationContext.Provider> : <p className="field-hint">{t('web.forbidden')}</p>}
     </AppShell>
   );

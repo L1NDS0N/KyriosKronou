@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { File, Folder, FolderOpen } from 'lucide-react';
-import { api } from '../../api/client';
+import { api, isWeb } from '../../api/client';
 import type { FileFilter, PathKind, PathSuggestion, PathValidation, SuggestResult } from '../../api/types';
 import { useI18n } from '../../i18n';
 import { maybeKey } from '../../lib/format';
@@ -26,11 +26,28 @@ interface Props {
   mustExist?: boolean;
 }
 
-/** Campo de caminho: completa pelo disco de verdade enquanto se digita,
- *  avisa quando o caminho não existe e abre o seletor nativo. Digitar o
- *  caminho inteiro à mão era a parte mais lenta e mais sujeita a erro de
- *  criar uma tarefa — e o erro só aparecia depois, como execução falha. */
-export function PathInput({ id, value, onChange, kind = 'any', extensions, filter = 'any', placeholder, noBrowse, mustExist = true, ...rest }: Props) {
+/** Campo de caminho. Na web é texto simples: o diálogo nativo abriria na
+ *  máquina do servidor, e autocompletar/validar listariam as pastas do
+ *  servidor para qualquer conta com escrita (o caminho é conferido de novo
+ *  ao salvar e ao executar). */
+export function PathInput(props: Props) {
+  return isWeb ? <PlainPathInput {...props} /> : <DiskPathInput {...props} />;
+}
+
+function PlainPathInput({ id, value, onChange, placeholder, ...rest }: Props) {
+  return (
+    <div className="path-input">
+      <input id={id} className="input mono" value={value} placeholder={placeholder} autoComplete="off" spellCheck={false}
+        aria-describedby={rest['aria-describedby']} onChange={(e) => onChange(e.target.value)} />
+    </div>
+  );
+}
+
+/** Na janela: completa pelo disco de verdade enquanto se digita, avisa
+ *  quando o caminho não existe e abre o seletor nativo. Digitar o caminho
+ *  inteiro à mão era a parte mais lenta e mais sujeita a erro de criar uma
+ *  tarefa — e o erro só aparecia depois, como execução falha. */
+function DiskPathInput({ id, value, onChange, kind = 'any', extensions, filter = 'any', placeholder, noBrowse, mustExist = true, ...rest }: Props) {
   const { t } = useI18n();
   const listId = useId();
   const [open, setOpen] = useState(false);

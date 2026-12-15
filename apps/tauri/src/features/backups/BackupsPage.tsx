@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { CalendarClock, Database, DatabaseBackup, Download, FileSearch, FileUp, FolderOpen, History, Pencil, Play, Plus, Trash2, Upload } from 'lucide-react';
-import { api, EVENTS } from '../../api/client';
+import { api, EVENTS, isWeb } from '../../api/client';
 import { ALL_DATABASES, type BackupProfile, type BackupRun, type BackupStepEvent } from '../../api/types';
 import { Badge, Button, Callout, Card, DataTable, EmptyState, SearchInput, Toggle, Toolbar, type Column } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
@@ -81,7 +81,7 @@ export function BackupsPage() {
           {r.results.map((x, i) => (
             <span key={i} title={x.filePath ?? undefined} style={{ color: x.success ? undefined : 'var(--red)' }}>
               {dbLabel(x.database) || '—'}: {x.remoteOnly ? t('backup.remoteOnly') : x.success ? formatBytes(x.size) : maybeKey(t, x.message)}
-              {x.success && !x.remoteOnly && x.filePath && (
+              {!isWeb && x.success && !x.remoteOnly && x.filePath && (
                 <Button size="sm" icon={FileSearch} aria-label={t('artifact.show')} title={t('artifact.show')}
                   onClick={() => void act(() => api.files.revealBackup(r.profileId, fileName(x.filePath!)))} />
               )}
@@ -116,7 +116,7 @@ export function BackupsPage() {
         left={<SearchInput value={query} onChange={setQuery} placeholder={t('common.search')} />}
         right={
           <>
-            <Button icon={FileUp} onClick={() => void importProfile()}>{t('transfer.importProfile')}</Button>
+            {!isWeb && <Button icon={FileUp} onClick={() => void importProfile()}>{t('transfer.importProfile')}</Button>}
             <Button variant="primary" icon={Plus} onClick={() => setEditing({})}>{t('backup.new')}</Button>
           </>
         }
@@ -150,8 +150,9 @@ export function BackupsPage() {
               <Button size="sm" icon={Play} disabled={busy} onClick={() => runNow(p)}>
                 {busy ? t('backup.running', { database: dbLabel(running[p.id]) }) : t('backup.runNow')}
               </Button>
-              <Button size="sm" icon={FolderOpen} aria-label={t('artifact.openFolder')} title={t('artifact.openFolder')} onClick={() => void act(() => api.files.openBackupFolder(p.id))} />
-              <Button size="sm" icon={Download} aria-label={t('transfer.exportProfile')} title={t('transfer.exportProfile')} onClick={() => void exportProfile(p)} />
+              {/* Explorer e diálogo nativo abririam na máquina do servidor. */}
+              {!isWeb && <Button size="sm" icon={FolderOpen} aria-label={t('artifact.openFolder')} title={t('artifact.openFolder')} onClick={() => void act(() => api.files.openBackupFolder(p.id))} />}
+              {!isWeb && <Button size="sm" icon={Download} aria-label={t('transfer.exportProfile')} title={t('transfer.exportProfile')} onClick={() => void exportProfile(p)} />}
               <Button size="sm" icon={Pencil} aria-label={t('common.edit')} title={t('common.edit')} onClick={() => setEditing({ profile: p })} />
               <Button size="sm" variant="danger" icon={Trash2} aria-label={t('common.delete')} title={t('common.delete')} onClick={() => remove(p)} />
             </div>

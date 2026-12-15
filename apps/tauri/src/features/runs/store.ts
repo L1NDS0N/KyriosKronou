@@ -9,11 +9,23 @@ import type { RunSummary } from '../../api/types';
 export const POLL_MS = 2000;
 
 let runs: RunSummary[] = [];
+// Na web, conta sem `runs:view` não consulta: cada 403 iria para a auditoria
+// a cada 2 s, e a resposta seria sempre a mesma.
+let allowed = true;
+
+/** Chamado pela raiz web com os escopos da sessão, antes de montar as telas. */
+export function setRunsAllowed(yes: boolean) {
+  allowed = yes;
+  if (!yes && runs.length) {
+    runs = [];
+    listeners.forEach((l) => l());
+  }
+}
 let timer: number | undefined;
 const listeners = new Set<() => void>();
 
 async function poll() {
-  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  if (!allowed || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
   try {
     const next = await api.runs.active();
     if (JSON.stringify(next) !== JSON.stringify(runs)) {
@@ -57,6 +69,7 @@ export function useRunFor(targetId: string): RunSummary | undefined {
 /** Só para testes. */
 export function resetRunsStore() {
   runs = [];
+  allowed = true;
   listeners.clear();
   window.clearInterval(timer);
   timer = undefined;

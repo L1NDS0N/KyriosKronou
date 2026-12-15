@@ -37,7 +37,7 @@ export const ROUTES = [
   { id: 'dashboard', label: 'nav.dashboard', icon: LayoutDashboard, component: DashboardPage, scope: 'history:view' },
   { id: 'monitor', label: 'nav.monitor', icon: Activity, component: MonitorPage, scope: 'monitor:view', webOnly: true },
   { id: 'tasks', label: 'nav.tasks', icon: Clock3, component: TasksPage, scope: 'tasks:view' },
-  { id: 'calendar', label: 'nav.calendar', icon: CalendarDays, component: CalendarPage, desktopOnly: true },
+  { id: 'calendar', label: 'nav.calendar', icon: CalendarDays, component: CalendarPage, scope: 'calendar:view' },
   { id: 'backup', label: 'nav.backups', icon: HardDriveDownload, component: BackupsPage, scope: 'backups:view' },
   { id: 'sync', label: 'nav.sync', icon: FolderSync, component: SyncPage, scope: 'sync:view' },
   { id: 'retention', label: 'nav.retention', icon: Trash2, component: RetentionPage, scope: 'retention:view' },

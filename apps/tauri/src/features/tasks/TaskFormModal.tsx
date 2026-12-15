@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Clock3, Code2, Pencil } from 'lucide-react';
-import { api } from '../../api/client';
+import { api, isWeb } from '../../api/client';
 import type { Task, TaskInput } from '../../api/types';
 import { Button, Callout, Field, Input, Modal, PathInput, Textarea, Toggle } from '../../components/ui';
 import { useI18n } from '../../i18n';
@@ -60,7 +60,8 @@ export function TaskFormModal({ task, onClose, onSaved }: { task?: Task; onClose
           {(id) => (
             <div className="path-with-action">
               <PathInput id={id} kind="file" extensions={SCRIPT_EXT} filter="script" value={form.scriptPath} placeholder="C:\Scripts\backup.ps1" onChange={(v) => set('scriptPath', v)} />
-              <Button size="sm" icon={Code2} title={t('script.title')} onClick={() => setEditingScript(true)}>{t('script.edit')}</Button>
+              {/* O editor grava arquivo que o serviço executa como LocalSystem: só na janela. */}
+              {!isWeb && <Button size="sm" icon={Code2} title={t('script.title')} onClick={() => setEditingScript(true)}>{t('script.edit')}</Button>}
             </div>
           )}
         </Field>

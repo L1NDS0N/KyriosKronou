@@ -50,6 +50,22 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("POST", "/api/network/daemon/start", "network:run"),
     ("POST", "/api/network/devices/X/authorize", "network:write"),
     ("GET", "/api/services", "services:view"),
+    ("GET", "/api/backups/stats", "backups:view"),
+    ("GET", "/api/runs/active", "runs:view"),
+    ("GET", "/api/runs/recent", "runs:view"),
+    ("GET", "/api/runs/target/x", "runs:view"),
+    ("GET", "/api/runs/x", "runs:view"),
+    ("GET", "/api/calendar?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z", "calendar:view"),
+    ("POST", "/api/schedule/conflicts", "tasks:write"),
+    ("GET", "/api/network/hooks", "network:view"),
+    ("PUT", "/api/network/hooks/x", "network:write"),
+    ("GET", "/api/network/instances", "network:view"),
+    ("POST", "/api/network/instances", "network:write"),
+    ("DELETE", "/api/network/instances/x", "network:delete"),
+    ("POST", "/api/network/instances/x/start", "network:run"),
+    ("POST", "/api/network/folders/x/compress", "network:run"),
+    ("POST", "/api/network/folders/x/restore", "network:run"),
+    ("POST", "/api/network/folders/x/resume", "network:run"),
 ];
 
 fn method(m: &str) -> Method {
@@ -59,7 +75,7 @@ fn method(m: &str) -> Method {
 #[tokio::test]
 async fn sem_sessao_tudo_401() {
     let ctx = Ctx::new(&["*"]).await;
-    for (m, uri, _) in ROUTES.iter().chain([("POST", "/api/services/apply", ""), ("GET", "/api/scheduler", ""), ("GET", "/api/cron/preview?expression=*", "")].iter()) {
+    for (m, uri, _) in ROUTES.iter().chain([("POST", "/api/services/apply", ""), ("GET", "/api/scheduler", ""), ("GET", "/api/cron/preview?expression=*", ""), ("POST", "/api/renderer-error", ""), ("POST", "/api/network/install", ""), ("POST", "/api/transfer/import-tasks", "")].iter()) {
         let (s, _, body) = send(&ctx.app, req(method(m), uri, None, None, Some(json!({})))).await;
         assert_eq!(s, StatusCode::UNAUTHORIZED, "{m} {uri}");
         assert_eq!(body["code"], "web.unauthorized");

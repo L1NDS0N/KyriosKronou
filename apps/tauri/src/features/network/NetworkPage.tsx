@@ -157,10 +157,11 @@ export function NetworkPage() {
         {st && !st.installed && (
           <>
             <EmptyState icon={Unplug} title={t('network.installTitle')} text={t('network.installDesc')} />
-            <div className="list-item-actions">
+            {/* Instalar pede UAC na máquina: na web só o aviso. */}
+            {!isWeb && <div className="list-item-actions">
               <Button variant="primary" icon={Download} disabled={busy} onClick={() => { if (window.confirm(t('network.confirmInstall'))) void act(() => api.network.install()); }}>{busy ? t('network.installing') : t('network.install')}</Button>
-            </div>
-            <p className="field-hint">{t('network.installUac')}</p>
+            </div>}
+            <p className="field-hint">{isWeb ? t('web.desktopOnly') : t('network.installUac')}</p>
           </>
         )}
         {st?.installed && (

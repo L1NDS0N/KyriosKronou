@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { CalendarClock, Clock3, Download, FileCode, ListPlus, Pencil, Play, Plus, Trash2, Upload } from 'lucide-react';
-import { api } from '../../api/client';
+import { api, isWeb } from '../../api/client';
 import type { Task } from '../../api/types';
 import { Badge, Button, Callout, EmptyState, SearchInput, Toggle, Toolbar } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
@@ -71,8 +71,9 @@ export function TasksPage() {
         left={<SearchInput value={query} onChange={setQuery} placeholder={t('common.search')} />}
         right={
           <>
-            <Button icon={Upload} onClick={() => void importFile()}>{t('transfer.import')}</Button>
-            <Button icon={Download} disabled={!visible.length} onClick={() => void exportVisible()}>{t('transfer.export')}</Button>
+            {/* Importar/exportar escolhem arquivo num diálogo nativo da máquina. */}
+            {!isWeb && <Button icon={Upload} onClick={() => void importFile()}>{t('transfer.import')}</Button>}
+            {!isWeb && <Button icon={Download} disabled={!visible.length} onClick={() => void exportVisible()}>{t('transfer.export')}</Button>}
             <Button icon={ListPlus} onClick={() => setQuick(true)}>{t('quick.open')}</Button>
             <Button variant="primary" icon={Plus} onClick={() => setEditing({})}>{t('tasks.new')}</Button>
           </>

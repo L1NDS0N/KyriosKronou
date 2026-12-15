@@ -315,12 +315,37 @@ Crate `crates/kyrios-web` (axum, sem Tauri). Desligado (padrão), não abre port
   `view`): abrem conexão ou listam pasta a partir do servidor.
 - Execução pedida pela web roda numa tarefa destacada: fechar o navegador não mata um backup no meio.
 
-Rotas (`api.rs`): tarefas, histórico, painel, cron, backups, retenção, sincronismo, logs,
-rede (Syncthing — quem autoriza dispositivo é a conta da sessão), serviços NSSM e agendador,
-mais `/api/metrics` e `/api/metrics/history`. **Recusado com `501 web.desktopOnly`**: alterar
-serviço NSSM (pede UAC; o serviço é LocalSystem e instalar serviço pela rede seria execução
-como SYSTEM), controlar o próprio serviço, atualizar, exportar log (gravaria no disco do servidor),
-bandeja/janela. Não portados (não existem na versão Tauri): scripts, calendário, runs e anexos.
+Rotas (`api.rs`, `live.rs`): tarefas, histórico, painel, cron, backups (e estatísticas),
+retenção, sincronismo, logs, rede (Syncthing — quem autoriza dispositivo é a conta da sessão),
+serviços NSSM e agendador, `/api/metrics` e `/api/metrics/history`, mais:
+
+- **Execuções ao vivo** (`/api/runs/*`, leitura por polling): `runs:view` abre a barra e os
+  selos, e cada execução só aparece com `<tela>:view` do tipo dela (lista filtrada, detalhe de
+  outro tipo = 403 auditado). No Electron `runs:view` mostrava a saída de backup a quem só via
+  tarefas. Sem `runs:view` a tela nem consulta (cada 403 iria para a auditoria a cada 2 s).
+- **Calendário** (`calendar:view`): montado com as fontes e o passado já filtrados pelo tipo —
+  totais e carga por hora não contam o que a conta não vê.
+- **Conflito de agenda** (`POST`, ajuda do formulário): pede escrita em tarefas, backups,
+  sincronismo ou retenção; calcula contra todos os itens (a sugestão não cai em cima de um
+  backup invisível), mas nome/id/cron de tipo sem `view` saem em branco.
+- **Rede fase 2**: instâncias (listar `view`, criar `write`, iniciar/parar `run`, remover
+  `delete` — no Electron bastava `write`), compactar/restaurar/retomar pasta (`run`, em tarefa
+  destacada), pré/pós e compactação (`write`; trocar a tarefa de pré/pós pede também
+  `tasks:run`, porque decide o que o serviço executa a cada sincronismo).
+- **Erro do navegador** (`/api/renderer-error`): qualquer conta logada, com CSRF, no log
+  `renderer` com autor e IP, tamanho cortado como na janela.
+- Executar backup e "ferramentas" pela web usam os caminhos configurados (antes, os padrões).
+
+**Só na janela** (botão oculto na web por `isWeb`; o servidor responde `501 web.desktopOnly`
+e audita se chamarem direto): alterar serviço NSSM e o próprio serviço, instalar o Syncthing e
+atualizar (UAC; instalar pela rede seria execução como SYSTEM); caminho do
+mysqldump/SqlPackage/7-Zip (o serviço executa o que estiver ali como LocalSystem —
+`backups:write` viraria execução de qualquer programa); editor de script (grava arquivo que o
+serviço executa); exportar/importar tarefas, perfis e histórico e exportar log (diálogo nativo
+e arquivo no disco do servidor); "Procurar", "Mostrar no Explorer" e abrir pasta do backup
+(abririam na tela do servidor); política de links (no navegador o link já abre fora); bandeja.
+**Caminhos na web** são texto simples: autocompletar/validar listariam as pastas do servidor
+para qualquer conta com escrita; o caminho é conferido de novo ao salvar e ao executar.
 ⚠️ `tasks:write`/`tasks:run` executa programa como a conta do serviço — a tela avisa.
 
 **Métricas** (`metrics.rs`): o Electron usava CIM `Win32_PerfFormattedData_*` num PowerShell
@@ -333,8 +358,8 @@ E/S de disco é a soma por volume (o Electron lia `PhysicalDisk(_Total)`).
 **Frontend web**: o mesmo React, `npm run build:web` → `dist-web/` (`vite --mode web`). O
 `client.ts` escolhe o transporte por `import.meta.env.MODE`: na web, `api/web.ts` (fetch, cookie,
 CSRF); o ramo da janela e o backend de prévia nem entram no pacote. Login por Device Flow;
-menu filtrado pelos escopos; Configurações e ações de máquina (exportar log, alterar serviço)
-ocultas; tela **Monitor** só na web. `npm run dev:web` repassa `/api` para um painel em 7600.
+menu filtrado pelos escopos (Calendário com `calendar:view`); Configurações e ações de máquina
+ocultas (lista acima); tela **Monitor** só na web. `npm run dev:web` repassa `/api` para um painel em 7600.
 O servidor procura o build em `<pasta do executável>\web`. No release:
 `--config '{"bundle":{"resources":{"../dist-web/":"web/"}}}'` depois de `npm run build:web`
 (fora do `tauri.conf.json` porque o `tauri-build` exige a pasta existir até no `cargo check`).
@@ -444,6 +469,7 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Bandeja (menu, fechar para a bandeja, iniciar com o Windows)
 - [x] Atualização automática (cliente, guardas, `latest.json`, workflow manual `tauri-release.yml`) — falta a chave de assinatura
 - [x] Painel web: rotas com escopo/CSRF/auditoria, login Device Flow, allowlist por id, monitor de recursos, tela Acesso web, frontend React (`build:web`)
+- [x] Painel web: execuções ao vivo, calendário, conflito de agenda, estatísticas de backup e Rede fase 2 (filtrados pelo tipo); o que é da máquina oculto na web
 - [ ] Painel web: validar num Windows real (serviço em sessão 0, métricas) e incluir `dist-web` no release
 - [x] Substituir o Electron no instalador e importar tarefas/histórico (JSON → libSQL)
 - [x] Importar perfis e histórico de backup
