@@ -34,6 +34,8 @@ jobs:
       - run: npx tsc -b
       - run: npm test
       - run: npm run build
+      # O instalador leva o painel web (bundle.resources); o build.rs exige a pasta.
+      - run: npm run build:web
       # O build.rs do Tauri exige o sidecar no lugar antes de compilar.
       - run: node scripts/build-sidecar.mjs
       - run: cargo test --workspace

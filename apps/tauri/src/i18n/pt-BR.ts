@@ -247,9 +247,16 @@ export const ptBR = {
     busy: 'Há {0} execução(ões) em andamento. Instale quando terminarem, para não interromper um backup ou sincronismo.',
     nothingPending: 'Procure a atualização de novo antes de instalar.',
   },
+  web: {
+    title: 'Painel web', desc: 'Entre com a sua conta do GitHub. Só contas liberadas pelo administrador no app têm acesso.',
+    signIn: 'Entrar com GitHub', code: 'Digite este código no GitHub:', open: 'Abrir github.com/login/device', waiting: 'Aguardando a aprovação no GitHub…',
+    forbidden: 'Esta conta do GitHub não tem acesso a este painel.', denied: 'O acesso foi negado no GitHub.', expired: 'O código expirou. Tente de novo.',
+    retry: 'Tentar de novo', logout: 'Sair', signedAs: 'Conectado como {login}', noScreens: 'A sua conta não tem permissão para nenhuma tela.',
+  },
   error: {
     invalidCron: 'Expressão cron inválida.', taskNotFound: 'Tarefa não encontrada.', validation: 'Preencha os campos obrigatórios.',
     database: 'Falha no banco de dados.', io: 'Falha de leitura/gravação.', json: 'Dados corrompidos.', unknown: 'Erro inesperado.',
     syncProfileNotFound: 'Perfil de sincronismo não encontrado.', retentionProfileNotFound: 'Perfil de retenção não encontrado.', backupProfileNotFound: 'Perfil de backup não encontrado.', secret: 'A senha salva não pode ser lida nesta máquina. Digite-a de novo.',
+    web: { forbidden: 'Sem permissão para esta ação.', csrf: 'Sessão expirada. Recarregue a página.', cross_origin: 'Pedido de outra origem recusado.', unauthorized: 'Entre novamente.', rate_limited: 'Muitas tentativas. Aguarde um minuto.', unknown_command: 'Recurso indisponível no painel web.', github_unavailable: 'Não foi possível falar com o GitHub.', internal: 'Erro interno do servidor.' },
   },
 };

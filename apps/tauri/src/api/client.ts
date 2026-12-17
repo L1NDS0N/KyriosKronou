@@ -14,9 +14,50 @@ import type { RetentionAnalysis, RetentionInput, RetentionPlan, RetentionPolicy,
 import type { BackupProfile, BackupProfileInput, BackupRun, BackupTools, ConnectionInput, TargetInput, TargetTest, CronPreview, DashboardStats, HistoryEntry, ImportReport, SchedulerStatus, ServiceAction, ServiceStatus, Task, TaskInput } from './types';
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+/** Build do painel web (`npm run build:web`): mesmo React, servido pelo serviço. */
+export const isWeb = !isTauri && import.meta.env.VITE_TARGET === 'web';
 
 type Args = Record<string, unknown>;
-const call = <T>(cmd: string, args?: Args): Promise<T> => (isTauri ? invoke<T>(cmd, args) : mockBackend<T>(cmd, args));
+
+// Token anti-CSRF da sessão; vem de /api/me e vai em toda escrita.
+let csrf = '';
+export const UNAUTHORIZED_EVENT = 'kyrios:unauthorized';
+
+async function web<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    credentials: 'same-origin',
+    headers: method === 'POST' ? { 'content-type': 'application/json', 'x-csrf-token': csrf } : undefined,
+    body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
+  });
+  if (res.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  if (res.status === 204) return undefined as T;
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    // Mesmo formato de erro do invoke ({ code, message }): errorText funciona igual.
+    throw data && typeof data.code === 'string' ? data : { code: `error.web.${data?.error ?? res.status}`, message: String(data?.error ?? res.status) };
+  }
+  return data as T;
+}
+
+const call = <T>(cmd: string, args?: Args): Promise<T> =>
+  isTauri ? invoke<T>(cmd, args) : isWeb ? web<T>('POST', `/api/rpc/${cmd}`, args) : mockBackend<T>(cmd, args);
+
+export interface WebMe { githubId: number; login: string; name: string; avatar: string; scopes: string[]; csrf: string }
+export interface WebFlow { handle: string; userCode: string; verificationUri: string; interval: number; expiresIn: number }
+export type WebPoll = { status: 'pending'; interval: number } | { status: 'done' | 'expired' | 'denied' | 'forbidden' };
+
+/** Sessão do painel web (só existe no build web). */
+export const webAuth = {
+  me: async () => {
+    const me = await web<WebMe>('GET', '/api/me');
+    csrf = me.csrf;
+    return me;
+  },
+  start: () => web<WebFlow>('POST', '/auth/device/start'),
+  poll: (handle: string) => web<WebPoll>('POST', '/auth/device/poll', { handle }),
+  logout: () => web<void>('POST', '/auth/logout'),
+};
 
 export const api = {
   tasks: {

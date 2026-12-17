@@ -6,6 +6,7 @@
 
 pub mod access;
 pub mod perms;
+pub mod rpc;
 pub mod server;
 pub mod session;
 

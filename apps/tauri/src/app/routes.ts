@@ -21,21 +21,28 @@ export interface Route {
   icon: LucideIcon;
   component: ComponentType;
   dividerBefore?: boolean;
+  /** Tela do catálogo de escopos do painel web; sem ela, a rota só existe no app. */
+  webScreen?: string;
 }
 
 // Fonte única do menu: ordem, ícone, rótulo e tela. Antes isso vivia
 // espalhado entre index.html (botões), app.js (switch) e i18n.js.
 export const ROUTES = [
-  { id: 'dashboard', label: 'nav.dashboard', icon: LayoutDashboard, component: DashboardPage },
-  { id: 'tasks', label: 'nav.tasks', icon: Clock3, component: TasksPage },
-  { id: 'backup', label: 'nav.backups', icon: HardDriveDownload, component: BackupsPage },
-  { id: 'sync', label: 'nav.sync', icon: FolderSync, component: SyncPage },
-  { id: 'retention', label: 'nav.retention', icon: Trash2, component: RetentionPage },
+  { id: 'dashboard', label: 'nav.dashboard', icon: LayoutDashboard, component: DashboardPage, webScreen: 'monitor' },
+  { id: 'tasks', label: 'nav.tasks', icon: Clock3, component: TasksPage, webScreen: 'tasks' },
+  { id: 'backup', label: 'nav.backups', icon: HardDriveDownload, component: BackupsPage, webScreen: 'backups' },
+  { id: 'sync', label: 'nav.sync', icon: FolderSync, component: SyncPage, webScreen: 'sync' },
+  { id: 'retention', label: 'nav.retention', icon: Trash2, component: RetentionPage, webScreen: 'retention' },
   { id: 'network', label: 'nav.network', icon: Network, component: NetworkPage },
   { id: 'services', label: 'nav.services', icon: Server, component: ServicesPage },
-  { id: 'history', label: 'nav.history', icon: ClipboardList, component: HistoryPage, dividerBefore: true },
-  { id: 'logs', label: 'nav.logs', icon: FileText, component: LogsPage },
+  { id: 'history', label: 'nav.history', icon: ClipboardList, component: HistoryPage, dividerBefore: true, webScreen: 'history' },
+  { id: 'logs', label: 'nav.logs', icon: FileText, component: LogsPage, webScreen: 'logs' },
   { id: 'settings', label: 'nav.settings', icon: Settings, component: SettingsPage },
 ] as const satisfies readonly Route[];
 
 export type RouteId = (typeof ROUTES)[number]['id'];
+
+/** Rotas que a conta do painel web pode ver: precisa de `<tela>:view`. */
+export function webRoutes(scopes: readonly string[]): Route[] {
+  return (ROUTES as readonly Route[]).filter((r) => r.webScreen && scopes.includes(`${r.webScreen}:view`));
+}

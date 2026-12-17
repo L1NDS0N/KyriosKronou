@@ -102,7 +102,7 @@ pub async fn legacy_report(state: State<'_, AppState>) -> Result<Option<kyrios_c
 // ---- Backups ----------------------------------------------------------------
 
 use kyrios_core::backup::repo::BackupRepo;
-use kyrios_core::backup::{self, BackupProfileInput, BackupProfileView, BackupRun, Engine, ToolPaths};
+use kyrios_core::backup::{self, BackupProfileInput, BackupProfileView, BackupRun, ToolPaths};
 
 #[tauri::command]
 pub async fn list_backup_profiles(state: State<'_, AppState>) -> Result<Vec<BackupProfileView>> {
@@ -144,125 +144,26 @@ pub async fn backup_history(state: State<'_, AppState>, limit: Option<u32>) -> R
     BackupRepo(state.db.conn()).history(limit.unwrap_or(200).min(2000)).await
 }
 
-/// Conexão do formulário. Sem senha digitada, usa a guardada do perfil
-/// `profile_id` — a UI nunca recebe a senha para mandá-la de volta.
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ConnectionInput {
-    profile_id: Option<String>,
-    engine: Engine,
-    host: String,
-    port: Option<u16>,
-    user: String,
-    password: Option<String>,
-    #[serde(default = "yes")]
-    encrypt: bool,
-}
-fn yes() -> bool {
-    true
-}
-
-async fn connection(state: &AppState, c: ConnectionInput) -> Result<backup::Connection> {
-    let password = match (c.password, c.profile_id) {
-        (Some(p), _) => p,
-        (None, Some(id)) => kyrios_core::secrets::unprotect(&BackupRepo(state.db.conn()).get(&id).await?.password)?,
-        (None, None) => String::new(),
-    };
-    Ok(backup::Connection { engine: c.engine, host: c.host.trim().into(), port: c.port.unwrap_or(c.engine.default_port()), user: c.user.trim().into(), password, encrypt: c.encrypt })
-}
-
-/// Ferramenta ausente sai como chave i18n (`tool.*`); recusa do servidor,
-/// como a mensagem dele.
-fn conn_err(msg: String) -> kyrios_core::Error {
-    kyrios_core::Error::BackupConnection(msg)
-}
+use kyrios_core::forms::{self, BackupTools, ConnectionInput, TargetTest};
 
 #[tauri::command]
 pub async fn test_backup_connection(state: State<'_, AppState>, conn: ConnectionInput) -> Result<String> {
-    let c = connection(&state, conn).await?;
-    match c.engine {
-        Engine::Mysql => {
-            let client = backup::mysql::find_mysql_client(None).ok_or_else(|| conn_err("tool.mysqlMissing".into()))?;
-            backup::mysql::test_connection(&client, &c).await.map_err(|e| conn_err(e))
-        }
-        Engine::Sqlserver => backup::sqlserver::test_connection(&c).await.map_err(|e| conn_err(e)),
-    }
+    forms::test_backup_connection(state.db.conn(), conn).await
 }
 
 #[tauri::command]
 pub async fn list_backup_databases(state: State<'_, AppState>, conn: ConnectionInput) -> Result<Vec<String>> {
-    let c = connection(&state, conn).await?;
-    match c.engine {
-        Engine::Mysql => {
-            let client = backup::mysql::find_mysql_client(None).ok_or_else(|| conn_err("tool.mysqlMissing".into()))?;
-            backup::mysql::list_databases(&client, &c).await.map_err(|e| conn_err(e))
-        }
-        Engine::Sqlserver => backup::sqlserver::list_databases(&c).await.map_err(|e| conn_err(e)),
-    }
-}
-
-/// Quais ferramentas externas foram encontradas (a tela avisa antes de salvar).
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BackupTools {
-    mysqldump: Option<String>,
-    sqlpackage: Option<String>,
-    seven_zip: Option<String>,
+    forms::list_backup_databases(state.db.conn(), conn).await
 }
 
 #[tauri::command]
 pub fn backup_tools() -> BackupTools {
-    let s = |p: Option<std::path::PathBuf>| p.map(|p| p.display().to_string());
-    BackupTools {
-        mysqldump: s(backup::mysql::find_mysqldump(None)),
-        sqlpackage: s(backup::sqlserver::find_sqlpackage(None)),
-        seven_zip: s(backup::compress::find_7z(None)),
-    }
+    forms::backup_tools()
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TargetTest {
-    detail: String,
-    /// SFTP: chave vista; a UI mostra para o operador conferir e fixar.
-    host_key: Option<String>,
-}
-
-/// Testa um destino do formulário. Sem senha digitada usa a salva do
-/// destino `target.id` do perfil `profile_id`. Conferir a chave SFTP contra
-/// a fixada vale aqui também: o teste não ensina chave nova sozinho.
 #[tauri::command]
 pub async fn test_upload_target(state: State<'_, AppState>, profile_id: Option<String>, target: backup::TargetInput) -> Result<TargetTest> {
-    let stored = match profile_id {
-        Some(id) => BackupRepo(state.db.conn()).get(&id).await?.targets.into_iter().find(|t| Some(&t.id) == target.id.as_ref()),
-        None => None,
-    };
-    let password = match (&target.password, &stored) {
-        (Some(p), _) => p.clone(),
-        (None, Some(t)) => kyrios_core::secrets::unprotect(&t.password)?,
-        (None, None) => String::new(),
-    };
-    let same = stored.as_ref().is_some_and(|t| t.host == target.host.trim() && t.port == target.port);
-    let t = backup::upload::UploadTarget {
-        id: target.id.clone().unwrap_or_default(),
-        kind: target.kind,
-        host: target.host.trim().into(),
-        port: target.port,
-        user: target.user.trim().into(),
-        password: String::new(),
-        has_password: false,
-        path: target.path.trim().into(),
-        tls: target.tls,
-        host_key: match target.host_key.as_deref() {
-            Some("") => None,
-            Some(k) => Some(k.to_string()),
-            None if same => stored.and_then(|t| t.host_key),
-            None => None,
-        },
-        enabled: true,
-    };
-    let (detail, learned) = backup::upload::test(&t, &password).await.map_err(conn_err)?;
-    Ok(TargetTest { detail, host_key: learned.host_key.or(t.host_key) })
+    forms::test_upload_target(state.db.conn(), profile_id, target).await
 }
 
 use kyrios_core::retention::{self, analyze::Analysis, plan::Plan, policy::Policy, repo::{RetentionInput, RetentionProfile, RetentionRepo, RetentionRun}};
@@ -370,13 +271,7 @@ pub async fn sync_history(state: State<'_, AppState>, limit: Option<u32>) -> Res
 /// `profile_id` (a UI nunca recebe a senha salva).
 #[tauri::command]
 pub async fn test_sync_destination(state: State<'_, AppState>, dest: Destination, password: Option<String>, profile_id: Option<String>) -> Result<TargetTest> {
-    let pw = match (password, profile_id) {
-        (Some(p), _) => p,
-        (None, Some(id)) => kyrios_core::secrets::unprotect(&SyncRepo(state.db.conn()).get(&id).await?.password)?,
-        (None, None) => String::new(),
-    };
-    let (detail, learned) = ksync::dest::test(&dest, &pw).await.map_err(kyrios_core::Error::Sync)?;
-    Ok(TargetTest { detail, host_key: learned.host_key.or(dest.host_key) })
+    forms::test_sync_destination(state.db.conn(), dest, password, profile_id).await
 }
 
 // ─── Logs ───

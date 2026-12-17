@@ -116,3 +116,48 @@ async fn painel_desligado_nega_e_escuta_local_por_padrao() {
     assert_eq!(login(&app).await.0["status"], "forbidden");
     assert!(kyrios_web::server::bind_addr(&WebAccess::default()).ip().is_loopback());
 }
+
+async fn session(app: &axum::Router) -> (String, String) {
+    let cookie = login(app).await.1.unwrap();
+    let (_, _, me) = call(app, Request::get("/api/me").header(header::COOKIE, &cookie).body(Body::empty()).unwrap()).await;
+    (cookie, me["csrf"].as_str().unwrap().to_string())
+}
+
+fn rpc(cmd: &str, cookie: &str, csrf: &str, body: Value) -> Request<Body> {
+    Request::post(format!("/api/rpc/{cmd}")).header(header::COOKIE, cookie).header("x-csrf-token", csrf).header(header::CONTENT_TYPE, "application/json").body(Body::from(body.to_string())).unwrap()
+}
+
+#[tokio::test]
+async fn rpc_respeita_escopo_e_nao_devolve_senha() {
+    let (app, db) = setup(Fake(1, "dona"), vec![WebUser { github_id: Some(1), login: "dona".into(), scopes: vec!["backups".into(), "tasks:view".into()] }]).await;
+    let (cookie, csrf) = session(&app).await;
+
+    let input = json!({ "input": { "name": "Prod", "engine": "mysql", "host": "db", "user": "root", "password": "senha-ultra-secreta", "backupPath": "/tmp/bk", "cronExpression": "0 2 * * *" } });
+    let (s, _, created) = call(&app, rpc("create_backup_profile", &cookie, &csrf, input)).await;
+    assert_eq!(s, StatusCode::OK, "{created}");
+    assert_eq!(created["hasPassword"], true);
+    let (_, _, list) = call(&app, rpc("list_backup_profiles", &cookie, &csrf, json!({}))).await;
+    assert!(!list.to_string().contains("senha-ultra-secreta") && !created.to_string().contains("senha-ultra"));
+    // Nem cifrada ela sai.
+    let stored: String = db.conn().query("SELECT password FROM backup_profiles", ()).await.unwrap().next().await.unwrap().unwrap().get(0).unwrap();
+    assert!(!list.to_string().contains(&stored));
+
+    assert_eq!(call(&app, rpc("list_tasks", &cookie, &csrf, json!({}))).await.0, StatusCode::OK);
+    assert_eq!(call(&app, rpc("create_task", &cookie, &csrf, json!({}))).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&app, rpc("update_install", &cookie, &csrf, json!({}))).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call(&app, rpc("list_tasks", &cookie, "", json!({}))).await.0, StatusCode::FORBIDDEN);
+    // Erro de validação volta como {code, message}, igual ao app.
+    let (s, _, err) = call(&app, rpc("update_backup_profile", &cookie, &csrf, json!({ "id": "nao-existe", "input": {} }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(err["code"].as_str().unwrap().starts_with("error."), "{err}");
+}
+
+#[test]
+fn caminho_estatico_nao_sai_da_raiz() {
+    use kyrios_web::server::safe_relative;
+    assert_eq!(safe_relative("/assets/app.js").unwrap(), std::path::PathBuf::from("assets/app.js"));
+    assert!(safe_relative("/").unwrap().as_os_str().is_empty());
+    for bad in ["/../etc/passwd", "/assets/../../x", "/a/./b", "/C:/Windows", "/a\\..\\b"] {
+        assert!(safe_relative(bad).is_none(), "{bad}");
+    }
+}

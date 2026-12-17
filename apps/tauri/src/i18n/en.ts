@@ -247,9 +247,16 @@ export const en: Messages = {
     busy: '{0} run(s) in progress. Install when they finish, so a backup or sync is not cut short.',
     nothingPending: 'Check for the update again before installing.',
   },
+  web: {
+    title: 'Web panel', desc: 'Sign in with your GitHub account. Only accounts allowed by the administrator in the app have access.',
+    signIn: 'Sign in with GitHub', code: 'Enter this code on GitHub:', open: 'Open github.com/login/device', waiting: 'Waiting for approval on GitHub…',
+    forbidden: 'This GitHub account has no access to this panel.', denied: 'Access was denied on GitHub.', expired: 'The code expired. Try again.',
+    retry: 'Try again', logout: 'Sign out', signedAs: 'Signed in as {login}', noScreens: 'Your account has no permission for any screen.',
+  },
   error: {
     invalidCron: 'Invalid cron expression.', taskNotFound: 'Task not found.', validation: 'Fill in the required fields.',
     database: 'Database failure.', io: 'Read/write failure.', json: 'Corrupted data.', unknown: 'Unexpected error.',
     syncProfileNotFound: 'Sync profile not found.', retentionProfileNotFound: 'Retention profile not found.', backupProfileNotFound: 'Backup profile not found.', secret: 'The saved password cannot be read on this machine. Type it again.',
+    web: { forbidden: 'You are not allowed to do this.', csrf: 'Session expired. Reload the page.', cross_origin: 'Cross-origin request refused.', unauthorized: 'Sign in again.', rate_limited: 'Too many attempts. Wait a minute.', unknown_command: 'Not available in the web panel.', github_unavailable: 'Could not reach GitHub.', internal: 'Internal server error.' },
   },
 };

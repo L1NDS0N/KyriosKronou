@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "node scripts/build-sidecar.mjs && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "node scripts/build-sidecar.mjs --release && npm run build",
+    "beforeBuildCommand": "node scripts/build-sidecar.mjs --release && npm run build && npm run build:web",
     "frontendDist": "../dist"
   },
   "app": {
@@ -46,7 +46,10 @@
     "externalBin": [
       "binaries/kyrios-chronos-service"
     ],
-    "publisher": "l1nds0n"
+    "publisher": "l1nds0n",
+    "resources": {
+      "../dist-web/": "web/"
+    }
   },
   "mainBinaryName": "KyriosChronos",
   "plugins": {

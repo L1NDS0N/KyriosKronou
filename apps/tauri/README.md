@@ -278,12 +278,25 @@ de pé com ninguém logado. Desligado (padrão), não abre porta nenhuma.
 - Cabeçalhos CSP, `X-Frame-Options` e `no-store`.
 - Login, recusa e logout vão para a auditoria com autor e IP.
 
-Rotas por enquanto: `/api/health`, `/auth/device/{start,poll}`, `/auth/logout`, `/api/me`,
-`/api/tasks`, `/api/history`. Ainda faltam:
+**O frontend do painel é o mesmo React do app.**
+- `npm run build:web` gera `dist-web/` com `VITE_TARGET=web`. Nesse modo o `client.ts` troca `invoke` por
+  `POST /api/rpc/<comando>`, com os mesmos nomes e argumentos dos comandos Tauri e o mesmo formato de erro.
+- O servidor despacha esses comandos no `kyrios-web/src/rpc.rs`, que chama o núcleo exatamente como o app.
+  Cada comando exige um escopo; o que não está na tabela não existe pela web (bandeja, atualização,
+  controle do serviço, exportar para um caminho do servidor). Rede e Serviços ainda não estão no painel.
+- A lógica de formulário que usa senha guardada (testar conexão, listar bancos, testar destino) foi
+  para `kyrios_core::forms`: app e painel chamam a mesma função, e a senha nunca sai.
+- O menu mostra só as telas com `<tela>:view`. O login é por Device Flow em tela própria.
+- O instalador põe o build em `web/` ao lado do serviço (`bundle.resources`); `KYRIOS_WEB_ROOT` sobrepõe.
+  O `build.rs` do Tauri exige a pasta, então rode `npm run build:web` uma vez antes de `cargo test`.
+- Arquivos estáticos não saem da pasta (`..`, unidade e `\\` são recusados) e rota desconhecida cai no
+  `index.html`. CSP com `font-src 'self' data:`: o Vite embute fontes pequenas, medido no navegador.
 
-- as demais rotas;
-- a tela de allowlist no app;
-- o frontend web, que vai reaproveitar o React com outro `client.ts`.
+Ainda faltam:
+
+- a tela de allowlist no app (por ora, `web_access` no banco);
+- Rede e Serviços pela web;
+- log ao vivo das execuções no navegador.
 
 ## Turso no lugar do SQLite?
 

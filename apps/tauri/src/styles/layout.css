@@ -43,3 +43,7 @@
 .topbar-right { display: flex; align-items: center; gap: 10px; }
 .page-container { flex: 1; overflow: auto; padding: 8px var(--page-px) 40px; container: content / inline-size; }
 .page { animation: pageIn .3s cubic-bezier(.4,0,.2,1); min-width: 0; }
+/* Login do painel web: cartão centralizado sobre o mesmo fundo do app. */
+.web-login { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+.web-login .card { width: min(440px, 100%); }
+.web-login .card-body > * + * { margin-top: 12px; }

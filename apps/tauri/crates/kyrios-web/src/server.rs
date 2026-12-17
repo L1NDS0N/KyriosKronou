@@ -8,7 +8,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::extract::{ConnectInfo, FromRequestParts, Query, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Path, Query, State};
 use axum::http::header::{self, HeaderMap, HeaderValue};
 use axum::http::request::Parts;
 use axum::http::{Method, StatusCode};
@@ -88,6 +88,8 @@ struct Inner {
     api_limit: Limiter,
     /// Só com TLS na frente o cookie leva `Secure`.
     https: bool,
+    /// Build web do React (`npm run build:web`).
+    web_root: std::path::PathBuf,
 }
 
 impl WebState {
@@ -101,6 +103,7 @@ impl WebState {
             auth_limit: Limiter::new(20, Duration::from_secs(300)),
             api_limit: Limiter::new(600, Duration::from_secs(60)),
             https: false,
+            web_root: web_root(),
         })))
     }
 }
@@ -211,7 +214,7 @@ async fn guard(State(st): State<WebState>, ConnectInfo(addr): ConnectInfo<Socket
     h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     h.insert("x-frame-options", HeaderValue::from_static("DENY"));
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
-    h.insert("content-security-policy", HeaderValue::from_static("default-src 'self'; img-src 'self' https://avatars.githubusercontent.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"));
+    h.insert("content-security-policy", HeaderValue::from_static("default-src 'self'; img-src 'self' data: https://avatars.githubusercontent.com; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     res
 }
@@ -227,6 +230,8 @@ pub fn router(st: WebState) -> Router {
         .route("/api/me", get(me))
         .route("/api/tasks", get(tasks))
         .route("/api/history", get(history))
+        .route("/api/rpc/{cmd}", post(rpc))
+        .fallback(get(static_file))
         .layer(middleware::from_fn_with_state(st.clone(), guard))
         .with_state(st)
 }
@@ -354,4 +359,73 @@ pub async fn serve(conn: Connection, stop: impl std::future::Future<Output = ()>
     tracing::info!(target: "kyrios_web", %addr, "painel web escutando");
     axum::serve(listener, router(st).into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(stop).await?;
     Ok(())
+}
+
+async fn rpc(State(st): State<WebState>, user: User, Path(cmd): Path<String>, body: Option<Json<Value>>) -> Result<Json<Value>, Response> {
+    let scope = crate::rpc::scope(&cmd).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "unknown_command").into_response())?;
+    user.need(scope).map_err(IntoResponse::into_response)?;
+    let args = body.map(|b| b.0).unwrap_or(Value::Null);
+    if crate::rpc::mutates(&cmd) {
+        // Só o comando e o alvo: os argumentos podem trazer senha.
+        user.audit(&format!("web.{cmd}"), json!({ "id": args.get("id") }));
+    }
+    match crate::rpc::dispatch(&st.0.conn, &cmd, &args).await {
+        Ok(v) => Ok(Json(v)),
+        // Banco e disco são detalhe interno; o resto já é texto feito para a UI.
+        Err(e @ (kyrios_core::Error::Db(_) | kyrios_core::Error::Io(_))) => Err(internal(e).into_response()),
+        Err(e) => Err((StatusCode::BAD_REQUEST, Json(serde_json::to_value(&e).unwrap_or(Value::Null))).into_response()),
+    }
+}
+
+/// `KYRIOS_WEB_ROOT`, ou a pasta `web` ao lado do executável (onde o instalador põe o build).
+fn web_root() -> std::path::PathBuf {
+    if let Ok(dir) = std::env::var("KYRIOS_WEB_ROOT") {
+        return dir.into();
+    }
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("web"))).unwrap_or_else(|| "web".into())
+}
+
+/// Caminho relativo seguro dentro da raiz: só componentes normais, nada de
+/// `..`, raiz ou prefixo de unidade — a URL não sai da pasta do build.
+pub fn safe_relative(path: &str) -> Option<std::path::PathBuf> {
+    let mut out = std::path::PathBuf::new();
+    for part in path.split('/').filter(|p| !p.is_empty()) {
+        if part == "." || part == ".." || part.contains('\\') || part.contains(':') || part.contains('\0') {
+            return None;
+        }
+        out.push(part);
+    }
+    Some(out)
+}
+
+fn content_type(path: &std::path::Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        _ => "application/octet-stream",
+    }
+}
+
+async fn static_file(State(st): State<WebState>, uri: axum::http::Uri) -> Response {
+    let path = uri.path();
+    if path.starts_with("/api/") || path.starts_with("/auth/") {
+        return ApiError(StatusCode::NOT_FOUND, "not_found").into_response();
+    }
+    let Some(rel) = safe_relative(path) else { return ApiError(StatusCode::NOT_FOUND, "not_found").into_response() };
+    let mut file = st.0.web_root.join(&rel);
+    // Rota do SPA (sem arquivo correspondente) cai no index.html.
+    if rel.as_os_str().is_empty() || !tokio::fs::metadata(&file).await.map(|m| m.is_file()).unwrap_or(false) {
+        file = st.0.web_root.join("index.html");
+    }
+    match tokio::fs::read(&file).await {
+        Ok(bytes) => ([(header::CONTENT_TYPE, content_type(&file))], bytes).into_response(),
+        Err(_) => (StatusCode::NOT_FOUND, "web panel not installed").into_response(),
+    }
 }
