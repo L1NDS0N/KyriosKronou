@@ -8,7 +8,15 @@ Windows headless e painel web — as três superfícies rodando o mesmo código.
   (`KyriosChronos`). Nunca misture: nome de arquivo em grego quebra o instalador e o NSSM.
 - **Idiomas da UI**: pt-BR e en. Toda string visível passa pelo i18n.
 
-## Comandos
+## Estrutura do repositório
+
+| Pasta | O quê |
+|---|---|
+| `apps/electron/` | App atual (Electron + serviço + painel web). Em produção. Todos os caminhos abaixo (`src/`, `tests/`, `scripts/`) são relativos a esta pasta. |
+| `apps/tauri/` | Reescrita em Tauri 2 + React + Rust, com banco libSQL/Turso. Em construção — veja `apps/tauri/README.md`. |
+| `docs/` | Screenshots e testes manuais (compartilhados). |
+
+## Comandos (Electron — rode dentro de `apps/electron/`)
 
 | | |
 |---|---|
@@ -19,7 +27,23 @@ Windows headless e painel web — as três superfícies rodando o mesmo código.
 | `node scripts/package-app.js` | Empacota (não use `electron-packager` pela linha de comando) |
 | `./Build-Installer.ps1` | Instalador NSIS |
 
-## Arquitetura
+### Tauri (rode dentro de `apps/tauri/`)
+
+| | |
+|---|---|
+| `npm test` / `npx tsc -b` | Testes e tipos do frontend |
+| `cargo test -p kyrios-core` | Testes do núcleo Rust |
+| `npm run dev` | Frontend no navegador com backend de prévia (`src/api/mock.ts`) |
+| `npm run tauri dev` | App completo |
+| `cargo run -p kyrios-service -- console` | Serviço em primeiro plano (testa o lease contra a GUI) |
+| `node scripts/build-sidecar.mjs` | Põe o binário do serviço em `src-tauri/binaries/` (o build do Tauri exige) |
+
+Na versão Tauri, `crates/kyrios-core` não pode depender de Tauri (é o que o serviço vai
+carregar); `src-tauri` é casca. Estilos só em `src/styles/` (cores só em `tokens.css`);
+chamadas ao backend só em `src/api/client.ts`; textos em `src/i18n/` (o `en` é tipado a
+partir do `pt-BR`).
+
+## Arquitetura (Electron)
 
 ```
 src/renderer  ──window.api──▶ src/main/preload.js ──IPC──▶ main.js ──▶ src/main/*
@@ -30,8 +54,8 @@ src/web       ────fetch─────▶ src/main/apiServer.js ──�
 `src/main/*` não conhece Electron nem Express — é o que permite o serviço carregar
 os mesmos módulos. **Nada em `src/main/` que o serviço use pode importar `electron`.**
 
-Antes de mexer num módulo, consulte `graphify-out/CODEBASE-GRAPH.md` (quem depende dele)
-e, para trabalho no painel web, `graphify-out/PARIDADE-WEB.md`.
+Antes de mexer num módulo, consulte `apps/electron/graphify-out/CODEBASE-GRAPH.md` (quem depende dele)
+e, para trabalho no painel web, `apps/electron/graphify-out/PARIDADE-WEB.md`.
 
 ## Regras que vieram de bugs reais
 

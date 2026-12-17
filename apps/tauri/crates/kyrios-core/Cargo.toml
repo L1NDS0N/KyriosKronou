@@ -1,0 +1,46 @@
+[package]
+name = "kyrios-core"
+description = "Núcleo do Kyrios Chronos: domínio, cron, banco e execução. Não conhece Tauri."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Réplica embutida do Turso Cloud: leituras locais, sincronização com a nuvem.
+turso-sync = ["libsql/replication", "libsql/remote", "libsql/sync", "libsql/tls"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+libsql = { version = "0.10", default-features = false, features = ["core"] }
+base64 = "0.22"
+sha2 = "0.10"
+# SQL Server em Rust puro: senha não-ASCII chega intacta (o sqlcmd a passaria
+# pela code page ANSI, o mesmo bug do mysqldump com -p).
+tiberius = { version = "0.12", features = ["tds73"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+suppaftp = { version = "13", features = ["tokio-rustls-ring"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+rustls-native-certs = "0.8"
+russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "cipher-aes-cbc", "kex-dh", "kex-ecdh", "key-rsa", "key-ecdsa", "hash-sha1"] }
+russh-sftp = "4"
+regex = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+notify = { version = "8", default-features = false }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std", "fmt", "ansi"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_NetworkManagement_WNet", "Win32_Security", "Win32_Security_Authorization", "Win32_UI_Shell", "Win32_System_Com", "Win32_System_SystemInformation", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

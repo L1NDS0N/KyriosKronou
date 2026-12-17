@@ -13,9 +13,9 @@ on:
   push:
     branches: [master]
     paths-ignore:
-      - CHANGELOG.md
-      - package.json
-      - package-lock.json
+      - apps/electron/CHANGELOG.md
+      - apps/electron/package.json
+      - apps/electron/package-lock.json
     tags:
       - 'v*.*.*'
   workflow_dispatch:
@@ -47,6 +47,11 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+# O app Electron vive em apps/electron (a reescrita em Tauri fica em apps/tauri).
+defaults:
+  run:
+    working-directory: apps/electron
+
 jobs:
   # Testes e build correm em paralelo. A build é a etapa longa - baixa o
   # Electron, compila o instalador - e esperar a suíte antes de começar custava
@@ -70,6 +75,7 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+          cache-dependency-path: apps/electron/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -109,7 +115,7 @@ jobs:
           path: |
             .cache/electron
             .cache/electron-builder
-          key: electron-win-x64-${{ hashFiles('package-lock.json') }}
+          key: electron-win-x64-${{ hashFiles('apps/electron/package-lock.json') }}
           restore-keys: |
             electron-win-x64-
 
@@ -176,6 +182,7 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
+          cache-dependency-path: apps/electron/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -225,8 +232,8 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           path: |
-            dist/*.exe
-            dist/latest.yml
+            apps/electron/dist/*.exe
+            apps/electron/dist/latest.yml
 
   # Só chega aqui com os dois jobs acima verdes. É este `needs` que impede um
   # teste vermelho de virar uma release publicada: a build pode ter terminado e
@@ -254,7 +261,7 @@ jobs:
           # os arquivos soltos na raiz, e não em build/dist/. Um find atrás de
           # build/dist/ falhou com "No such file or directory" mesmo com os
           # arquivos baixados.
-          path: build
+          path: apps/electron/build
 
       # O bump usa o npm e o changelog usa node, e este job roda em Ubuntu.
       - name: Set up Node.js
@@ -262,6 +269,7 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+          cache-dependency-path: apps/electron/package-lock.json
 
       # Só chega aqui com os testes verdes, e é aqui que a versão sobe: o
       # package.json é bumpado, o changelog é escrito e a tag é criada. Se os
