@@ -9,6 +9,7 @@ pub mod client;
 pub mod daemon;
 pub mod github;
 pub mod hooks;
+pub mod installer;
 pub mod model;
 
 use std::path::PathBuf;

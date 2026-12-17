@@ -225,6 +225,17 @@ Windows (`HKCU\…\Run`, abre escondido com `--minimized`).
 Medido: sem a biblioteca de bandeja (Linux sem appindicator) o tray dá *panic*, não erro;
 o setup o captura e, sem ícone, fechar volta a fechar de verdade (nunca esconde sem volta).
 
+### Instalar o Syncthing (Rede)
+
+Botão "Instalar pelo Chocolatey" quando o Syncthing não está instalado (`syncthing::installer`).
+- **Licença:** o Syncthing é GPLv3 e não entra no instalador do Kyrios (MIT).
+- **Bootstrap do Chocolatey:** o `install.ps1` é baixado sem seguir redirecionamento e conferido contra o
+  SHA-256 fixado (o mesmo do Electron; conferido de novo em 2026-12 contra o publicado). Só então roda
+  por `-File`. Hash diferente não executa nada; para destravar, `KYRIOS_CHOCO_SCRIPT_SHA256`.
+- **Versão:** o pacote tem a versão resolvida e fixada (`choco search --exact`) antes do `choco install`.
+- **No app:** pelo binário do serviço elevado (`kyrios-chronos-service syncthing-install`, UAC).
+- **No painel:** o serviço (LocalSystem) instala direto, com escopo `network:run`. Tudo vai para a auditoria.
+
 ### Tarefas pré/pós-sincronismo (Rede)
 
 No editor da pasta: uma tarefa já cadastrada para **antes** e outra para **depois** de sincronizar.
@@ -354,7 +365,8 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Sincronismo: vigiar a pasta
 - [x] Rede (Syncthing): daemon, métricas, pastas (tipo, avançado, versionamento, filtros), dispositivos com autorização GitHub
 - [x] Rede: tarefas pré/pós-sincronismo
-- [ ] Rede: instâncias (cópia local), compressão das pastas, instalação pelo Chocolatey
+- [x] Rede: instalação do Syncthing pelo Chocolatey (script conferido por hash)
+- [ ] Rede: instâncias (cópia local), compressão das pastas
 - [x] Logs: arquivo compartilhado GUI × serviço, abas logs/erros/auditoria, filtros, exportação
 - [x] Serviços NSSM: listar, criar, editar, iniciar/parar/reiniciar, remover (UAC)
 - [x] Bandeja (menu, fechar para a bandeja, iniciar com o Windows)

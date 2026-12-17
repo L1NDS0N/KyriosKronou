@@ -124,6 +124,8 @@ export const api = {
     status: () => call<NetworkStatus>('network_status'),
     /** `true` = já estava de pé. */
     start: () => call<boolean>('network_start'),
+    /** Chocolatey (UAC no app; direto pelo serviço no painel web). */
+    install: () => call<NetworkStatus>('network_install'),
     stop: () => call<boolean>('network_stop'),
     overview: () => call<NetworkOverview>('network_overview'),
     folders: () => call<FolderView[]>('network_folders'),

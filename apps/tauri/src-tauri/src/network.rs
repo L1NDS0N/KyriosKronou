@@ -135,3 +135,10 @@ pub async fn network_save_folder_hooks(state: State<'_, AppState>, hooks: Folder
     tracing::info!(target: "audit", folder = %saved.folder_id, pre = ?saved.pre_task_id, post = ?saved.post_task_id, blocks = saved.pre_blocks, actor = %who, "gatilhos da pasta da rede gravados");
     Ok(saved)
 }
+
+/// Instala pelo Chocolatey via binário do serviço elevado (UAC).
+#[tauri::command]
+pub async fn network_install(state: State<'_, AppState>) -> std::result::Result<DaemonStatus, crate::service::ServiceError> {
+    crate::service::elevate("syncthing-install").await?;
+    Ok(state.network.status().await)
+}

@@ -162,6 +162,9 @@ export const en: Messages = {
   history: { when: 'When', task: 'Task', status: 'Status', duration: 'Duration', message: 'Message', empty: 'No runs recorded.' },
   status: { success: 'Success', error: 'Error', timeout: 'Timed out', busy: 'Busy', partial: 'Partial' },
   network: {
+    install: 'Install with Chocolatey', installing: 'Installing…', installHint: 'Windows will ask for administrator permission. Chocolatey is installed first if missing, and its script only runs if the hash matches.',
+    installWebHint: 'The Kyrios service installs it directly. Chocolatey is installed first if missing, and its script only runs if the hash matches.',
+    installFailed: 'Installation failed: {0}', chocoHashMismatch: 'The Chocolatey installer changed and was not verified; nothing was run (hash {0}).',
     hooks: 'Folder tasks', hooksHint: 'Tasks already in the Scheduler. Pre runs when the folder gets something to sync; post when it reaches 100%. At most once every 5 minutes.',
     preTask: 'Before syncing', postTask: 'After syncing', noTask: 'None', taskDisabled: 'disabled',
     preBlocks: 'If the before task fails, pause the folder', hookTaskMissing: 'The linked task no longer exists.', hookTaskDisabled: 'The linked task is disabled.',

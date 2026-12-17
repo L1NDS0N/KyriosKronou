@@ -173,6 +173,15 @@ fn main() {
             init_file_log();
             nssm_op(std::env::args().nth(2).unwrap_or_default())
         }
+        // Chamado elevado pela GUI. Sem argumento do usuário: o que roda é decidido
+        // aqui (script do Chocolatey conferido por hash, versão fixada).
+        "syncthing-install" => {
+            init_file_log();
+            let who = std::env::var("USERNAME").unwrap_or_default();
+            let r = runtime().block_on(kyrios_core::syncthing::installer::install());
+            tracing::info!(target: "audit", actor = %who, ok = r.is_ok(), version = ?r.as_ref().ok().map(|i| i.version.clone()), error = ?r.as_ref().err().map(|e| e.to_string()), "instalação do Syncthing");
+            r.map(|_| ()).map_err(Into::into)
+        }
         "status" => {
             println!("{:?}", kyrios_service::status());
             Ok(())

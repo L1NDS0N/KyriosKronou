@@ -208,6 +208,7 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
       case 'network_overview':
         if (!net.running) throw netErr('network.notRunning');
         return { deviceID: ME, version: 'v2.1.4', os: 'windows', arch: 'amd64', uptimeSecs: 93_784, inRate: 12_800, outRate: 2_048, inBytes: 734_003_200, outBytes: 52_428_800, localFiles: 18_402, localDirs: 1_204, localBytes: 48_318_382_080, listenersOk: 3, listenersTotal: 3, discoveryEnabled: true, discoveryOk: 4, discoveryTotal: 5, connections: 1 };
+      case 'network_install': net = { ...net, installed: true }; return net;
       case 'network_folders': if (!net.running) throw netErr('network.notRunning'); return netFolders;
       case 'network_save_folder': {
         const f = args.folder as StFolder;

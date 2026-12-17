@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, UserCheck, ArrowDownToLine, ArrowUpFromLine, Clock, Compass, Database, FolderSync, HardDrive, LogOut, MonitorSmartphone, Pencil, Play, Plus, Radio, RefreshCw, ShieldCheck, Square, Trash2, Unplug } from 'lucide-react';
+import { Activity, UserCheck, ArrowDownToLine, ArrowUpFromLine, Clock, Compass, Database, FolderSync, HardDrive, LogOut, MonitorSmartphone, Pencil, Play, Plus, Radio, RefreshCw, ShieldCheck, Square, Trash2, Unplug, Download } from 'lucide-react';
 import { api, isWeb } from '../../api/client';
 import type { DeviceFlow, DeviceView, FolderView, NetworkOverview } from '../../api/types';
 import { Badge, Button, Callout, Card, DataTable, EmptyState, Field, Input, Modal, StatCard, StatsGrid, type Column } from '../../components/ui';
@@ -133,7 +133,11 @@ export function NetworkPage() {
         ? <Button icon={Square} disabled={busy} onClick={() => void act(() => api.network.stop())}>{t('network.stop')}</Button>
         : <Button variant="primary" icon={Play} disabled={busy} onClick={() => void act(() => api.network.start())}>{busy ? t('network.starting') : t('network.start')}</Button>)}>
         {st && !st.installed && (
-          <EmptyState icon={Unplug} title={t('network.installTitle')} text={t('network.installDesc')} />
+          <>
+            <EmptyState icon={Unplug} title={t('network.installTitle')} text={t('network.installDesc')} />
+            <p className="field-hint">{t(isWeb ? 'network.installWebHint' : 'network.installHint')}</p>
+            <Button variant="primary" icon={Download} disabled={busy} onClick={() => void act(() => api.network.install())}>{busy ? t('network.installing') : t('network.install')}</Button>
+          </>
         )}
         {st?.installed && (
           <div className="list-item-meta">

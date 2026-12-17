@@ -103,6 +103,7 @@ pub fn run() {
             web::web_access_get,
             web::web_access_save,
             network::network_folder_hooks,
+            network::network_install,
             network::network_save_folder_hooks,
             commands::list_tasks,
             commands::create_task,
