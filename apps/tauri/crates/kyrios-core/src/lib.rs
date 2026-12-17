@@ -31,3 +31,21 @@ pub mod transfer;
 pub mod trusted;
 
 pub use error::{Error, Result};
+
+#[cfg(test)]
+pub(crate) mod testutil {
+    /// Caminho absoluto nesta plataforma a partir da notação Unix dos testes:
+    /// `/dados/pasta` vira `C:\dados\pasta` no Windows, onde `/dados` não é
+    /// absoluto (falta a unidade) e cairia em `NotAbsolute` antes da regra
+    /// que o teste quer provar.
+    pub fn abs(unix: &str) -> String {
+        if cfg!(windows) { format!("C:{}", unix.replace('/', "\\")) } else { unix.to_string() }
+    }
+
+    /// Processo filho que fica vivo até o `kill` (espera a entrada padrão).
+    pub fn live_process() -> std::process::Child {
+        let mut cmd = if cfg!(windows) { std::process::Command::new("cmd") } else { std::process::Command::new("cat") };
+        cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        cmd.spawn().unwrap()
+    }
+}

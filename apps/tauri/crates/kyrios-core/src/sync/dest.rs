@@ -91,7 +91,9 @@ pub fn check_fs_root(raw: &str) -> Result<PathBuf, String> {
     if raw.trim().is_empty() || !(p.is_absolute() || raw.trim().starts_with("\\\\")) {
         return Err("sync.destNotAbsolute".into());
     }
-    if p.parent().is_none() || p.components().filter(|c| matches!(c, Component::Normal(_))).count() == 0 {
+    // Léxico: `C:\dados\..` também é a raiz.
+    let l = crate::syncthing::model::lexical(&p);
+    if l.parent().is_none() || l.components().filter(|c| matches!(c, Component::Normal(_))).count() == 0 {
         return Err("sync.destIsRoot".into());
     }
     if let Some(root) = smb::share_root(raw) {
@@ -402,8 +404,18 @@ mod tests {
     #[test]
     fn destino_em_disco_nunca_na_raiz() {
         assert_eq!(check_fs_root("relativa").unwrap_err(), "sync.destNotAbsolute");
-        assert_eq!(check_fs_root("/").unwrap_err(), "sync.destIsRoot");
-        assert!(check_fs_root("/tmp/x").is_ok());
+        let abs = crate::testutil::abs;
+        assert_eq!(check_fs_root(&abs("/")).unwrap_err(), "sync.destIsRoot");
+        assert_eq!(check_fs_root(&abs("/tmp/..")).unwrap_err(), "sync.destIsRoot", "`..` que volta à raiz");
+        assert_eq!(check_fs_root(r"\\srv\share").unwrap_err(), "sync.destIsRoot");
+        assert_eq!(check_fs_root(r"\\srv\share\").unwrap_err(), "sync.destIsRoot");
+        assert!(check_fs_root(r"\\srv\share\bk").is_ok());
+        #[cfg(windows)]
+        {
+            assert_eq!(check_fs_root(r"C:").unwrap_err(), "sync.destNotAbsolute");
+            assert_eq!(check_fs_root(r"\\srv\share\x\..").unwrap_err(), "sync.destIsRoot");
+        }
+        assert!(check_fs_root(&abs("/tmp/x")).is_ok());
     }
 
     #[tokio::test]

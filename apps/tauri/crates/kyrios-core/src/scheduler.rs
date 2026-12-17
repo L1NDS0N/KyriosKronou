@@ -541,13 +541,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cfg = DbConfig::Local { path: dir.path().join("k.db") };
         let db = Db::open(&cfg).await.unwrap();
-        // Serviço "vivo" = este próprio processo com outro papel? Não: use o PID 1, que existe.
-        let svc = Lease::with_pid(db.conn(), Role::Service, 1);
+        // O "serviço" precisa ser um processo vivo de verdade, checado pelo
+        // `is_pid_alive` real. Antes era o PID 1, que no Windows não existe
+        // (lá a GUI via o dono morto e tomava o lease: falha só do teste).
+        let mut alive = crate::testutil::live_process();
+        let svc = Lease::with_pid(db.conn(), Role::Service, alive.id());
         assert!(svc.refresh().await.unwrap());
         let mut gui = Scheduler::new(db.conn().clone(), Role::Gui, Arc::new(Quiet));
         assert!(!gui.tick().await.unwrap());
         let mut service = Scheduler::new(db.conn().clone(), Role::Service, Arc::new(Quiet));
         assert!(!service.tick().await.unwrap(), "segundo serviço também espera");
+        alive.kill().unwrap();
+        alive.wait().unwrap();
+        assert!(gui.tick().await.unwrap(), "serviço morto: a GUI assume");
     }
 
     #[tokio::test]

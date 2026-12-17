@@ -49,7 +49,9 @@ pub fn validate_folder(raw: &str) -> Result<PathBuf, &'static str> {
     if raw.trim().is_empty() || !p.is_absolute() {
         return Err("retention.folderNotAbsolute");
     }
-    if p.parent().is_none() || p.components().filter(|c| matches!(c, Component::Normal(_))).count() == 0 {
+    // Léxico: `C:\dados\..` também é a raiz.
+    let l = crate::syncthing::model::lexical(&p);
+    if l.parent().is_none() || l.components().filter(|c| matches!(c, Component::Normal(_))).count() == 0 {
         return Err("retention.folderIsRoot");
     }
     match std::fs::metadata(&p) {
@@ -208,10 +210,17 @@ mod tests {
     #[test]
     fn pasta_da_politica() {
         assert_eq!(validate_folder("relativa/x").unwrap_err(), "retention.folderNotAbsolute");
-        assert_eq!(validate_folder("/").unwrap_err(), "retention.folderIsRoot");
+        let abs = crate::testutil::abs;
+        assert_eq!(validate_folder(&abs("/")).unwrap_err(), "retention.folderIsRoot");
+        assert_eq!(validate_folder(&abs("/tmp/..")).unwrap_err(), "retention.folderIsRoot", "`..` que volta à raiz");
         #[cfg(windows)]
-        assert_eq!(validate_folder(r"C:\").unwrap_err(), "retention.folderIsRoot");
-        assert_eq!(validate_folder("/nao/existe/kyrios").unwrap_err(), "retention.folderMissing");
+        {
+            assert_eq!(validate_folder(r"C:").unwrap_err(), "retention.folderNotAbsolute", "relativo à pasta atual da unidade");
+            assert_eq!(validate_folder(r"\dados").unwrap_err(), "retention.folderNotAbsolute", "sem unidade");
+            assert_eq!(validate_folder(r"\\srv\share\").unwrap_err(), "retention.folderIsRoot");
+            assert_eq!(validate_folder(r"\\srv\share\x\..").unwrap_err(), "retention.folderIsRoot");
+        }
+        assert_eq!(validate_folder(&abs("/nao/existe/kyrios")).unwrap_err(), "retention.folderMissing");
         let d = tempfile::tempdir().unwrap();
         assert!(validate_folder(&d.path().display().to_string()).is_ok());
     }

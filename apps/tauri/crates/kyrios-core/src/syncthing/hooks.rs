@@ -426,16 +426,18 @@ mod tests {
 
     #[tokio::test]
     async fn validacao_e_gravacao() {
+        let abs = crate::testutil::abs;
+        let pasta = abs("/d/p");
         let db = Db::open(&DbConfig::Memory).await.unwrap();
         let t = task(&db, "x", true).await;
         let bad = hooks("nao-existe", "");
-        assert!(validate(db.conn(), &bad, "/d/p").await.is_err());
+        assert!(validate(db.conn(), &bad, &pasta).await.is_err());
         let mut h = hooks("", &t);
         h.pre_blocks = true;
-        h.compression = Policy { mode: Mode::Archive, archive_path: "/d/p/c.7z".into(), ..Default::default() };
-        assert_eq!(validate(db.conn(), &h, "/d/p").await.unwrap_err().to_string(), "network.compression.archiveInsideFolder");
-        h.compression.archive_path = "/bk/c.7z".into();
-        let ok = validate(db.conn(), &h, "/d/p").await.unwrap();
+        h.compression = Policy { mode: Mode::Archive, archive_path: abs("/d/p/c.7z"), ..Default::default() };
+        assert_eq!(validate(db.conn(), &h, &pasta).await.unwrap_err().to_string(), "network.compression.archiveInsideFolder");
+        h.compression.archive_path = abs("/bk/c.7z");
+        let ok = validate(db.conn(), &h, &pasta).await.unwrap();
         assert!(!ok.pre_blocks, "bloquear sem pré não faz sentido");
         let r = HooksRepo(db.conn());
         r.set("f", ok.clone()).await.unwrap();

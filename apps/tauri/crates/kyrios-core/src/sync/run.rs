@@ -306,7 +306,7 @@ mod tests {
         let err = |r: Result<crate::sync::SyncProfile>| r.unwrap_err().to_string();
         assert_eq!(err(repo.create(input(&a.display().to_string(), &b.display().to_string(), false)).await), "sync.destInsideSource");
         assert_eq!(err(repo.create(input(&b.display().to_string(), &a.display().to_string(), true)).await), "sync.sourceInsideDest");
-        assert_eq!(err(repo.create(input(&a.display().to_string(), "/", true)).await), "sync.destIsRoot");
+        assert_eq!(err(repo.create(input(&a.display().to_string(), &crate::testutil::abs("/"), true)).await), "sync.destIsRoot");
         assert_eq!(err(repo.create(input(&root.path().join("x").display().to_string(), "/tmp/y", true)).await), "sync.sourceMissing");
         let mut ftp = input(&a.display().to_string(), "/bk", false);
         ftp.dest = Destination { engine: EngineKind::Ftp, path: "/bk".into(), ..Default::default() };

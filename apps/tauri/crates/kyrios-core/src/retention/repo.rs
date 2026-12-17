@@ -355,7 +355,7 @@ mod tests {
 
         let p = repo.create(input(&d.path().display().to_string())).await.unwrap();
         assert_eq!((p.name.as_str(), p.cron_expression.as_str()), ("Backups ERP", "0 4 * * *"));
-        assert_eq!(repo.create(input("/")).await.unwrap_err().to_string(), "retention.folderIsRoot");
+        assert_eq!(repo.create(input(&crate::testutil::abs("/"))).await.unwrap_err().to_string(), "retention.folderIsRoot");
         let mut bad = input(&d.path().display().to_string());
         bad.policy.by_age = false;
         assert_eq!(repo.create(bad).await.unwrap_err().to_string(), "retention.noCriteria");

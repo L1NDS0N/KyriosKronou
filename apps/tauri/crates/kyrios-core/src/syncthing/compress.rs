@@ -387,19 +387,28 @@ mod tests {
 
     #[test]
     fn container_dentro_da_pasta_e_recusado() {
-        let mut p = pol(Mode::Archive);
-        assert!(validate(&p, "/dados/pasta").is_ok());
-        p.archive_path = "/dados/pasta/sub/c.7z".into();
-        assert_eq!(validate(&p, "/dados/pasta"), Err("network.compression.archiveInsideFolder"));
-        p.archive_path = "/dados/pasta/../pasta/c.7z".into();
-        assert_eq!(validate(&p, "/dados/pasta"), Err("network.compression.archiveInsideFolder"), "`..` não escapa");
-        p.archive_path = "/dados/pasta-bk/c.7z".into();
-        assert!(validate(&p, "/dados/pasta").is_ok(), "prefixo de nome não é dentro");
+        let abs = crate::testutil::abs;
+        let pasta = abs("/dados/pasta");
+        let mut p = Policy { archive_path: abs("/bk/c.7z"), ..pol(Mode::Archive) };
+        assert!(validate(&p, &pasta).is_ok());
+        p.archive_path = abs("/dados/pasta/sub/c.7z");
+        assert_eq!(validate(&p, &pasta), Err("network.compression.archiveInsideFolder"));
+        p.archive_path = abs("/dados/pasta/../pasta/c.7z");
+        assert_eq!(validate(&p, &pasta), Err("network.compression.archiveInsideFolder"), "`..` não escapa");
+        p.archive_path = abs("/dados/pasta-bk/c.7z");
+        assert!(validate(&p, &pasta).is_ok(), "prefixo de nome não é dentro");
         p.archive_path = "rel/c.7z".into();
-        assert_eq!(validate(&p, "/dados/pasta"), Err("network.compression.archivePathNotAbsolute"));
+        assert_eq!(validate(&p, &pasta), Err("network.compression.archivePathNotAbsolute"));
         p.archive_path = "".into();
-        assert_eq!(validate(&p, "/dados/pasta"), Err("network.compression.archivePathRequired"));
-        assert!(validate(&pol(Mode::PerFile), "/x").is_ok());
+        assert_eq!(validate(&p, &pasta), Err("network.compression.archivePathRequired"));
+        assert!(validate(&pol(Mode::PerFile), &abs("/x")).is_ok());
+        #[cfg(windows)]
+        {
+            p.archive_path = r"d:\DADOS\Pasta\c.7z".into();
+            assert_eq!(validate(&p, r"D:\dados\pasta"), Err("network.compression.archiveInsideFolder"), "Windows não diferencia maiúsculas");
+            p.archive_path = r"\bk\c.7z".into();
+            assert_eq!(validate(&p, &pasta), Err("network.compression.archivePathNotAbsolute"), "sem unidade não é absoluto");
+        }
     }
 
     #[test]

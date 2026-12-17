@@ -31,7 +31,23 @@ pub struct Db {
     conn: Connection,
     /// Mantém viva a entrada do registro de transações deste arquivo.
     _tx: Arc<TxConn>,
-    temp: Option<PathBuf>,
+    /// Por último: campos caem na ordem em que são declarados, e o arquivo só
+    /// pode ser apagado depois que as conexões acima fecharam. No Windows não
+    /// se apaga arquivo aberto (o `remove_file` falhava calado e o temporário
+    /// ficava para trás); no Linux o unlink de arquivo aberto escondia isso.
+    _temp: Option<TempFile>,
+}
+
+struct TempFile(PathBuf);
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        for suffix in ["", "-wal", "-shm"] {
+            let mut f = self.0.clone().into_os_string();
+            f.push(suffix);
+            let _ = std::fs::remove_file(f);
+        }
+    }
 }
 
 impl Db {
@@ -44,7 +60,7 @@ impl Db {
             }
             DbConfig::Memory => {
                 let path = std::env::temp_dir().join(format!("kyrios-test-{}.db", uuid::Uuid::new_v4()));
-                temp = Some(path.clone());
+                temp = Some(TempFile(path.clone()));
                 Builder::new_local(path).build().await?
             }
             #[cfg(feature = "turso-sync")]
@@ -59,7 +75,7 @@ impl Db {
         setup(&conn).await;
         migrate(&conn).await?;
         let tx = register(&db, &conn).await?;
-        Ok(Self { db, conn, _tx: tx, temp })
+        Ok(Self { db, conn, _tx: tx, _temp: temp })
     }
 
     pub fn conn(&self) -> &Connection {
@@ -74,18 +90,6 @@ impl Db {
         }
         let _ = &self.db;
         Ok(())
-    }
-}
-
-impl Drop for Db {
-    fn drop(&mut self) {
-        if let Some(p) = &self.temp {
-            for suffix in ["", "-wal", "-shm"] {
-                let mut f = p.clone().into_os_string();
-                f.push(suffix);
-                let _ = std::fs::remove_file(f);
-            }
-        }
     }
 }
 
