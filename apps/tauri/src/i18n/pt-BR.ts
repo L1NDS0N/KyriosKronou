@@ -230,6 +230,15 @@ export const ptBR = {
     closeToTray: 'Fechar para a bandeja', quit: 'Sair',
   },
   settings: {
+    web: {
+      title: 'Painel web', enabled: 'Ligar o painel web', enabledHint: 'Servido pelo serviço do Windows em {url}. Desligado, nenhuma porta é aberta.',
+      bindAll: 'Aceitar acesso pela rede', bindAllHint: 'Desligado, só esta máquina alcança o painel. Ligue apenas atrás de um proxy com HTTPS.',
+      port: 'Porta', portInvalid: 'Use uma porta entre 1024 e 65535.', users: 'Contas do GitHub com acesso',
+      usersHint: 'Ninguém entra sem estar nesta lista. O login fica preso ao id do GitHub no primeiro acesso.',
+      empty: 'Lista vazia: ninguém consegue entrar.', login: 'Login do GitHub', pinned: 'Id do GitHub fixado: {id}', unpinned: 'Ainda não entrou',
+      scopes: 'Permissões', scopesHint: 'Ex.: *  ·  *:view  ·  tasks  ·  backups:run (separe com vírgula)', add: 'Adicionar conta',
+      saved: 'Salvo. Contas e permissões valem na próxima requisição.', restartHint: 'Ligar, desligar ou trocar porta/rede exige reiniciar o serviço.',
+    },
     window: {
       title: 'Janela', closeToTray: 'Fechar para a bandeja',
       closeToTrayHint: 'Fechar a janela a esconde na bandeja e o agendador continua. Para encerrar, use “Sair” no menu da bandeja.',

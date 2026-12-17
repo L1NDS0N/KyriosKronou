@@ -129,6 +129,7 @@ function fromInput(input: TaskInput, base?: Task): Task {
 
 let updateState = { status: 'idle', current: '2.0.0', version: '', notes: '', percent: 0, reason: '' };
 let windowPrefs = { closeToTray: true, autostart: false };
+let webAccess = { enabled: false, bindAll: false, port: 7600, users: [{ githubId: 583231, login: 'l1nds0n', scopes: ['*'] }] as { githubId: number | null; login: string; scopes: string[] }[] };
 
 // ─── Serviços NSSM (prévia) ───
 const nssmParams = (application: string, parameters = '', startup: NssmParams['startup'] = 'automatic'): NssmParams => ({ application, parameters, directory: '', displayName: '', description: '', stdout: '', stderr: '', startup });
@@ -187,6 +188,8 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
       case 'update_check': updateState = { ...updateState, status: 'available', version: '2.1.0', notes: 'Correções no sincronismo.', reason: '' }; return updateState;
       case 'update_install': updateState = { ...updateState, status: 'ready', percent: 100 }; return updateState;
       case 'set_tray_labels': return undefined;
+      case 'web_access_get': return webAccess;
+      case 'web_access_save': webAccess = { ...(args.access as typeof webAccess) }; return webAccess;
       case 'get_window_prefs': return windowPrefs;
       case 'set_window_prefs': windowPrefs = { ...(args.prefs as typeof windowPrefs) }; return windowPrefs;
       case 'nssm_status': return { installed: true, path: 'C:\\ProgramData\\chocolatey\\bin\\nssm.exe', version: '2.24-101' };

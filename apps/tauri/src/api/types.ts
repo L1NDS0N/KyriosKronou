@@ -477,6 +477,11 @@ export interface TrayLabels {
 }
 export interface WindowPrefs { closeToTray: boolean; autostart: boolean }
 
+// ─── Painel web ───
+/** `githubId` é fixado pelo servidor no primeiro login; a tela não o edita. */
+export interface WebUser { githubId: number | null; login: string; scopes: string[] }
+export interface WebAccess { enabled: boolean; bindAll: boolean; port: number; users: WebUser[] }
+
 // ─── Atualização ───
 export type UpdateStatus = 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'blocked' | 'error';
 export interface UpdateState { status: UpdateStatus; current: string; version: string; notes: string; percent: number; reason: string }

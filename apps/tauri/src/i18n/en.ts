@@ -230,6 +230,15 @@ export const en: Messages = {
     closeToTray: 'Close to tray', quit: 'Quit',
   },
   settings: {
+    web: {
+      title: 'Web panel', enabled: 'Enable the web panel', enabledHint: 'Served by the Windows service at {url}. When off, no port is opened.',
+      bindAll: 'Accept network access', bindAllHint: 'When off, only this machine reaches the panel. Turn on only behind an HTTPS proxy.',
+      port: 'Port', portInvalid: 'Use a port between 1024 and 65535.', users: 'GitHub accounts with access',
+      usersHint: 'Nobody gets in without being on this list. The login is pinned to the GitHub id on first sign-in.',
+      empty: 'Empty list: nobody can sign in.', login: 'GitHub login', pinned: 'GitHub id pinned: {id}', unpinned: 'Has not signed in yet',
+      scopes: 'Permissions', scopesHint: 'E.g. *  ·  *:view  ·  tasks  ·  backups:run (comma separated)', add: 'Add account',
+      saved: 'Saved. Accounts and permissions apply on the next request.', restartHint: 'Turning on/off or changing port/network requires restarting the service.',
+    },
     window: {
       title: 'Window', closeToTray: 'Close to tray',
       closeToTrayHint: 'Closing the window hides it in the tray and the scheduler keeps running. To exit, use “Quit” in the tray menu.',

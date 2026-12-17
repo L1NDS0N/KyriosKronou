@@ -278,6 +278,13 @@ de pé com ninguém logado. Desligado (padrão), não abre porta nenhuma.
 - Cabeçalhos CSP, `X-Frame-Options` e `no-store`.
 - Login, recusa e logout vão para a auditoria com autor e IP.
 
+**Allowlist** em Configurações → Painel web: ligar, porta, acesso pela rede e contas com permissões.
+- O servidor limpa o que recebe: login inválido ou repetido cai fora, escopo fora do catálogo também.
+  Editar o login de uma linha perde o id fixado, para não herdar o acesso de outra pessoa.
+- A mudança vai para a auditoria.
+- Na primeira abertura, `WebAllowedUsers`, `WebUserPermissions`, `ApiEnabled`, `ApiPort` e `ApiBindAll` vêm do
+  Electron com a mesma regra: sem permissões configuradas, todo login liberado faz tudo.
+
 **O frontend do painel é o mesmo React do app.**
 - `npm run build:web` gera `dist-web/` com `VITE_TARGET=web`. Nesse modo o `client.ts` troca `invoke` por
   `POST /api/rpc/<comando>`, com os mesmos nomes e argumentos dos comandos Tauri e o mesmo formato de erro.
@@ -294,7 +301,6 @@ de pé com ninguém logado. Desligado (padrão), não abre porta nenhuma.
 
 Ainda faltam:
 
-- a tela de allowlist no app (por ora, `web_access` no banco);
 - Rede e Serviços pela web;
 - log ao vivo das execuções no navegador.
 

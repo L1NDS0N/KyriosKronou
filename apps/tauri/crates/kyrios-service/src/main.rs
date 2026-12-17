@@ -58,6 +58,10 @@ async fn engine(stop: impl std::future::Future<Output = ()>) -> Result<(), Box<d
         Ok(None) => {}
         Err(e) => tracing::error!("importação do Electron falhou: {e}"),
     }
+    // Antes de subir o painel: ele lê a allowlist já migrada.
+    if let Err(e) = kyrios_web::access::import_legacy(db.conn(), &legacy::legacy_config_dir(&paths::data_dir())).await {
+        tracing::error!("importação da allowlist do Electron falhou: {e}");
+    }
     // O painel web mora no serviço: é ele que fica de pé com ninguém logado.
     // Falha do painel (porta ocupada...) vai para o log e não para o agendador.
     let (web_stop, web_rx) = tokio::sync::oneshot::channel::<()>();

@@ -5,7 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { mockBackend } from './mock';
 import type { UpdateState } from './types';
-import type { TrayLabels, WindowPrefs } from './types';
+import type { TrayLabels, WebAccess, WindowPrefs } from './types';
 import type { NssmOp, NssmService, NssmStatus } from './types';
 import type { ExportFormat, LogEntry, LogKind } from './types';
 import type { DeviceAuth, DeviceFlow, DeviceView, FolderView, GithubActor, LoginPoll, NetworkOverview, NetworkStatus, StFolder } from './types';
@@ -94,6 +94,11 @@ export const api = {
   tray: {
     /** O menu da bandeja usa os textos do i18n da janela. */
     setLabels: (labels: TrayLabels) => call<void>('set_tray_labels', { labels }),
+  },
+  webAccess: {
+    get: () => call<WebAccess>('web_access_get'),
+    /** Devolve como ficou gravado (logins limpos, escopos inválidos removidos). */
+    save: (access: WebAccess) => call<WebAccess>('web_access_save', { access }),
   },
   window: {
     prefs: () => call<WindowPrefs>('get_window_prefs'),
