@@ -31,6 +31,7 @@ apps/tauri/
 │   ├── lease.rs            quem executa: serviço toma da GUI, GUI nunca toma de volta
 │   ├── schedule/           calendário e conflitos de agenda (todos os tipos com cron)
 │   ├── transfer.rs         exportar/importar tarefas, perfis de backup e histórico
+│   ├── memory/             limpeza de RAM: gatilho (puro), leitura e limpeza Win32
 │   └── paths.rs            %ProgramData%\KyriosChronos
 ├── crates/kyrios-service/  Serviço Windows nativo (SCM, sem NSSM) + controle (status/install)
 ├── src-tauri/              Casca fina: estado, comandos e eventos
@@ -477,6 +478,32 @@ seja **local**:
 Recomendação: manter o operacional (histórico, lease, métricas) no arquivo local e, quando
 quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" com o Turso.
 
+## Limpeza de RAM
+
+`crates/kyrios-core/src/memory/` (issue #7; não existe no Electron).
+
+- **Quem limpa é o serviço** (LocalSystem): descartar as listas standby/modificada
+  (`NtSetSystemInformation(SystemMemoryListInformation)`) exige `SeProfileSingleProcessPrivilege`,
+  que a conta do usuário não tem. Com a janela dona do lease, nada roda. A janela e o painel web
+  só configuram e pedem "Limpar agora" (`app_meta.memory_cleanup_request`, consumido numa
+  transação no tique seguinte; vence em 10 min, para não limpar horas depois quando o serviço voltar).
+- Passos, em ordem e cada um opcional: `EmptyWorkingSet` em cada processo fora da lista de
+  exclusão (nome com ou sem `.exe`/caminho), lista modificada → disco, descartar a standby e
+  combinar páginas (`SystemCombinePhysicalMemoryInformation`, Windows 10+). Processo protegido
+  que não abre conta como "sem acesso", não como erro.
+- Leitura por `GlobalMemoryStatusEx` (nunca `typeperf`); no Linux, `/proc/meminfo` só para a tela e testes.
+- Gatilho por tempo (cron do agendador) ou por consumo: uso ≥ limite por N s seguidos (amostra a
+  cada tique de 15 s), intervalo mínimo desde a última limpeza de qualquer gatilho (lido do
+  histórico) e **histerese**: depois de disparar, só rearma abaixo de `limite − histerese` — uma
+  limpeza que não baixa o uso não vira laço. Lógica pura em `memory/trigger.rs`, testada.
+- Configuração em `app_meta.memory_cleanup`; histórico (gatilho, disponível antes/depois,
+  duração, processos, erros) em `memory_history` (migração 11) e nas execuções ao vivo (`memory`).
+- Painel web: `/api/memory/*` com escopos `memory:view|write|run`, auditados.
+- Backport para o Electron: não feito — lá a GUI e o serviço NSSM rodam o mesmo Node, e a
+  limpeza das listas pediria um binário nativo extra só para isso.
+
+⚠️ Chamadas Win32/NT compiladas (`cargo check --target x86_64-pc-windows-gnu`), não medidas num Windows real.
+
 ## Paridade com o Electron
 
 - [x] Casca visual (tema Lunar Dark, titlebar própria, menu lateral, topo)
@@ -513,4 +540,4 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Importar perfis e histórico de backup
 - [x] Importar perfis e histórico de retenção
 - [x] Importar perfis e histórico de sincronismo
-- [ ] Limpeza de RAM por tempo/consumo — [issue #7](https://github.com/L1NDS0N/KyriosKronou/issues/7)
+- [x] Limpeza de RAM por tempo/consumo (pelo serviço; [issue #7](https://github.com/L1NDS0N/KyriosKronou/issues/7)) — falta medir num Windows real

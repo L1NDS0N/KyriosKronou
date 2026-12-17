@@ -4,8 +4,9 @@ import { NetworkPage } from '../features/network/NetworkPage';
 import { CalendarPage } from '../features/calendar/CalendarPage';
 import type { ComponentType } from 'react';
 import { MonitorPage } from '../features/monitor/MonitorPage';
+import { MemoryPage } from '../features/memory/MemoryPage';
 import {
-  Activity, CalendarDays, ClipboardList, Clock3, FileText, FolderSync, HardDriveDownload, LayoutDashboard, Network, Server, Settings, Trash2,
+  Activity, CalendarDays, ClipboardList, Clock3, FileText, FolderSync, HardDriveDownload, LayoutDashboard, MemoryStick, Network, Server, Settings, Trash2,
   type LucideIcon,
 } from 'lucide-react';
 import type { MessageKey } from '../i18n';
@@ -41,6 +42,7 @@ export const ROUTES = [
   { id: 'backup', label: 'nav.backups', icon: HardDriveDownload, component: BackupsPage, scope: 'backups:view' },
   { id: 'sync', label: 'nav.sync', icon: FolderSync, component: SyncPage, scope: 'sync:view' },
   { id: 'retention', label: 'nav.retention', icon: Trash2, component: RetentionPage, scope: 'retention:view' },
+  { id: 'memory', label: 'nav.memory', icon: MemoryStick, component: MemoryPage, scope: 'memory:view' },
   { id: 'network', label: 'nav.network', icon: Network, component: NetworkPage, scope: 'network:view' },
   { id: 'services', label: 'nav.services', icon: Server, component: ServicesPage, scope: 'services:view' },
   { id: 'history', label: 'nav.history', icon: ClipboardList, component: HistoryPage, dividerBefore: true, scope: 'history:view' },

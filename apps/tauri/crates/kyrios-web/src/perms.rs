@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-pub const SCREENS: &[&str] = &["monitor", "tasks", "backups", "sync", "retention", "network", "services", "scripts", "history", "logs", "calendar", "runs"];
+pub const SCREENS: &[&str] = &["monitor", "tasks", "backups", "sync", "retention", "network", "services", "scripts", "history", "logs", "calendar", "runs", "memory"];
 pub const ACTIONS: &[&str] = &["view", "write", "run", "delete"];
 
 /// Expande a lista gravada em escopos concretos.

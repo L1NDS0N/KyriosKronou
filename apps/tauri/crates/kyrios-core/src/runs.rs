@@ -50,6 +50,7 @@ pub enum RunKind {
     Backup,
     Sync,
     Retention,
+    Memory,
 }
 
 impl RunKind {
@@ -59,6 +60,7 @@ impl RunKind {
             RunKind::Backup => "backup",
             RunKind::Sync => "sync",
             RunKind::Retention => "retention",
+            RunKind::Memory => "memory",
         }
     }
     fn parse(s: &str) -> Self {
@@ -66,6 +68,7 @@ impl RunKind {
             "backup" => RunKind::Backup,
             "sync" => RunKind::Sync,
             "retention" => RunKind::Retention,
+            "memory" => RunKind::Memory,
             _ => RunKind::Task,
         }
     }

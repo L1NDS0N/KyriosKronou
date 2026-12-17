@@ -286,3 +286,9 @@ textarea.input { resize: vertical; min-height: 56px; }
 .web-user-row[aria-current="true"] .web-user-login { color: var(--moon); }
 .web-user-login { background: none; border: none; color: var(--text2); font: inherit; cursor: pointer; padding: 0; }
 .inline-form { display: flex; gap: 8px; align-items: center; margin: 10px 0; }
+
+/* Limpeza de RAM */
+.memory-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 0 14px; }
+.memory-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 10px 14px; margin-bottom: 10px; }
+.memory-action { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--text2); }
+.memory-error { color: var(--red); }

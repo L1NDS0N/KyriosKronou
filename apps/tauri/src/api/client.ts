@@ -15,6 +15,7 @@ import type { ExportFormat, LogEntry, LogKind } from './types';
 import type { DeviceAuth, DeviceFlow, DeviceView, FolderView, GithubActor, LoginPoll, NetworkOverview, NetworkStatus, StFolder } from './types';
 import type { CompressionOutcome, FolderHooks, NetworkInstance } from './types';
 import type { SyncDestination, SyncInput, SyncPreview, SyncProfile, SyncRun } from './types';
+import type { MemoryConfig, MemoryRun, MemoryRunRequest, MemoryStatus } from './types';
 import type { RetentionAnalysis, RetentionInput, RetentionPlan, RetentionPolicy, RetentionProfile, RetentionRun } from './types';
 import type { BackupProfile, BackupProfileInput, BackupRun, BackupTools, ConnectionInput, TargetInput, TargetTest, CronPreview, DashboardStats, HistoryEntry, ImportReport, SchedulerStatus, ServiceAction, ServiceStatus, Task, TaskInput, ToolConfig } from './types';
 
@@ -124,6 +125,14 @@ export const api = {
     preview: (id: string) => call<SyncPreview>('preview_sync', { id }),
     history: (limit?: number) => call<SyncRun[]>('sync_history', { limit }),
     testDestination: (dest: SyncDestination, password?: string, profileId?: string) => call<TargetTest>('test_sync_destination', { dest, password, profileId }),
+  },
+  memory: {
+    config: () => call<MemoryConfig>('memory_config'),
+    save: (config: MemoryConfig) => call<MemoryConfig>('save_memory_config', { config }),
+    status: () => call<MemoryStatus>('memory_status'),
+    history: (limit?: number) => call<MemoryRun[]>('memory_history', { limit }),
+    /** Só pede: quem limpa é o serviço, no próximo tique. */
+    requestRun: () => call<MemoryRunRequest>('request_memory_cleanup'),
   },
   retention: {
     list: () => call<RetentionProfile[]>('list_retention_profiles'),
