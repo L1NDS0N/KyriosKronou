@@ -129,6 +129,75 @@ impl WebAccess {
     }
 }
 
+const LEGACY_MARKER: &str = "legacy_web_access";
+
+/// Traz a allowlist do Electron (`config/profiles/default.json`) uma vez só.
+///
+/// Mesma semântica do webPermissions.js: sem `WebUserPermissions`, todo login
+/// liberado faz tudo; com ela, vale a entrada do login, senão `default`, senão
+/// nada. Login inválido e escopo fora do catálogo ficam de fora (com aviso no
+/// log). O id do GitHub fica vazio e é fixado no primeiro login, como num
+/// cadastro novo. Só preenche se o app novo ainda não tem ninguém na lista:
+/// não sobrescreve o que já foi editado aqui.
+pub async fn import_legacy(conn: &Connection, config_dir: &std::path::Path) -> Result<bool> {
+    if conn.query("SELECT 1 FROM app_meta WHERE key = ?1", params![LEGACY_MARKER]).await?.next().await?.is_some() {
+        return Ok(false);
+    }
+    let settings: serde_json::Value = std::fs::read_to_string(config_dir.join("profiles").join("default.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
+        .unwrap_or_default();
+    let list = |v: Option<&serde_json::Value>| -> Vec<String> {
+        match v {
+            Some(serde_json::Value::Array(a)) => a.iter().filter_map(|x| x.as_str()).map(str::to_string).collect(),
+            Some(serde_json::Value::String(s)) => s.split(|c: char| c.is_whitespace() || c == ',' || c == ';').filter(|x| !x.is_empty()).map(str::to_string).collect(),
+            _ => Vec::new(),
+        }
+    };
+    let logins = list(settings.get("WebAllowedUsers"));
+    let perms = settings.get("WebUserPermissions").and_then(|v| v.as_object()).filter(|o| !o.is_empty());
+    let mut users = Vec::new();
+    for raw in logins {
+        let Some(login) = valid_login(&raw) else {
+            tracing::warn!(target: "kyrios_web", login = %raw, "allowlist do Electron: login inválido ignorado");
+            continue;
+        };
+        if users.iter().any(|u: &WebUser| u.login == login) {
+            continue;
+        }
+        let wanted = match perms {
+            None => vec!["*".to_string()],
+            Some(p) => list(p.get(&login).or_else(|| p.get("default"))),
+        };
+        let scopes: Vec<String> = wanted.iter().map(|x| x.trim().to_lowercase()).filter(|x| !crate::perms::expand(&[x.as_str()]).is_empty()).fold(Vec::new(), |mut acc, x| {
+            if !acc.contains(&x) {
+                acc.push(x);
+            }
+            acc
+        });
+        if scopes.len() < wanted.len() {
+            tracing::warn!(target: "kyrios_web", %login, "allowlist do Electron: escopos fora do catálogo ignorados");
+        }
+        users.push(WebUser { github_id: None, login, scopes });
+    }
+    let imported = !users.is_empty();
+    update(conn, |acc| {
+        if imported && acc.users.is_empty() {
+            acc.enabled = settings.get("ApiEnabled").and_then(|v| v.as_bool()).unwrap_or(false);
+            acc.bind_all = settings.get("ApiBindAll").and_then(|v| v.as_bool()).unwrap_or(false);
+            acc.port = settings.get("ApiPort").and_then(|v| v.as_u64()).and_then(|p| u16::try_from(p).ok()).filter(|p| *p >= 1024).unwrap_or(DEFAULT_PORT);
+            acc.users = users;
+        }
+        Ok(())
+    })
+    .await?;
+    if imported {
+        tracing::info!(target: "audit", action = "web.access.importLegacy", via = "migration", "allowlist do painel web trazida do Electron");
+    }
+    conn.execute("INSERT INTO app_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO NOTHING", params![LEGACY_MARKER, imported.to_string()]).await?;
+    Ok(imported)
+}
+
 pub async fn load(conn: &Connection) -> Result<WebAccess> {
     let mut rows = conn.query("SELECT value FROM app_meta WHERE key = ?1", params![KEY]).await?;
     Ok(match rows.next().await? {
@@ -195,6 +264,49 @@ mod tests {
         .await;
         assert!(e.is_err());
         assert_eq!(load(db.conn()).await.unwrap().users.len(), 1);
+    }
+
+    async fn legacy(json: &str) -> (kyrios_core::db::Db, WebAccess, bool) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("profiles")).unwrap();
+        std::fs::write(dir.path().join("profiles/default.json"), json).unwrap();
+        let db = kyrios_core::db::Db::open(&kyrios_core::db::DbConfig::Memory).await.unwrap();
+        let ok = import_legacy(db.conn(), dir.path()).await.unwrap();
+        assert!(!import_legacy(db.conn(), dir.path()).await.unwrap(), "roda uma vez só");
+        let a = load(db.conn()).await.unwrap();
+        (db, a, ok)
+    }
+
+    #[tokio::test]
+    async fn importa_allowlist_do_electron_com_a_mesma_semantica() {
+        // Sem WebUserPermissions: todos fazem tudo.
+        let (_d, a, ok) = legacy(r#"{"WebAllowedUsers":"Carol, bob","ApiEnabled":true,"ApiPort":7700,"ApiBindAll":true}"#).await;
+        assert!(ok && a.enabled && a.bind_all && a.port == 7700);
+        assert_eq!(a.users.iter().map(|u| (u.login.as_str(), u.scopes.clone())).collect::<Vec<_>>(), vec![("carol", vec!["*".to_string()]), ("bob", vec!["*".to_string()])]);
+        assert!(a.users.iter().all(|u| u.github_id.is_none()));
+        // Com permissões: entrada própria, senão default, senão nada; escopo desconhecido cai.
+        let (_d, a, _) = legacy(r#"{"WebAllowedUsers":["carol","bob","eve","-ruim"],"WebUserPermissions":{"carol":["tasks:view","tasks:explodir"],"default":"monitor:view"}}"#).await;
+        assert_eq!(a.users.len(), 3);
+        assert_eq!(a.users[0].scopes, vec!["tasks:view"]);
+        assert_eq!(a.users[1].scopes, vec!["monitor:view"]);
+        assert!(!a.enabled, "painel continua desligado se o Electron não o ligava");
+        let (_d, a, _) = legacy(r#"{"WebAllowedUsers":["carol","eve"],"WebUserPermissions":{"carol":["*"]}}"#).await;
+        assert!(a.users[1].scopes.is_empty());
+        let (_d, a, ok) = legacy(r#"{}"#).await;
+        assert!(!ok && a.users.is_empty());
+    }
+
+    #[tokio::test]
+    async fn importacao_nao_sobrescreve_lista_ja_editada() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("profiles")).unwrap();
+        std::fs::write(dir.path().join("profiles/default.json"), r#"{"WebAllowedUsers":["mallory"],"ApiEnabled":true}"#).unwrap();
+        let db = kyrios_core::db::Db::open(&kyrios_core::db::DbConfig::Memory).await.unwrap();
+        update(db.conn(), |a| a.add_user("carol")).await.unwrap();
+        import_legacy(db.conn(), dir.path()).await.unwrap();
+        let a = load(db.conn()).await.unwrap();
+        assert_eq!(a.users.iter().map(|u| u.login.as_str()).collect::<Vec<_>>(), ["carol"]);
+        assert!(!a.enabled);
     }
 
     fn actor(id: i64, login: &str) -> Actor {

@@ -286,12 +286,22 @@ Fase 2:
   dados, daemon próprio em outra porta da faixa; remover não apaga o home. O device ID é
   calculado do `cert.pem` (o Electron lia o primeiro `<device>` do config.xml).
   Limite: a porta de sincronismo 22000 e a descoberta local são as do padrão do Syncthing.
-- **Pré/pós e compactação por pasta** (`hooks.rs`, `compress.rs`, no banco — não no
-  Syncthing): o agendador dono do lease acompanha `/rest/db/completion`; pré na borda de
+- **Pré/pós e compactação por pasta** (`hooks.rs`, `compress.rs`): tabela
+  `syncthing_folder_hooks` (migração 10), **não** a pasta do Syncthing — medido no 1.27, ele
+  aceita o `PUT` com `PostSyncTaskId`/`Compression` e descarta os campos (no Electron nunca
+  persistiam). O agendador dono do lease acompanha `/rest/db/completion`; pré na borda de
   "há o que receber" (falhou e "bloquear" ligado → pasta pausada, retomável na tela), pós na
-  volta a 100 %. Compactação 7z (por arquivo ou num container fora da pasta, com manifesto)
-  só com a pasta completa, no máximo a cada 5 min e com trava por pasta; restaurar extrai
-  de volta. Argumentos em lista, com `--` antes dos nomes.
+  volta a 100 %. Janela mínima de 5 min por fase reivindicada num `UPDATE` condicional na
+  própria linha (GUI e serviço não disparam duas vezes na troca de lease). Compactação 7z
+  (por arquivo ou num container fora da pasta, com manifesto) só com a pasta completa e com
+  trava por pasta; restaurar extrai de volta. Argumentos em lista, com `--` antes dos nomes.
+  Dois bugs de perda de dados do Electron corrigidos e fixados contra o **7-Zip real**
+  (`ciclo_real_com_7zip`, usa `KYRIOS_TEST_7Z` ou o do `PATH`): (1) a 2ª passada tirava do
+  container (`d`) tudo o que não estava no disco — mas quem apagou o original foi o próprio
+  compactador, então o container ficava vazio; aqui ele **só cresce e atualiza**; (2) com
+  filtro de extensões, pastas também passavam pelo filtro e nenhuma subpasta era percorrida;
+  aqui pastas passam só pela exclusão. A tela não grava gatilhos que não conseguiu ler
+  (salvar a pasta com a leitura falhando apagaria os existentes).
 - **Instalar pelo Chocolatey** (`installer.rs`): elevação pelo UAC chamando o serviço com o
   subcomando fixo `syncthing-install` (nenhum texto do usuário); o script do Chocolatey é
   baixado só por HTTPS, sem redirecionamento, e conferido contra SHA-256 fixo
@@ -313,7 +323,11 @@ Crate `crates/kyrios-web` (axum, sem Tauri). Desligado (padrão), não abre port
   desligar, porta e `bindAll` valem sem reiniciar nada. O estado (onde escuta, erro,
   sessões) vai para `app_meta.web_status`, que é como a janela enxerga o serviço.
 - Configuração em `app_meta` (`web_access`): `enabled`, `port` (7600, ≥ 1024), `bindAll`, `users`.
-  Tela em **Configurações → Acesso web** (comandos em `src-tauri/src/web.rs`).
+  Tela em **Configurações → Acesso web** (comandos em `src-tauri/src/web.rs`). Na primeira
+  abertura (serviço ou janela), `WebAllowedUsers`, `WebUserPermissions`, `ApiEnabled`, `ApiPort`
+  e `ApiBindAll` vêm do Electron com a regra do `webPermissions.js` (sem permissões configuradas,
+  todo login liberado faz tudo; senão a entrada do login, senão `default`, senão nada), só se a
+  lista daqui estiver vazia; login inválido e escopo fora do catálogo ficam de fora.
 - Escuta em `127.0.0.1`; todas as interfaces só com `bindAll` ligado de propósito (a tela avisa).
 - Login por GitHub Device Flow (só client ID). O `device_code` fica no servidor; o
   navegador recebe um apelido opaco.
@@ -486,13 +500,13 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Sincronismo: local, rede, FTP/FTPS, SFTP; incremental/completo, espelho, exclusões, limpeza do destino, agenda e gatilho por tarefa, simulação
 - [x] Sincronismo: vigiar a pasta
 - [x] Rede (Syncthing): daemon, métricas, pastas (tipo, avançado, versionamento, filtros), dispositivos com autorização GitHub
-- [x] Rede: instâncias, pré/pós-sincronismo, compressão, instalação pelo Chocolatey (`choco.exe` com dono/ACL de admin, sem `PATH`; falta medir no Windows)
+- [x] Rede: instâncias, pré/pós-sincronismo, compressão (sem os dois bugs de perda de dados do Electron), instalação pelo Chocolatey (`choco.exe` com dono/ACL de admin, sem `PATH`; falta medir no Windows)
 - [x] Caminho do mysqldump/SqlPackage/7-Zip e erros da janela no log (`renderer-error`)
 - [x] Logs: arquivo compartilhado GUI × serviço, abas logs/erros/auditoria, filtros, exportação
 - [x] Serviços NSSM: listar, criar, editar, iniciar/parar/reiniciar, remover (UAC; processo elevado só roda `nssm.exe` com dono/ACL de admin)
 - [x] Bandeja (menu, fechar para a bandeja, iniciar com o Windows)
 - [x] Atualização automática (cliente, guardas, `latest.json`, workflow manual `tauri-release.yml`) — falta a chave de assinatura
-- [x] Painel web: rotas com escopo/CSRF/auditoria, login Device Flow, allowlist por id, monitor de recursos, tela Acesso web, frontend React (`build:web`)
+- [x] Painel web: rotas com escopo/CSRF/auditoria, login Device Flow, allowlist por id (importada do Electron), monitor de recursos, tela Acesso web, frontend React (`build:web`)
 - [x] Painel web: execuções ao vivo, calendário, conflito de agenda, estatísticas de backup e Rede fase 2 (filtrados pelo tipo); o que é da máquina oculto na web
 - [ ] Painel web: validar num Windows real (serviço em sessão 0, métricas); `dist-web` já entra no `tauri-release.yml`
 - [x] Substituir o Electron no instalador e importar tarefas/histórico (JSON → libSQL)

@@ -36,6 +36,9 @@ export function FolderModal({ view, selfId, devices, onClose, onSaved }: Props) 
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [hooks, setHooks] = useState<FolderHooks>(emptyHooks);
+  // Só grava gatilhos depois de lê-los: salvar antes (ou com a leitura
+  // falhando) gravaria o formulário vazio por cima dos que existem.
+  const [hooksReady, setHooksReady] = useState(!view);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [result, setResult] = useState<{ error: boolean; text: string } | null>(null);
   const set = (patch: Partial<StFolder>) => setF((x) => ({ ...x, ...patch }));
@@ -45,7 +48,7 @@ export function FolderModal({ view, selfId, devices, onClose, onSaved }: Props) 
   useEffect(() => {
     if (view) api.network.ignores(view.folder.id).then((l) => setIgnores(l.join('\n')), () => setIgnores(''));
     api.tasks.list().then(setTasks, () => setTasks([]));
-    if (view) api.network.folderHooks().then((all) => { if (all[view.folder.id]) setHooks(all[view.folder.id]); }, () => undefined);
+    if (view) api.network.folderHooks().then((all) => { if (all[view.folder.id]) setHooks(all[view.folder.id]); setHooksReady(true); }, () => setHooksReady(false));
   }, [view]);
 
   const shared = new Set(f.devices.map((d) => d.deviceID));
@@ -57,7 +60,7 @@ export function FolderModal({ view, selfId, devices, onClose, onSaved }: Props) 
     setSaving(true);
     try {
       await api.network.saveFolder(f);
-      await api.network.saveFolderHooks(f.id, hooks);
+      if (hooksReady) await api.network.saveFolderHooks(f.id, hooks);
       if (ignores !== null) await api.network.saveIgnores(f.id, ignores.split('\n').map((l) => l.trimEnd()).filter(Boolean));
       onSaved();
     } catch (e) { setError(errorText(t, e)); } finally { setSaving(false); }
@@ -112,8 +115,8 @@ export function FolderModal({ view, selfId, devices, onClose, onSaved }: Props) 
       {f.versioning.type === 'trashcan' && <Field label={t('network.cleanoutDays')}>{(id) => <Input id={id} type="number" min={1} value={param('cleanoutDays') || '30'} onChange={(e) => setParam('cleanoutDays', e.target.value)} />}</Field>}
       {f.versioning.type === 'staggered' && <Field label={t('network.maxAgeDays')}>{(id) => <Input id={id} type="number" min={1} value={Math.round(Number(param('maxAge') || 31_536_000) / 86400)} onChange={(e) => setParam('maxAge', String(Number(e.target.value) * 86400))} />}</Field>}
 
-      <FolderHooksSection hooks={hooks} tasks={tasks} onChange={setHooks} busy={saving} result={result}
-        onCompress={view ? () => void runCompression(false) : undefined} onRestore={view ? () => void runCompression(true) : undefined} />
+      {hooksReady && <FolderHooksSection hooks={hooks} tasks={tasks} onChange={setHooks} busy={saving} result={result}
+        onCompress={view ? () => void runCompression(false) : undefined} onRestore={view ? () => void runCompression(true) : undefined} />}
 
       <div className="form-section-title">{t('network.folderTabIgnores')}</div>
       <Field label={t('network.ignorePatterns')}>{(id) => <Textarea id={id} rows={4} value={ignores ?? ''} disabled={ignores === null} onChange={(e) => setIgnores(e.target.value)} />}</Field>

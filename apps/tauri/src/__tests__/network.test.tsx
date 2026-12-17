@@ -98,8 +98,21 @@ describe('NetworkPage (backend de prévia)', () => {
     fireEvent.change(screen.getByLabelText('Arquivo do container (.7z)'), { target: { value: 'E:\\Arquivo\\fin.7z' } });
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     fireEvent.click(screen.getByRole('button', { name: 'Compactar agora' }));
-    await screen.findByText('Compactação: 12 novo(s), 0 atualizado(s), 1 removido(s).');
+    await screen.findByText('Compactação: 12 novo(s), 0 atualizado(s).');
     expect(saveHooks).toHaveBeenCalledWith('docs-fin', expect.objectContaining({ postTaskId: '1', compression: expect.objectContaining({ mode: 'archive', archivePath: 'E:\\Arquivo\\fin.7z' }) }));
+  });
+
+  it('leitura dos gatilhos falhou: salvar a pasta não apaga os gatilhos existentes', async () => {
+    vi.spyOn(api.network, 'folderHooks').mockRejectedValue({ code: 'error.network', message: 'network.notRunning' });
+    const saveHooks = vi.spyOn(api.network, 'saveFolderHooks');
+    const saveFolder = vi.spyOn(api.network, 'saveFolder');
+    await setup();
+    const row = screen.getAllByRole('row').find((r) => r.textContent?.includes('Financeiro'))!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Editar' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(saveFolder).toHaveBeenCalled());
+    expect(screen.queryByLabelText('Tarefa depois do sincronismo')).toBeNull();
+    expect(saveHooks).not.toHaveBeenCalled();
   });
 
   it('pasta pausada pelo pré-sincronismo pode ser retomada', async () => {
@@ -114,7 +127,7 @@ describe('NetworkPage (backend de prévia)', () => {
 
   it('resultado da compactação traduzido pelo código', () => {
     const t = (k: string, v?: Record<string, string | number>) => translate('pt-BR', k as MessageKey, v);
-    const base = { mode: 'archive' as const, file: null, added: 0, updated: 0, removed: 0, bytesBefore: 0, bytesAfter: 0, failed: [] };
+    const base = { mode: 'archive' as const, file: null, added: 0, updated: 0, bytesBefore: 0, bytesAfter: 0 };
     expect(outcomeText(t, { ...base, ok: false, reason: 'network.compression.sevenZipMissing', detail: '' })).toBe('7-Zip não encontrado nesta máquina.');
     expect(outcomeText(t, { ...base, ok: false, reason: 'network.compression.failed', detail: 'disco cheio' })).toBe('A compactação falhou: disco cheio');
     expect(outcomeText(t, { ...base, ok: true, reason: null, detail: null, added: 3 }, true)).toBe('Restaurado: 3 arquivo(s).');

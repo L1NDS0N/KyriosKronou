@@ -193,7 +193,7 @@ fn ensure_parent(path: &Path) -> Result<()> {
 }
 
 /// Migrações em ordem; `user_version` diz até onde o banco já foi.
-const MIGRATIONS: &[&str] = &[
+pub(crate) const MIGRATIONS: &[&str] = &[
     // 1: tarefas e histórico
     r#"
     CREATE TABLE tasks (
@@ -374,6 +374,33 @@ const MIGRATIONS: &[&str] = &[
         text   TEXT NOT NULL,
         PRIMARY KEY (run_id, seq)
     );
+    "#,
+    // 10: tarefas pré/pós-sincronismo e compactação por pasta da rede. Ficam
+    // AQUI, não na pasta do Syncthing: medido no 1.27, ele aceita o PUT e
+    // descarta campo desconhecido — no Electron, PostSyncTaskId/Compression
+    // nunca persistiam. `*_fired_ms` é a janela mínima entre disparos, comum
+    // à GUI e ao serviço (ver hooks.rs). Versões de desenvolvimento gravavam
+    // num JSON em `app_meta`; é trazido para cá e apagado.
+    r#"
+    CREATE TABLE syncthing_folder_hooks (
+        folder_id         TEXT PRIMARY KEY,
+        pre_task_id       TEXT,
+        post_task_id      TEXT,
+        pre_blocks        INTEGER NOT NULL DEFAULT 0,
+        compression       TEXT NOT NULL DEFAULT '{}',
+        pre_fired_ms      INTEGER,
+        post_fired_ms     INTEGER,
+        compress_fired_ms INTEGER
+    );
+    INSERT INTO syncthing_folder_hooks (folder_id, pre_task_id, post_task_id, pre_blocks, compression)
+        SELECT j.key,
+               NULLIF(json_extract(j.value, '$.preTaskId'), ''),
+               NULLIF(json_extract(j.value, '$.postTaskId'), ''),
+               COALESCE(json_extract(j.value, '$.preBlocks'), 0),
+               COALESCE(json_extract(j.value, '$.compression'), '{}')
+        FROM app_meta m, json_each(m.value) j
+        WHERE m.key = 'syncthing_folder_hooks' AND json_valid(m.value);
+    DELETE FROM app_meta WHERE key IN ('syncthing_folder_hooks', 'syncthing_hook_stamps');
     "#,
 ];
 

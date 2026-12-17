@@ -37,8 +37,20 @@ pub async fn run(program: &Path, args: &[String], timeout: Duration) -> std::io:
 
 /// `run` com variáveis de ambiente trocadas só para o filho.
 pub async fn run_env(program: &Path, args: &[String], timeout: Duration, env: &[(&str, std::ffi::OsString)]) -> std::io::Result<Output> {
+    spawn_wait(program, args, timeout, env, None).await
+}
+
+/// `run` com diretório de trabalho (o 7z grava o caminho relativo a ele).
+pub async fn run_in(program: &Path, args: &[String], timeout: Duration, cwd: Option<&Path>) -> std::io::Result<Output> {
+    spawn_wait(program, args, timeout, &[], cwd).await
+}
+
+async fn spawn_wait(program: &Path, args: &[String], timeout: Duration, env: &[(&str, std::ffi::OsString)], cwd: Option<&Path>) -> std::io::Result<Output> {
     let mut cmd = Command::new(program);
     cmd.envs(env.iter().map(|(k, v)| (k, v)));
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(windows)]
     {

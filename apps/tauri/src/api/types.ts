@@ -454,7 +454,7 @@ export interface CompressionOutcome {
   ok: boolean; mode: CompressionMode | null;
   /** Código i18n (`network.compression.*`) quando falhou. */
   reason: string | null; detail: string | null; file: string | null;
-  added: number; updated: number; removed: number; bytesBefore: number; bytesAfter: number; failed: string[];
+  added: number; updated: number; bytesBefore: number; bytesAfter: number;
 }
 export interface GithubActor { githubId: number; githubLogin: string; githubName: string; githubAvatar: string }
 export interface DeviceFlow { deviceCode: string; userCode: string; verificationUri: string; expiresIn: number; interval: number }

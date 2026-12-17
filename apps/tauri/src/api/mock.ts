@@ -190,7 +190,7 @@ let netInstances: NetworkInstance[] = [
 let netHooks: Record<string, FolderHooks> = {
   'docs-fin': { preTaskId: '', preBlocks: false, postTaskId: '', compression: { mode: 'none', level: 5, archivePath: '', extensions: [], excludes: [], minSizeBytes: 0 } },
 };
-const okOutcome = (o: Partial<CompressionOutcome>): CompressionOutcome => ({ ok: true, mode: 'archive', reason: null, detail: null, file: null, added: 0, updated: 0, removed: 0, bytesBefore: 0, bytesAfter: 0, failed: [], ...o });
+const okOutcome = (o: Partial<CompressionOutcome>): CompressionOutcome => ({ ok: true, mode: 'archive', reason: null, detail: null, file: null, added: 0, updated: 0, bytesBefore: 0, bytesAfter: 0, ...o });
 function mockSaveHooks(id: string, h: FolderHooks): FolderHooks {
   const folder = netFolders.find((f) => f.folder.id === id);
   if (!folder) throw netErr('network.folderNotFound');
@@ -469,7 +469,7 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
       case 'network_compress_folder': {
         const c = netHooks[id]?.compression;
         if (!c || c.mode === 'none') throw netErr('network.compression.off');
-        return okOutcome({ mode: c.mode, added: 12, removed: 1 });
+        return okOutcome({ mode: c.mode, added: 12 });
       }
       case 'network_restore_folder': return okOutcome({ added: 12 });
       case 'network_resume_folder': netFolders = netFolders.map((f) => (f.folder.id === id ? { ...f, folder: { ...f.folder, paused: false } } : f)); return undefined;

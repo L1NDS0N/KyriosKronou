@@ -78,6 +78,9 @@ pub fn run() {
             if let Err(e) = tauri::async_runtime::block_on(legacy::import_once(&conn, &legacy::legacy_config_dir(&paths::data_dir()))) {
                 tracing::error!("importação do Electron falhou: {e}");
             }
+            if let Err(e) = tauri::async_runtime::block_on(kyrios_web::access::import_legacy(&conn, &legacy::legacy_config_dir(&paths::data_dir()))) {
+                tracing::error!("importação da allowlist do Electron falhou: {e}");
+            }
             let network = kyrios_core::syncthing::Network::new(conn.clone(), kyrios_core::syncthing::daemon::Daemon::new(kyrios_core::syncthing::home()));
             let prefs = tauri::async_runtime::block_on(kyrios_core::settings::load(&conn)).unwrap_or_default();
             app.state::<tray::TrayState>().close_to_tray.store(prefs.close_to_tray, std::sync::atomic::Ordering::SeqCst);

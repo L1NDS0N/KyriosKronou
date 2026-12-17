@@ -4,8 +4,9 @@
 //!
 //! - `perFile`: cada arquivo vira um `.7z` ao lado; reversível arquivo a
 //!   arquivo, e apagar o original libera o espaço na hora.
-//! - `archive`: tudo num container por pasta, incremental (`u` anexa sem
-//!   reescrever, `d` remove de verdade — medido no Electron com o 7-Zip 25).
+//! - `archive`: tudo num container por pasta, incremental (`a` anexa, `u`
+//!   atualiza). O container só cresce e atualiza: NUNCA remove entrada
+//!   sozinho (ver `archive`).
 //!
 //! O original só sai DEPOIS do container conferido. O container nunca fica
 //! dentro da pasta sincronizada: sincronizaria junto e a cópia dele seria
@@ -198,11 +199,8 @@ pub struct Outcome {
     pub file: Option<String>,
     pub added: u32,
     pub updated: u32,
-    pub removed: u32,
     pub bytes_before: u64,
     pub bytes_after: u64,
-    /// Entradas que o `d` não conseguiu tirar do container (resultado parcial).
-    pub failed: Vec<String>,
 }
 
 impl Outcome {
@@ -292,31 +290,18 @@ impl Compressor {
         r
     }
 
-    /// Primeiro sai do container o que sumiu da origem, depois entra o novo:
-    /// na ordem inversa o `u` reescreveria um arquivo que estava saindo.
+    /// Entra o que é novo, atualiza o que mudou; nada sai do container.
+    ///
+    /// O Electron tirava do container (`d`) toda entrada do manifest que não
+    /// estivesse no disco. Mas quem apaga o original depois de arquivar é o
+    /// próprio compactador: na passada seguinte tudo o que acabara de ser
+    /// arquivado "sumira da origem" e era apagado do container — perda total
+    /// na segunda execução (reproduzido contra o 7-Zip real, ver testes). Do
+    /// disco local não há como distinguir "apagado na origem" de "arquivado
+    /// por nós".
     async fn archive(&self, folder: &Path, files: Vec<Entry>, p: &Policy, mut r: Outcome) -> Outcome {
         let archive = super::model::lexical(Path::new(&p.archive_path));
         let mut m = read_manifest(&archive);
-        let on_disk: std::collections::HashSet<&str> = files.iter().map(|f| f.rel.as_str()).collect();
-        let gone: Vec<String> = m.entries.keys().filter(|k| !on_disk.contains(k.as_str())).cloned().collect();
-        for rel in gone {
-            if !archive.is_file() {
-                break;
-            }
-            if let Err(e) = self.seven(vec!["d".into(), "-y".into(), "--".into(), archive.display().to_string(), rel.clone()]).await {
-                // Ou o 7z recusou, ou a entrada já não estava lá (queda entre
-                // o `d` e o manifest). Listar distingue; sem isso uma entrada
-                // órfã faria toda execução futura falhar para sempre.
-                if self.contains(&archive, &rel).await {
-                    tracing::warn!(entry = %rel, "compactação: não removeu do container: {e}");
-                    r.failed.push(rel);
-                    continue;
-                }
-            }
-            m.entries.remove(&rel);
-            r.removed += 1;
-            let _ = write_manifest(&archive, &m);
-        }
         for f in files {
             let known = m.entries.get(&f.rel).copied();
             if known.is_some_and(|k| k.mtime >= f.mtime_ms) {
@@ -341,30 +326,19 @@ impl Compressor {
                 return r.fail("network.compression.failed", e.to_string(), Some(&f.rel));
             }
         }
-        if r.failed.is_empty() {
-            r.ok = true;
-        } else {
-            let detail = r.failed.join(", ");
-            r = r.fail("network.compression.partial", detail, None);
-        }
+        r.ok = true;
         r
     }
 
     async fn seven_in(&self, cwd: &Path, args: Vec<String>) -> std::result::Result<String, String> {
         let exe = self.seven_zip.as_ref().ok_or("sevenZipMissing")?;
-        let mut cmd = tokio::process::Command::new(exe);
-        cmd.args(&args).current_dir(cwd).stdin(std::process::Stdio::null()).kill_on_drop(true);
-        #[cfg(windows)]
-        {
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        let out = tokio::time::timeout(TIMEOUT, cmd.output()).await.map_err(|_| "timeout".to_string())?.map_err(|e| e.to_string())?;
-        if out.status.success() { Ok(String::from_utf8_lossy(&out.stdout).into()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().chars().take(2000).collect()) }
+        let out = process::run_in(exe, &args, TIMEOUT, Some(cwd)).await.map_err(|e| e.to_string())?;
+        if out.success() { Ok(out.stdout) } else { Err(out.message()) }
     }
 
     /// O 7z lista data, hora, atributos e tamanho antes do nome: o que
     /// identifica a entrada é o fim da linha.
+    #[cfg(test)]
     async fn contains(&self, archive: &Path, rel: &str) -> bool {
         let Ok(out) = self.seven(vec!["l".into(), "-ba".into(), "--".into(), archive.display().to_string()]).await else { return false };
         list_contains(&out, rel)
@@ -394,7 +368,8 @@ impl Compressor {
     }
 }
 
-pub fn list_contains(listing: &str, rel: &str) -> bool {
+#[cfg(test)]
+fn list_contains(listing: &str, rel: &str) -> bool {
     let alvo = rel.replace('\\', "/");
     listing.lines().any(|l| {
         let l = l.trim().replace('\\', "/");
@@ -501,5 +476,64 @@ mod tests {
         assert!(folder.join("vazio.txt").exists(), "falha não apaga o original");
         let args = std::fs::read_to_string(&log).unwrap();
         assert!(args.lines().next().unwrap().contains("-y -- "), "{args}");
+    }
+
+    /// No Electron o filtro de extensão valia para pasta também (que não tem
+    /// extensão): com extensões configuradas nenhuma subpasta era percorrida.
+    #[test]
+    fn com_extensoes_ainda_percorre_subpastas() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("sub/fundo")).unwrap();
+        std::fs::write(d.path().join("sub/fundo/a.log"), b"x").unwrap();
+        std::fs::write(d.path().join("b.bin"), b"x").unwrap();
+        let p = Policy { extensions: vec![".log".into()], ..pol(Mode::PerFile) }.normalized();
+        assert_eq!(walk(d.path(), &p).into_iter().map(|e| e.rel).collect::<Vec<_>>(), vec!["sub/fundo/a.log"]);
+    }
+
+    /// Contra o 7-Zip de verdade quando houver um (`KYRIOS_TEST_7Z` ou no
+    /// PATH); sem ele o teste não tem o que medir e passa vazio.
+    #[tokio::test]
+    async fn ciclo_real_com_7zip() {
+        let Some(exe) = std::env::var("KYRIOS_TEST_7Z").ok().map(PathBuf::from).or_else(|| crate::backup::compress::find_7z(None)) else { return };
+        let c = Compressor { seven_zip: Some(exe) };
+        let d = tempfile::tempdir().unwrap();
+        let folder = d.path().join("pasta");
+        std::fs::create_dir_all(folder.join("sub")).unwrap();
+        std::fs::write(folder.join("sub/um.txt"), "conteúdo um".repeat(100)).unwrap();
+        std::fs::write(folder.join("dois.txt"), "dois").unwrap();
+        std::fs::write(folder.join("-sdel"), "nome que parece opção").unwrap();
+
+        // Por arquivo: .7z ao lado, original some, e o .7z não é recompactado.
+        let pf = d.path().join("pf");
+        std::fs::create_dir_all(&pf).unwrap();
+        std::fs::write(pf.join("a.txt"), "a".repeat(5000)).unwrap();
+        let o = c.compress(&pf, &pol(Mode::PerFile)).await;
+        assert!(o.ok && o.added == 1, "{o:?}");
+        assert!(pf.join("a.txt.7z").exists() && !pf.join("a.txt").exists());
+        assert_eq!(c.compress(&pf, &pol(Mode::PerFile)).await.added, 0);
+
+        // Container: caminho relativo dentro dele, original apagado depois.
+        let archive = d.path().join("fora/pasta.7z");
+        let policy = Policy { archive_path: archive.display().to_string(), ..pol(Mode::Archive) };
+        let o = c.compress(&folder, &policy).await;
+        assert!(o.ok && o.added == 3, "{o:?}");
+        assert!(!folder.join("dois.txt").exists() && archive.exists());
+        assert!(c.contains(&archive, "sub/um.txt").await && c.contains(&archive, "-sdel").await);
+        // Segunda passada: o que já foi arquivado (e apagado do disco por nós)
+        // continua no container. No Electron, aqui tudo era removido com `d`.
+        std::fs::write(folder.join("tres.txt"), "três").unwrap();
+        let o = c.compress(&folder, &policy).await;
+        assert!(o.ok && o.added == 1 && o.updated == 0, "{o:?}");
+        assert!(c.contains(&archive, "sub/um.txt").await && c.contains(&archive, "dois.txt").await);
+        // Arquivo que volta à origem com conteúdo novo atualiza a entrada.
+        std::fs::write(folder.join("dois.txt"), "dois, versão nova").unwrap();
+        let o = c.compress(&folder, &policy).await;
+        assert_eq!((o.added, o.updated), (0, 1));
+        let back = d.path().join("volta");
+        let o = c.restore(&back, &policy).await;
+        assert!(o.ok && o.added == 4, "{o:?}");
+        assert_eq!(std::fs::read_to_string(back.join("tres.txt")).unwrap(), "três");
+        assert_eq!(std::fs::read_to_string(back.join("dois.txt")).unwrap(), "dois, versão nova");
+        assert!(back.join("sub/um.txt").exists() && back.join("-sdel").exists());
     }
 }

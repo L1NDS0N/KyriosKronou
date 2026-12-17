@@ -501,7 +501,9 @@ mod tests {
         assert!(s.tick().await.unwrap());
         std::fs::write(src.join("novo.txt"), b"oi").unwrap();
         let mut ok = false;
-        for _ in 0..80 {
+        // 10 s de teto: com o workspace inteiro testando em paralelo, 4 s já
+        // estourou (medido). Sai assim que o arquivo chega.
+        for _ in 0..200 {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             if dst.join("novo.txt").exists() {
                 ok = true;

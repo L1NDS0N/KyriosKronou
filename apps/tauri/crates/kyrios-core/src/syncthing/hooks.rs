@@ -1,15 +1,15 @@
 //! Tarefa antes/depois do sincronismo de uma pasta e compactação depois dele
 //! (porta de `postSync.js`).
 //!
-//! A configuração mora no banco (`app_meta`, `syncthing_folder_hooks`), por
-//! id de pasta. No Electron ela viajava dentro do objeto da pasta enviado ao
+//! A configuração mora no banco (tabela `syncthing_folder_hooks`), por id
+//! de pasta. No Electron ela viajava dentro do objeto da pasta enviado ao
 //! Syncthing, que descarta campo desconhecido no PUT: a tarefa escolhida não
 //! sobrevivia à releitura da config.
 //!
 //! O gatilho é a borda, não o estado: o pós dispara ao passar de incompleto
 //! para 100 %; o pré, quando a pasta passa a ter itens a receber. Só o dono do
 //! lease verifica (é chamado pelo agendador), e a janela mínima entre dois
-//! disparos é reivindicada numa transação: na troca de lease a checagem em voo
+//! disparos é reivindicada num UPDATE condicional: na troca de lease a checagem em voo
 //! da GUI e a do serviço não disparam a mesma tarefa duas vezes.
 
 use std::collections::{BTreeMap, HashMap};
@@ -26,8 +26,6 @@ use crate::model::Task;
 use crate::repo::TaskRepo;
 use crate::{Error, Result};
 
-const KEY: &str = "syncthing_folder_hooks";
-const STAMPS: &str = "syncthing_hook_stamps";
 /// Uma pasta oscilando perto de 100 % enquanto o indexador recalcula não
 /// dispara a tarefa duas vezes seguidas.
 pub const MIN_INTERVAL_MS: i64 = 5 * 60 * 1000;
@@ -49,60 +47,72 @@ impl FolderHooks {
     }
 }
 
+/// Tabela `syncthing_folder_hooks` (migração 10), uma linha por pasta.
 pub struct HooksRepo<'a>(pub &'a Connection);
 
 impl HooksRepo<'_> {
     pub async fn all(&self) -> Result<BTreeMap<String, FolderHooks>> {
-        let mut rows = self.0.query("SELECT value FROM app_meta WHERE key = ?1", params![KEY]).await?;
-        Ok(match rows.next().await? {
-            Some(r) => serde_json::from_str(&r.get::<String>(0)?).unwrap_or_default(),
-            None => BTreeMap::new(),
-        })
+        let mut rows = self.0.query("SELECT folder_id, pre_task_id, post_task_id, pre_blocks, compression FROM syncthing_folder_hooks", ()).await?;
+        let mut out = BTreeMap::new();
+        while let Some(r) = rows.next().await? {
+            let h = FolderHooks {
+                pre_task_id: r.get::<Option<String>>(1)?.unwrap_or_default(),
+                post_task_id: r.get::<Option<String>>(2)?.unwrap_or_default(),
+                pre_blocks: r.get::<i64>(3)? != 0,
+                // Política ilegível vira "sem compactação": nunca apaga nada por engano.
+                compression: serde_json::from_str(&r.get::<String>(4)?).unwrap_or_default(),
+            };
+            out.insert(r.get::<String>(0)?, h);
+        }
+        Ok(out)
     }
 
     pub async fn get(&self, folder: &str) -> Result<FolderHooks> {
-        Ok(self.all().await?.remove(folder).unwrap_or_default())
+        let mut rows = self.0.query("SELECT pre_task_id, post_task_id, pre_blocks, compression FROM syncthing_folder_hooks WHERE folder_id = ?1", params![folder]).await?;
+        Ok(match rows.next().await? {
+            Some(r) => FolderHooks {
+                pre_task_id: r.get::<Option<String>>(0)?.unwrap_or_default(),
+                post_task_id: r.get::<Option<String>>(1)?.unwrap_or_default(),
+                pre_blocks: r.get::<i64>(2)? != 0,
+                compression: serde_json::from_str(&r.get::<String>(3)?).unwrap_or_default(),
+            },
+            None => FolderHooks::default(),
+        })
     }
 
-    /// Grava (vazio = remove). Quem chama já validou contra a pasta.
+    /// Grava (vazio = remove a linha). Quem chama já validou contra a pasta.
+    /// Os carimbos de disparo da linha sobrevivem à edição: mudar a tarefa não
+    /// reabre a janela mínima.
     pub async fn set(&self, folder: &str, hooks: FolderHooks) -> Result<()> {
-        let tx = crate::db::transaction(self.0).await?;
-        let mut all: BTreeMap<String, FolderHooks> = {
-            let mut rows = tx.query("SELECT value FROM app_meta WHERE key = ?1", params![KEY]).await?;
-            match rows.next().await? {
-                Some(r) => serde_json::from_str(&r.get::<String>(0)?).unwrap_or_default(),
-                None => BTreeMap::new(),
-            }
-        };
         if hooks.is_empty() {
-            all.remove(folder);
-        } else {
-            all.insert(folder.to_string(), hooks);
+            self.0.execute("DELETE FROM syncthing_folder_hooks WHERE folder_id = ?1", params![folder]).await?;
+            return Ok(());
         }
-        tx.execute("INSERT INTO app_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![KEY, serde_json::to_string(&all)?]).await?;
-        tx.commit().await?;
+        let opt = |s: &str| (!s.is_empty()).then(|| s.to_string());
+        self.0
+            .execute(
+                "INSERT INTO syncthing_folder_hooks (folder_id, pre_task_id, post_task_id, pre_blocks, compression) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(folder_id) DO UPDATE SET pre_task_id = excluded.pre_task_id, post_task_id = excluded.post_task_id,
+                     pre_blocks = excluded.pre_blocks, compression = excluded.compression",
+                params![folder, opt(&hooks.pre_task_id), opt(&hooks.post_task_id), hooks.pre_blocks as i64, serde_json::to_string(&hooks.compression)?],
+            )
+            .await?;
         Ok(())
     }
 
     /// Reivindica o disparo de `phase` na pasta: `false` se outro processo (ou
-    /// este) disparou há menos de `min_ms`.
+    /// este) disparou há menos de `min_ms`. Um UPDATE condicional só é
+    /// atômico no SQLite: na troca de lease a GUI e o serviço não disparam a
+    /// mesma tarefa duas vezes. Relógio que voltou (`now < carimbo`) libera.
     pub async fn claim(&self, folder: &str, phase: &str, now_ms: i64, min_ms: i64) -> Result<bool> {
-        let tx = crate::db::transaction(self.0).await?;
-        let mut stamps: HashMap<String, i64> = {
-            let mut rows = tx.query("SELECT value FROM app_meta WHERE key = ?1", params![STAMPS]).await?;
-            match rows.next().await? {
-                Some(r) => serde_json::from_str(&r.get::<String>(0)?).unwrap_or_default(),
-                None => HashMap::new(),
-            }
+        let col = match phase {
+            "pre" => "pre_fired_ms",
+            "post" => "post_fired_ms",
+            "compress" => "compress_fired_ms",
+            _ => return Err(Error::Validation(format!("phase {phase}"))),
         };
-        let key = format!("{phase}:{folder}");
-        if stamps.get(&key).is_some_and(|t| now_ms - t < min_ms && now_ms >= *t) {
-            return Ok(false);
-        }
-        stamps.insert(key, now_ms);
-        tx.execute("INSERT INTO app_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![STAMPS, serde_json::to_string(&stamps)?]).await?;
-        tx.commit().await?;
-        Ok(true)
+        let sql = format!("UPDATE syncthing_folder_hooks SET {col} = ?2 WHERE folder_id = ?1 AND ({col} IS NULL OR ?2 - {col} >= ?3 OR ?2 < {col})");
+        Ok(self.0.execute(&sql, params![folder, now_ms, min_ms]).await? > 0)
     }
 }
 
@@ -274,7 +284,7 @@ pub async fn compress_folder<P: Probe>(conn: &Connection, probe: &P, compressor:
     let o = compressor.compress(std::path::Path::new(&path), policy).await;
     let _ = crate::retention::repo::unlock(conn, &key, pid).await;
     if o.ok {
-        tracing::info!(target: "audit", folder = %folder, added = o.added, updated = o.updated, removed = o.removed, "pasta da rede compactada");
+        tracing::info!(target: "audit", folder = %folder, added = o.added, updated = o.updated, "pasta da rede compactada");
     } else {
         tracing::warn!(folder = %folder, reason = ?o.reason, detail = ?o.detail, "compactação da pasta da rede falhou");
     }
@@ -373,10 +383,14 @@ mod tests {
     async fn janela_minima_vale_entre_processos_e_tarefa_desativada_nao_roda() {
         let db = Db::open(&DbConfig::Memory).await.unwrap();
         let r = HooksRepo(db.conn());
+        let t = task(&db, "t", true).await;
+        assert!(!r.claim("f", "post", 1_000, MIN_INTERVAL_MS).await.unwrap(), "pasta sem gatilho não dispara");
+        r.set("f", hooks(&t, &t)).await.unwrap();
         assert!(r.claim("f", "post", 1_000, MIN_INTERVAL_MS).await.unwrap());
         assert!(!r.claim("f", "post", 2_000, MIN_INTERVAL_MS).await.unwrap(), "outro processo logo depois");
         assert!(r.claim("f", "pre", 2_000, MIN_INTERVAL_MS).await.unwrap(), "fase própria");
         assert!(r.claim("f", "post", 1_000 + MIN_INTERVAL_MS, MIN_INTERVAL_MS).await.unwrap());
+        r.set("f", FolderHooks::default()).await.unwrap();
 
         let off = task(&db, "off", false).await;
         r.set("g", hooks(&off, "")).await.unwrap();
@@ -384,6 +398,30 @@ mod tests {
         let rep = Bridge::default().check(db.conn(), &probe, &Compressor { seven_zip: None }, |_| async { panic!("não deveria rodar") }).await.unwrap();
         assert_eq!(rep.fired, vec![("g".to_string(), "pre".to_string(), false)]);
         assert!(probe.paused.lock().unwrap().is_empty(), "sem bloquear, não pausa");
+    }
+
+    /// Versão de desenvolvimento gravava num JSON em `app_meta`: a migração 10
+    /// traz para a tabela e apaga a chave.
+    #[tokio::test]
+    async fn migracao_traz_o_json_do_app_meta() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("k.db");
+        {
+            let db = libsql::Builder::new_local(&path).build().await.unwrap();
+            let c = db.connect().unwrap();
+            // Banco parado na migração 9, como o desta versão de desenvolvimento.
+            for m in &crate::db::MIGRATIONS[..9] {
+                c.execute_batch(m).await.unwrap();
+            }
+            c.execute_batch("PRAGMA user_version = 9").await.unwrap();
+            let all = json!({ "pasta": { "preTaskId": "t1", "preBlocks": true, "postTaskId": "", "compression": { "mode": "perFile", "level": 7 } } });
+            c.execute("INSERT INTO app_meta VALUES ('syncthing_folder_hooks', ?1), ('syncthing_hook_stamps', '{}')", params![all.to_string()]).await.unwrap();
+        }
+        let db = Db::open(&DbConfig::Local { path }).await.unwrap();
+        let h = HooksRepo(db.conn()).get("pasta").await.unwrap();
+        assert_eq!((h.pre_task_id.as_str(), h.pre_blocks, h.post_task_id.as_str(), h.compression.mode, h.compression.level), ("t1", true, "", Mode::PerFile, 7));
+        let left = db.conn().query("SELECT count(*) FROM app_meta WHERE key LIKE 'syncthing_%'", ()).await.unwrap().next().await.unwrap().unwrap().get::<i64>(0).unwrap();
+        assert_eq!(left, 0);
     }
 
     #[tokio::test]
