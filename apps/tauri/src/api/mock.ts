@@ -1,6 +1,6 @@
 // Backend falso para `npm run dev` no navegador: permite iterar no visual sem
 // compilar Rust. Nunca é usado dentro do app Tauri.
-import type { LogEntry, NssmOp, NssmParams, NssmService } from './types';
+import type { LogEntry, NssmOp, NssmParams, NssmService, FolderHooks } from './types';
 import type { DeviceView, FolderView, GithubActor, NetworkStatus, StFolder } from './types';
 import type { SyncInput, SyncProfile, SyncRun } from './types';
 import type { RetentionInput, RetentionPolicy, RetentionProfile, RetentionRun } from './types';
@@ -128,7 +128,7 @@ function fromInput(input: TaskInput, base?: Task): Task {
 }
 
 let updateState = { status: 'idle', current: '2.0.0', version: '', notes: '', percent: 0, reason: '' };
-const netHooks: Record<string, { folderId: string; preTaskId: string | null; postTaskId: string | null; preBlocks: boolean }> = {};
+const netHooks: Record<string, FolderHooks> = {};
 let windowPrefs = { closeToTray: true, autostart: false };
 let webAccess = { enabled: false, bindAll: false, port: 7600, users: [{ githubId: 583231, login: 'l1nds0n', scopes: ['*'] }] as { githubId: number | null; login: string; scopes: string[] }[] };
 
@@ -223,8 +223,10 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
       case 'network_delete_folder': netFolders = netFolders.filter((x) => x.folder.id !== id); return undefined;
       case 'network_rescan': return undefined;
       case 'network_ignores': return netIgnores[id] ?? [];
-      case 'network_folder_hooks': return netHooks[id] ?? { folderId: id, preTaskId: null, postTaskId: null, preBlocks: false };
-      case 'network_save_folder_hooks': { const h = args.hooks as { folderId: string; preTaskId: string | null; postTaskId: string | null; preBlocks: boolean }; netHooks[h.folderId] = h; return h; }
+      case 'network_folder_hooks': return netHooks[id] ?? { folderId: id, preTaskId: null, postTaskId: null, preBlocks: false, compression: { mode: 'none', level: 5, archivePath: '', extensions: [], excludes: [], minSizeBytes: 0 } };
+      case 'network_save_folder_hooks': { const h = args.hooks as FolderHooks; netHooks[h.folderId] = h; return h; }
+      case 'network_compress_now': return { ok: true, reason: null, detail: null, added: 3, updated: 0, bytesBefore: 3_000_000, bytesAfter: 900_000 };
+      case 'network_restore_archive': return 3;
       case 'network_save_ignores': netIgnores = { ...netIgnores, [id]: args.lines as string[] }; return undefined;
       case 'network_devices': return netDevices;
       case 'network_identity': return netActor;

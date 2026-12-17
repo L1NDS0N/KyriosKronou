@@ -162,6 +162,17 @@ export const en: Messages = {
   history: { when: 'When', task: 'Task', status: 'Status', duration: 'Duration', message: 'Message', empty: 'No runs recorded.' },
   status: { success: 'Success', error: 'Error', timeout: 'Timed out', busy: 'Busy', partial: 'Partial' },
   network: {
+    compression: {
+      title: 'Compression', hint: 'Runs after the post task, only with the folder at 100%. The original is deleted only after the .7z is verified. Requires 7-Zip.',
+      mode: 'Mode', modes: { none: 'Off', perFile: 'One .7z per file, next to the original', archive: 'One container per folder, outside it' },
+      level: 'Level (1–9)', minSizeKb: 'Minimum size (KB)', extensions: 'Only these extensions', extensionsHint: 'One per line (.log, .bak). Empty = all.',
+      excludes: 'Never compress', excludesHint: 'One per line: folder name (node_modules) or relative path (a/b).',
+      archivePath: 'Container file', archivePathHint: 'Absolute path OUTSIDE the synced folder. The container only grows: archived files are never removed from it.',
+      now: 'Compress now', restore: 'Restore the container into the folder', done: 'Compressed: {added} new, {updated} updated.', restored: '{n} file(s) restored.',
+      archivePathRequired: 'Enter the container file.', archivePathNotAbsolute: 'The container file needs an absolute path.',
+      archiveInsideFolder: 'The container cannot be inside the synced folder (it would sync into itself).',
+      archiveMissing: 'The container does not exist yet.', folderMissing: 'The folder does not exist on disk.', sevenZipMissing: '7-Zip not found.', failed: 'Compression failed: {0}',
+    },
     install: 'Install with Chocolatey', installing: 'Installing…', installHint: 'Windows will ask for administrator permission. Chocolatey is installed first if missing, and its script only runs if the hash matches.',
     installWebHint: 'The Kyrios service installs it directly. Chocolatey is installed first if missing, and its script only runs if the hash matches.',
     installFailed: 'Installation failed: {0}', chocoHashMismatch: 'The Chocolatey installer changed and was not verified; nothing was run (hash {0}).',

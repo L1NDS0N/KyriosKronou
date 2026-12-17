@@ -26,11 +26,13 @@ pub struct FolderHooks {
     pub post_task_id: Option<String>,
     /// Pré que falha pausa a pasta: "gere o dump, e só mande se o dump passou".
     pub pre_blocks: bool,
+    /// Compactação depois do pós, só com a pasta em 100%.
+    pub compression: super::compress::Policy,
 }
 
 impl FolderHooks {
     fn is_empty(&self) -> bool {
-        self.pre_task_id.is_none() && self.post_task_id.is_none()
+        self.pre_task_id.is_none() && self.post_task_id.is_none() && self.compression.mode == super::compress::Mode::None
     }
 }
 
@@ -38,10 +40,11 @@ pub struct HooksRepo<'a>(pub &'a Connection);
 
 impl HooksRepo<'_> {
     pub async fn list(&self) -> Result<Vec<FolderHooks>> {
-        let mut rows = self.0.query("SELECT folder_id, pre_task_id, post_task_id, pre_blocks FROM syncthing_folder_hooks ORDER BY folder_id", ()).await?;
+        let mut rows = self.0.query("SELECT folder_id, pre_task_id, post_task_id, pre_blocks, compression FROM syncthing_folder_hooks ORDER BY folder_id", ()).await?;
         let mut out = Vec::new();
         while let Some(r) = rows.next().await? {
-            out.push(FolderHooks { folder_id: r.get(0)?, pre_task_id: r.get(1)?, post_task_id: r.get(2)?, pre_blocks: r.get::<i64>(3)? != 0 });
+            let compression = serde_json::from_str(&r.get::<String>(4)?).unwrap_or_default();
+            out.push(FolderHooks { folder_id: r.get(0)?, pre_task_id: r.get(1)?, post_task_id: r.get(2)?, pre_blocks: r.get::<i64>(3)? != 0, compression });
         }
         Ok(out)
     }
@@ -50,10 +53,15 @@ impl HooksRepo<'_> {
         Ok(self.list().await?.into_iter().find(|h| h.folder_id == folder_id).unwrap_or_else(|| FolderHooks { folder_id: folder_id.into(), ..Default::default() }))
     }
 
-    /// Grava; sem tarefa nenhuma, apaga a linha.
-    pub async fn save(&self, h: &FolderHooks) -> Result<FolderHooks> {
+    /// Grava; sem tarefa nem compactação, apaga a linha. `folder_path` valida a
+    /// política (o container nunca pode ficar dentro da pasta).
+    pub async fn save(&self, h: &FolderHooks, folder_path: Option<&std::path::Path>) -> Result<FolderHooks> {
         let clean = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
-        let h = FolderHooks { folder_id: h.folder_id.trim().into(), pre_task_id: clean(&h.pre_task_id), post_task_id: clean(&h.post_task_id), pre_blocks: h.pre_blocks };
+        let compression = match folder_path {
+            Some(p) => super::compress::validate(h.compression.clone(), p)?,
+            None => h.compression.clone().normalized(),
+        };
+        let h = FolderHooks { folder_id: h.folder_id.trim().into(), pre_task_id: clean(&h.pre_task_id), post_task_id: clean(&h.post_task_id), pre_blocks: h.pre_blocks, compression };
         if h.folder_id.is_empty() {
             return Err(crate::Error::Validation("folderId".into()));
         }
@@ -66,9 +74,9 @@ impl HooksRepo<'_> {
         }
         self.0
             .execute(
-                "INSERT INTO syncthing_folder_hooks (folder_id, pre_task_id, post_task_id, pre_blocks) VALUES (?1,?2,?3,?4)
-                 ON CONFLICT(folder_id) DO UPDATE SET pre_task_id=excluded.pre_task_id, post_task_id=excluded.post_task_id, pre_blocks=excluded.pre_blocks",
-                params![h.folder_id.clone(), h.pre_task_id.clone(), h.post_task_id.clone(), h.pre_blocks as i64],
+                "INSERT INTO syncthing_folder_hooks (folder_id, pre_task_id, post_task_id, pre_blocks, compression) VALUES (?1,?2,?3,?4,?5)
+                 ON CONFLICT(folder_id) DO UPDATE SET pre_task_id=excluded.pre_task_id, post_task_id=excluded.post_task_id, pre_blocks=excluded.pre_blocks, compression=excluded.compression",
+                params![h.folder_id.clone(), h.pre_task_id.clone(), h.post_task_id.clone(), h.pre_blocks as i64, serde_json::to_string(&h.compression)?],
             )
             .await?;
         Ok(h)
@@ -197,13 +205,39 @@ impl Bridge {
                     fired.push(f);
                 }
             }
+            let completion = st.get("completion").and_then(Value::as_f64).unwrap_or(0.0);
             if let Some(task) = h.post_task_id.as_deref() {
-                if self.post_due(&h.folder_id, st.get("completion").and_then(Value::as_f64).unwrap_or(0.0), now) {
+                if self.post_due(&h.folder_id, completion, now) {
                     fired.push(run(conn, &h.folder_id, task, Phase::Post, hooks).await);
                 }
             }
+            // Compactar DEPOIS do pós e só em 100%: arquivo ainda chegando viraria
+            // um container truncado com cara de completo, e o original seria apagado.
+            if h.compression.mode != super::compress::Mode::None && completion >= 100.0 {
+                compress_folder(client, &h).await;
+            }
         }
         fired
+    }
+}
+
+async fn folder_path(client: &Client, id: &str) -> Option<PathBuf> {
+    client.get(&format!("/rest/config/folders/{}", enc(id))).await.ok().and_then(|f| f.get("path").and_then(Value::as_str).map(PathBuf::from))
+}
+
+async fn compress_folder(client: &Client, h: &FolderHooks) {
+    let (Some(path), Some(c)) = (folder_path(client, &h.folder_id).await, super::compress::Compressor::find()) else {
+        tracing::warn!(folder = %h.folder_id, "compactação: pasta ou 7-Zip não encontrados");
+        return;
+    };
+    match c.compress(&path, h.compression.clone()).await {
+        Ok(o) if o.ok => {
+            if o.added + o.updated > 0 {
+                tracing::info!(folder = %h.folder_id, added = o.added, updated = o.updated, before = o.bytes_before, after = o.bytes_after, "pasta da rede compactada");
+            }
+        }
+        Ok(o) => tracing::warn!(folder = %h.folder_id, reason = ?o.reason, detail = ?o.detail, "compactação falhou"),
+        Err(e) => tracing::warn!(folder = %h.folder_id, "compactação: {e}"),
     }
 }
 
@@ -270,12 +304,19 @@ mod tests {
         let db = crate::db::Db::open(&crate::db::DbConfig::Memory).await.unwrap();
         let repo = HooksRepo(db.conn());
         let bad = FolderHooks { folder_id: "f".into(), post_task_id: Some("nao-existe".into()), ..Default::default() };
-        assert!(repo.save(&bad).await.is_err());
+        assert!(repo.save(&bad, None).await.is_err());
         let task = TaskRepo(db.conn()).create(serde_json::from_value(json!({ "name": "t", "cronExpression": "0 0 * * *", "scriptPath": "/bin/true" })).unwrap()).await.unwrap();
-        repo.save(&FolderHooks { folder_id: "f".into(), pre_task_id: Some(task.id.clone()), post_task_id: Some(" ".into()), pre_blocks: true }).await.unwrap();
+        repo.save(&FolderHooks { folder_id: "f".into(), pre_task_id: Some(task.id.clone()), post_task_id: Some(" ".into()), pre_blocks: true, ..Default::default() }, None).await.unwrap();
         let h = repo.get("f").await.unwrap();
         assert_eq!((h.pre_task_id.as_deref(), h.post_task_id.as_deref(), h.pre_blocks), (Some(task.id.as_str()), None, true));
-        repo.save(&FolderHooks { folder_id: "f".into(), ..Default::default() }).await.unwrap();
+        repo.save(&FolderHooks { folder_id: "f".into(), ..Default::default() }, None).await.unwrap();
         assert!(repo.list().await.unwrap().is_empty());
+        // Só compactação também é motivo para guardar; container dentro da pasta é recusado.
+        let dir = tempfile::tempdir().unwrap();
+        let inside = super::super::compress::Policy { mode: super::super::compress::Mode::Archive, archive_path: dir.path().join("c.7z").display().to_string(), ..Default::default() };
+        assert!(repo.save(&FolderHooks { folder_id: "f".into(), compression: inside, ..Default::default() }, Some(dir.path())).await.is_err());
+        let per_file = super::super::compress::Policy { mode: super::super::compress::Mode::PerFile, level: 0, ..Default::default() };
+        repo.save(&FolderHooks { folder_id: "f".into(), compression: per_file, ..Default::default() }, Some(dir.path())).await.unwrap();
+        assert_eq!(repo.get("f").await.unwrap().compression.level, 5);
     }
 }

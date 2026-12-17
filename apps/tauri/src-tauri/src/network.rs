@@ -130,9 +130,9 @@ pub async fn network_folder_hooks(state: State<'_, AppState>, id: String) -> Res
 
 #[tauri::command]
 pub async fn network_save_folder_hooks(state: State<'_, AppState>, hooks: FolderHooks) -> Result<FolderHooks> {
-    let saved = HooksRepo(state.db.conn()).save(&hooks).await?;
+    let saved = state.network.save_folder_hooks(&hooks).await?;
     let who = actor(&state).map(|a| a.label()).unwrap_or_else(|| "local".into());
-    tracing::info!(target: "audit", folder = %saved.folder_id, pre = ?saved.pre_task_id, post = ?saved.post_task_id, blocks = saved.pre_blocks, actor = %who, "gatilhos da pasta da rede gravados");
+    tracing::info!(target: "audit", folder = %saved.folder_id, pre = ?saved.pre_task_id, post = ?saved.post_task_id, blocks = saved.pre_blocks, compression = ?saved.compression.mode, actor = %who, "gatilhos da pasta da rede gravados");
     Ok(saved)
 }
 
@@ -141,4 +141,14 @@ pub async fn network_save_folder_hooks(state: State<'_, AppState>, hooks: Folder
 pub async fn network_install(state: State<'_, AppState>) -> std::result::Result<DaemonStatus, crate::service::ServiceError> {
     crate::service::elevate("syncthing-install").await?;
     Ok(state.network.status().await)
+}
+
+#[tauri::command]
+pub async fn network_compress_now(state: State<'_, AppState>, id: String) -> Result<kyrios_core::syncthing::compress::Outcome> {
+    state.network.compress_now(&id).await
+}
+
+#[tauri::command]
+pub async fn network_restore_archive(state: State<'_, AppState>, id: String) -> Result<u32> {
+    state.network.restore_archive(&id).await
 }

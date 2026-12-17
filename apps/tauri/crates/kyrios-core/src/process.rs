@@ -32,7 +32,15 @@ impl Output {
 }
 
 pub async fn run(program: &Path, args: &[String], timeout: Duration) -> std::io::Result<Output> {
+    run_in(program, args, timeout, None).await
+}
+
+/// Igual a `run`, com diretório de trabalho (o 7z grava o caminho relativo a ele).
+pub async fn run_in(program: &Path, args: &[String], timeout: Duration, cwd: Option<&Path>) -> std::io::Result<Output> {
     let mut cmd = Command::new(program);
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(windows)]
     {

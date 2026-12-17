@@ -487,4 +487,7 @@ export type UpdateStatus = 'idle' | 'checking' | 'current' | 'available' | 'down
 export interface UpdateState { status: UpdateStatus; current: string; version: string; notes: string; percent: number; reason: string }
 
 /** Tarefas que a pasta da rede dispara (gravadas no Kyrios, não no Syncthing). */
-export interface FolderHooks { folderId: string; preTaskId: string | null; postTaskId: string | null; preBlocks: boolean }
+export type CompressionMode = 'none' | 'perFile' | 'archive';
+export interface CompressionPolicy { mode: CompressionMode; level: number; archivePath: string; extensions: string[]; excludes: string[]; minSizeBytes: number }
+export interface CompressionOutcome { ok: boolean; reason: string | null; detail: string | null; added: number; updated: number; bytesBefore: number; bytesAfter: number }
+export interface FolderHooks { folderId: string; preTaskId: string | null; postTaskId: string | null; preBlocks: boolean; compression: CompressionPolicy }

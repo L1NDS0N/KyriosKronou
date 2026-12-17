@@ -10,6 +10,7 @@ pub mod daemon;
 pub mod github;
 pub mod hooks;
 pub mod installer;
+pub mod compress;
 pub mod model;
 
 use std::path::PathBuf;
@@ -80,6 +81,42 @@ impl Network {
 
     pub async fn status(&self) -> DaemonStatus {
         self.daemon.status().await
+    }
+
+    /// Grava os gatilhos/compactação da pasta, validando contra o caminho real dela.
+    pub async fn save_folder_hooks(&self, h: &hooks::FolderHooks) -> Result<hooks::FolderHooks> {
+        let path = match self.running_client().await {
+            Some(c) => c.get(&format!("/rest/config/folders/{}", enc(&h.folder_id))).await.ok().and_then(|f| f.get("path").and_then(Value::as_str).map(PathBuf::from)),
+            None => None,
+        };
+        if h.compression.mode != compress::Mode::None && path.is_none() {
+            // Sem o caminho não dá para garantir que o container fica fora da pasta.
+            return Err(Error::Network("network.notRunning".into()));
+        }
+        hooks::HooksRepo(&self.conn).save(h, path.as_deref()).await
+    }
+
+    async fn folder_path(&self, id: &str) -> Result<PathBuf> {
+        let c = self.client().await?;
+        c.get(&format!("/rest/config/folders/{}", enc(id))).await?.get("path").and_then(Value::as_str).map(PathBuf::from).ok_or_else(|| Error::Network("network.folderNotFound".into()))
+    }
+
+    /// "Compactar agora" com a política salva da pasta.
+    pub async fn compress_now(&self, id: &str) -> Result<compress::Outcome> {
+        let h = hooks::HooksRepo(&self.conn).get(id).await?;
+        let c = compress::Compressor::find().ok_or_else(|| Error::Network("network.compression.sevenZipMissing".into()))?;
+        let o = c.compress(&self.folder_path(id).await?, h.compression).await?;
+        tracing::info!(target: "audit", folder = id, ok = o.ok, added = o.added, updated = o.updated, "pasta da rede compactada (manual)");
+        Ok(o)
+    }
+
+    /// Extrai o container de volta na pasta.
+    pub async fn restore_archive(&self, id: &str) -> Result<u32> {
+        let h = hooks::HooksRepo(&self.conn).get(id).await?;
+        let c = compress::Compressor::find().ok_or_else(|| Error::Network("network.compression.sevenZipMissing".into()))?;
+        let n = c.restore(&self.folder_path(id).await?, h.compression).await?;
+        tracing::info!(target: "audit", folder = id, restored = n, "container da pasta da rede restaurado");
+        Ok(n)
     }
 
     /// Cliente do daemon que já está de pé, sem iniciar nada (o agendador usa).

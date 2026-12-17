@@ -162,6 +162,17 @@ export const ptBR = {
   history: { when: 'Quando', task: 'Tarefa', status: 'Status', duration: 'Duração', message: 'Mensagem', empty: 'Nenhuma execução registrada.' },
   status: { success: 'Sucesso', error: 'Erro', timeout: 'Tempo esgotado', busy: 'Ocupado', partial: 'Parcial' },
   network: {
+    compression: {
+      title: 'Compactação', hint: 'Roda depois da tarefa de pós, só com a pasta em 100%. O original só é apagado depois de o .7z conferido. Precisa do 7-Zip instalado.',
+      mode: 'Modo', modes: { none: 'Desligada', perFile: 'Um .7z por arquivo, ao lado do original', archive: 'Um container por pasta, fora dela' },
+      level: 'Nível (1–9)', minSizeKb: 'Tamanho mínimo (KB)', extensions: 'Só estas extensões', extensionsHint: 'Uma por linha (.log, .bak). Vazio = todas.',
+      excludes: 'Nunca compactar', excludesHint: 'Uma por linha: nome de pasta (node_modules) ou caminho relativo (a/b).',
+      archivePath: 'Arquivo do container', archivePathHint: 'Caminho absoluto FORA da pasta sincronizada. O container só cresce: arquivos já arquivados nunca são removidos dele.',
+      now: 'Compactar agora', restore: 'Restaurar o container na pasta', done: 'Compactados: {added} novos, {updated} atualizados.', restored: '{n} arquivo(s) restaurado(s).',
+      archivePathRequired: 'Informe o arquivo do container.', archivePathNotAbsolute: 'O arquivo do container precisa de caminho absoluto.',
+      archiveInsideFolder: 'O container não pode ficar dentro da pasta sincronizada (ele sincronizaria para dentro de si mesmo).',
+      archiveMissing: 'O container ainda não existe.', folderMissing: 'A pasta não existe no disco.', sevenZipMissing: '7-Zip não encontrado.', failed: 'A compactação falhou: {0}',
+    },
     install: 'Instalar pelo Chocolatey', installing: 'Instalando…', installHint: 'O Windows vai pedir permissão de administrador. O Chocolatey é instalado antes, se faltar, e o script dele só roda se o hash conferir.',
     installWebHint: 'O serviço do Kyrios instala direto. O Chocolatey é instalado antes, se faltar, e o script dele só roda se o hash conferir.',
     installFailed: 'A instalação falhou: {0}', chocoHashMismatch: 'O instalador do Chocolatey mudou e não foi conferido; nada foi executado (hash {0}).',

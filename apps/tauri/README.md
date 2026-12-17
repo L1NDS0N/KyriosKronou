@@ -236,6 +236,24 @@ Botão "Instalar pelo Chocolatey" quando o Syncthing não está instalado (`sync
 - **No app:** pelo binário do serviço elevado (`kyrios-chronos-service syncthing-install`, UAC).
 - **No painel:** o serviço (LocalSystem) instala direto, com escopo `network:run`. Tudo vai para a auditoria.
 
+### Compactação das pastas (Rede)
+
+No editor da pasta, junto dos gatilhos (`syncthing::compress`, política na coluna `compression` da migração 9).
+- **Modos:** `perFile` (um `.7z` ao lado de cada arquivo) ou `archive` (um container por pasta, **fora**
+  dela, com manifesto para reverter).
+- **Quando:** depois da tarefa de pós e só com a pasta em 100%. O original só é apagado depois de o `.7z`
+  existir e não estar vazio.
+- **Container fora da pasta:** validado contra o caminho real (normalização léxica). Dentro, ele
+  sincronizaria para dentro de si mesmo.
+- **Bug do Electron corrigido:** o container **só cresce e atualiza**. No Electron, a 2ª passada tirava
+  do container (`d`) tudo o que não estava no disco. Mas quem apagou o original foi o próprio compactador,
+  então tudo era removido. Reproduzido rodando o `folderCompressor.js` contra o 7-Zip real: 1ª passada
+  `added: 2`, 2ª passada `removed: 2` e container vazio. O teste em Rust fixa o comportamento novo contra
+  o 7-Zip real.
+- **Outro bug do Electron corrigido:** com filtro de extensões, as pastas também passavam por ele (e não
+  têm extensão), então nenhuma subpasta era percorrida. Aqui pastas passam só pela exclusão.
+- **"Compactar agora" e "Restaurar":** pelo app e pelo painel (`network:run`), com auditoria.
+
 ### Tarefas pré/pós-sincronismo (Rede)
 
 No editor da pasta: uma tarefa já cadastrada para **antes** e outra para **depois** de sincronizar.
@@ -366,7 +384,8 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Rede (Syncthing): daemon, métricas, pastas (tipo, avançado, versionamento, filtros), dispositivos com autorização GitHub
 - [x] Rede: tarefas pré/pós-sincronismo
 - [x] Rede: instalação do Syncthing pelo Chocolatey (script conferido por hash)
-- [ ] Rede: instâncias (cópia local), compressão das pastas
+- [x] Rede: compactação das pastas (por arquivo / container, sem a perda de dados do Electron)
+- [ ] Rede: instâncias (cópia local)
 - [x] Logs: arquivo compartilhado GUI × serviço, abas logs/erros/auditoria, filtros, exportação
 - [x] Serviços NSSM: listar, criar, editar, iniciar/parar/reiniciar, remover (UAC)
 - [x] Bandeja (menu, fechar para a bandeja, iniciar com o Windows)

@@ -51,7 +51,7 @@ pub fn scope(cmd: &str) -> Option<&'static str> {
         "read_logs" => "logs:view",
         "network_status" | "network_overview" | "network_folders" | "network_ignores" | "network_devices" | "network_identity" | "network_folder_hooks" => "network:view",
         "network_save_folder" | "network_delete_folder" | "network_save_ignores" | "network_authorize" | "network_revoke" | "network_save_folder_hooks" => "network:write",
-        "network_start" | "network_stop" | "network_rescan" | "network_install" => "network:run",
+        "network_start" | "network_stop" | "network_rescan" | "network_install" | "network_compress_now" | "network_restore_archive" => "network:run",
         "nssm_status" | "nssm_list" => "services:view",
         "nssm_apply" => "services:run",
         _ => return None,
@@ -193,7 +193,9 @@ pub async fn dispatch(ctx: &Ctx<'_>, cmd: &str, a: &Value) -> Result<Value, Erro
             out(net.status().await)
         }
         "network_folder_hooks" => out(kyrios_core::syncthing::hooks::HooksRepo(conn).get(&id()?).await?),
-        "network_save_folder_hooks" => out(kyrios_core::syncthing::hooks::HooksRepo(conn).save(&arg(a, "hooks")?).await?),
+        "network_save_folder_hooks" => out(net.save_folder_hooks(&arg(a, "hooks")?).await?),
+        "network_compress_now" => out(net.compress_now(&id()?).await?),
+        "network_restore_archive" => out(net.restore_archive(&id()?).await?),
         "network_authorize" => out(net.authorize(&arg::<String>(a, "deviceId")?, &arg::<String>(a, "name")?, ctx.actor).await?),
         "network_revoke" => out(net.revoke(&arg::<String>(a, "deviceId")?, Some(ctx.actor)).await?),
 
