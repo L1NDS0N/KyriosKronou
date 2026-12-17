@@ -208,6 +208,7 @@ export const en: Messages = {
   services: {
     new: 'New service', editTitle: 'Edit “{name}”', emptyTitle: 'No NSSM services', emptyText: 'Turn any application into a Windows service: nginx, php-cgi, a customer script.',
     nssmMissingTitle: 'NSSM not found', nssmMissingText: 'The services on this screen are managed by NSSM. Install it (choco install nssm) and reopen this screen.',
+    webHint: 'In the web panel the Kyrios service applies the change directly, without UAC. The result is in the Audit tab of Logs.',
     uacHint: 'Installing, changing, starting and stopping ask for administrator permission (UAC). The outcome is in the Logs Audit tab.',
     start: 'Start', stop: 'Stop', restart: 'Restart', confirmRemove: 'Remove the service “{name}”? It is stopped and deleted from Windows; the application stays on disk.',
     states: { running: 'Running', stopped: 'Stopped', paused: 'Paused', starting: 'Starting', stopping: 'Stopping', unknown: 'Unknown' },

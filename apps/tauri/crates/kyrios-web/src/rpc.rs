@@ -52,12 +52,17 @@ pub fn scope(cmd: &str) -> Option<&'static str> {
         "delete_sync_profile" => "sync:delete",
         "run_sync_now" => "sync:run",
         "read_logs" => "logs:view",
+        "network_status" | "network_overview" | "network_folders" | "network_ignores" | "network_devices" | "network_identity" => "network:view",
+        "network_save_folder" | "network_delete_folder" | "network_save_ignores" | "network_authorize" | "network_revoke" => "network:write",
+        "network_start" | "network_stop" | "network_rescan" => "network:run",
+        "nssm_status" | "nssm_list" => "services:view",
+        "nssm_apply" => "services:run",
         _ => return None,
     })
 }
 
 pub fn mutates(cmd: &str) -> bool {
-    !(cmd.starts_with("list_") || cmd.ends_with("_history") || cmd.starts_with("preview_") || cmd.starts_with("analyze_") || matches!(cmd, "cron_preview" | "dashboard_stats" | "scheduler_status" | "legacy_report" | "backup_tools" | "read_logs"))
+    !(cmd.starts_with("list_") || cmd.ends_with("_history") || cmd.starts_with("preview_") || cmd.starts_with("analyze_") || matches!(cmd, "cron_preview" | "dashboard_stats" | "scheduler_status" | "legacy_report" | "backup_tools" | "read_logs" | "network_status" | "network_overview" | "network_folders" | "network_ignores" | "network_devices" | "network_identity" | "nssm_status" | "nssm_list"))
 }
 
 fn arg<T: DeserializeOwned>(args: &Value, key: &str) -> Result<T, Error> {
@@ -68,7 +73,21 @@ fn out<T: Serialize>(v: T) -> Result<Value, Error> {
     Ok(serde_json::to_value(v)?)
 }
 
-pub async fn dispatch(conn: &Connection, cmd: &str, a: &Value) -> Result<Value, Error> {
+/// O que cada chamada enxerga: banco, rede Syncthing e quem pediu.
+pub struct Ctx<'a> {
+    pub conn: &'a Connection,
+    pub network: &'a kyrios_core::syncthing::Network,
+    /// Conta GitHub da sessão: na Rede, autoriza dispositivos em nome dela.
+    pub actor: &'a kyrios_core::syncthing::auth::Actor,
+}
+
+fn nssm_tool() -> Result<kyrios_core::nssm::Nssm, Error> {
+    kyrios_core::nssm::find().map(|path| kyrios_core::nssm::Nssm { path }).ok_or_else(|| Error::Services("services.nssmMissing".into()))
+}
+
+pub async fn dispatch(ctx: &Ctx<'_>, cmd: &str, a: &Value) -> Result<Value, Error> {
+    let conn = ctx.conn;
+    let net = ctx.network;
     let id = || arg::<String>(a, "id");
     let limit = |def: u32, max: u32| arg::<Option<u32>>(a, "limit").map(|l| l.unwrap_or(def).min(max));
     match cmd {
@@ -150,6 +169,39 @@ pub async fn dispatch(conn: &Connection, cmd: &str, a: &Value) -> Result<Value, 
                 .await
                 .map_err(|e| Error::Io(std::io::Error::other(e)))?;
             out(entries)
+        }
+        "network_status" => out(net.status().await),
+        "network_start" => out(net.start().await?),
+        "network_stop" => out(net.stop().await?),
+        "network_overview" => out(net.overview().await?),
+        "network_folders" => out(net.folders().await?),
+        "network_save_folder" => out(net.save_folder(&arg::<Value>(a, "folder")?).await?),
+        "network_delete_folder" => out(net.delete_folder(&id()?).await?),
+        "network_rescan" => out(net.rescan(&id()?).await?),
+        "network_ignores" => out(net.ignores(&id()?).await?),
+        "network_save_ignores" => out(net.save_ignores(&id()?, &arg::<Vec<String>>(a, "lines")?).await?),
+        "network_devices" => out(net.devices().await?),
+        // No painel a identidade é a da sessão: não há segundo login nem logout da rede.
+        "network_identity" => out(Some(ctx.actor)),
+        "network_authorize" => out(net.authorize(&arg::<String>(a, "deviceId")?, &arg::<String>(a, "name")?, ctx.actor).await?),
+        "network_revoke" => out(net.revoke(&arg::<String>(a, "deviceId")?, Some(ctx.actor)).await?),
+
+        "nssm_status" => out(match kyrios_core::nssm::find() {
+            Some(path) => {
+                let version = kyrios_core::nssm::Nssm { path: path.clone() }.version().await;
+                kyrios_core::nssm::NssmStatus { installed: true, path: Some(path), version }
+            }
+            None => kyrios_core::nssm::NssmStatus { installed: false, path: None, version: String::new() },
+        }),
+        "nssm_list" => out(nssm_tool()?.list().await?),
+        "nssm_apply" => {
+            // O serviço já roda como LocalSystem: sem UAC, mas com a mesma validação
+            // (e o serviço do próprio Kyrios continua protegido por ela).
+            let op: kyrios_core::nssm::Op = arg(a, "op")?;
+            op.validate()?;
+            let t = nssm_tool()?;
+            t.apply(&op).await?;
+            out(t.info(op.name()).await)
         }
         _ => Err(Error::Validation(format!("unknown command {cmd}"))),
     }

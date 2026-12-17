@@ -81,6 +81,7 @@ pub struct WebState(Arc<Inner>);
 
 struct Inner {
     conn: Connection,
+    network: kyrios_core::syncthing::Network,
     sessions: Sessions,
     identity: Box<dyn Identity>,
     flows: Mutex<HashMap<String, PendingFlow>>,
@@ -95,7 +96,9 @@ struct Inner {
 impl WebState {
     pub async fn new(conn: Connection, identity: Box<dyn Identity>) -> kyrios_core::Result<Self> {
         let sessions = Sessions::load(&conn).await?;
+        let network = kyrios_core::syncthing::Network::new(conn.clone(), kyrios_core::syncthing::daemon::Daemon::new(kyrios_core::syncthing::home()));
         Ok(Self(Arc::new(Inner {
+            network,
             conn,
             sessions,
             identity,
@@ -367,9 +370,11 @@ async fn rpc(State(st): State<WebState>, user: User, Path(cmd): Path<String>, bo
     let args = body.map(|b| b.0).unwrap_or(Value::Null);
     if crate::rpc::mutates(&cmd) {
         // Só o comando e o alvo: os argumentos podem trazer senha.
-        user.audit(&format!("web.{cmd}"), json!({ "id": args.get("id") }));
+        let target = args.get("id").or_else(|| args.get("deviceId")).or_else(|| args.pointer("/op/name")).cloned();
+        user.audit(&format!("web.{cmd}"), json!({ "id": target }));
     }
-    match crate::rpc::dispatch(&st.0.conn, &cmd, &args).await {
+    let ctx = crate::rpc::Ctx { conn: &st.0.conn, network: &st.0.network, actor: &user.actor };
+    match crate::rpc::dispatch(&ctx, &cmd, &args).await {
         Ok(v) => Ok(Json(v)),
         // Banco e disco são detalhe interno; o resto já é texto feito para a UI.
         Err(e @ (kyrios_core::Error::Db(_) | kyrios_core::Error::Io(_))) => Err(internal(e).into_response()),

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Pencil, Play, Plus, RotateCw, Server, ShieldAlert, Square, Trash2, Wrench } from 'lucide-react';
-import { api } from '../../api/client';
+import { api, isWeb } from '../../api/client';
 import type { NssmOp, NssmService, NssmState } from '../../api/types';
 import { Badge, Button, Callout, Card, EmptyState, SearchInput, Toolbar } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
@@ -44,7 +44,7 @@ export function ServicesPage() {
         left={<SearchInput value={query} onChange={setQuery} placeholder={t('common.search')} />}
         right={<Button variant="primary" icon={Plus} onClick={() => setEditing({})}>{t('services.new')}</Button>}
       />
-      <p className="field-hint"><ShieldAlert aria-hidden size={14} /> {t('services.uacHint')}{status.data?.version && ` · NSSM ${status.data.version}`}</p>
+      <p className="field-hint"><ShieldAlert aria-hidden size={14} /> {t(isWeb ? 'services.webHint' : 'services.uacHint')}{status.data?.version && ` · NSSM ${status.data.version}`}</p>
       {(error || services.error) && <Callout tone="red">{error ?? errorText(t, services.error)}</Callout>}
       {services.data && visible.length === 0 && <EmptyState icon={Server} title={t('services.emptyTitle')} text={t('services.emptyText')} />}
 

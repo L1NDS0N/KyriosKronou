@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Server } from 'lucide-react';
-import { api } from '../../api/client';
+import { api, isWeb } from '../../api/client';
 import type { NssmParams, NssmService, NssmStartup } from '../../api/types';
 import { Button, Callout, Field, Input, Modal, Select } from '../../components/ui';
 import { useI18n } from '../../i18n';
@@ -43,7 +43,7 @@ export function ServiceFormModal({ service, onClose, onSaved }: Props) {
       <Field label={t('services.startupType')}>{(id) => <Select id={id} value={p.startup ?? 'automatic'} options={STARTUP.map((v) => ({ value: v, label: t(`services.startup.${v}`) }))} onChange={(startup) => setP({ ...p, startup })} />}</Field>
       {text('stdout', t('services.stdout'), undefined, 'C:\\logs\\servico.log')}
       {text('stderr', t('services.stderr'))}
-      <p className="field-hint">{t('services.uacHint')}</p>
+      <p className="field-hint">{t(isWeb ? 'services.webHint' : 'services.uacHint')}</p>
     </Modal>
   );
 }

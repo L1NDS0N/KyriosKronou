@@ -161,3 +161,18 @@ fn caminho_estatico_nao_sai_da_raiz() {
         assert!(safe_relative(bad).is_none(), "{bad}");
     }
 }
+
+#[tokio::test]
+async fn rede_usa_a_conta_da_sessao_e_servicos_exigem_escopo() {
+    let (app, _db) = setup(Fake(9, "carol"), vec![WebUser { github_id: Some(9), login: "carol".into(), scopes: vec!["network:view".into()] }]).await;
+    let (cookie, csrf) = session(&app).await;
+    let (s, _, who) = call(&app, rpc("network_identity", &cookie, &csrf, json!({}))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!((who["githubId"].as_i64(), who["githubLogin"].as_str()), (Some(9), Some("carol")));
+    // Sem network:write não autoriza dispositivo; sem services:* não vê nem mexe em serviço.
+    assert_eq!(call(&app, rpc("network_authorize", &cookie, &csrf, json!({ "deviceId": "X", "name": "n" }))).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&app, rpc("nssm_list", &cookie, &csrf, json!({}))).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&app, rpc("nssm_apply", &cookie, &csrf, json!({}))).await.0, StatusCode::FORBIDDEN);
+    // O login da rede do app não existe no painel.
+    assert_eq!(call(&app, rpc("network_login_start", &cookie, &csrf, json!({}))).await.0, StatusCode::NOT_FOUND);
+}

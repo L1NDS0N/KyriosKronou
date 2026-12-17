@@ -208,6 +208,7 @@ export const ptBR = {
   services: {
     new: 'Novo serviço', editTitle: 'Editar “{name}”', emptyTitle: 'Nenhum serviço NSSM', emptyText: 'Transforme qualquer aplicativo em serviço do Windows: nginx, php-cgi, um script do cliente.',
     nssmMissingTitle: 'NSSM não encontrado', nssmMissingText: 'Os serviços desta tela são gerenciados pelo NSSM. Instale-o (choco install nssm) e reabra a tela.',
+    webHint: 'No painel web o serviço do Kyrios aplica a alteração direto, sem UAC. O resultado fica na aba Auditoria dos Logs.',
     uacHint: 'Instalar, alterar, iniciar e parar pedem permissão de administrador (UAC). O resultado fica na aba Auditoria dos Logs.',
     start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar', confirmRemove: 'Remover o serviço “{name}”? Ele é parado e apagado do Windows; o aplicativo continua no disco.',
     states: { running: 'Em execução', stopped: 'Parado', paused: 'Pausado', starting: 'Iniciando', stopping: 'Parando', unknown: 'Desconhecido' },

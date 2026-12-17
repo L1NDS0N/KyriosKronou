@@ -290,9 +290,13 @@ de pé com ninguém logado. Desligado (padrão), não abre porta nenhuma.
   `POST /api/rpc/<comando>`, com os mesmos nomes e argumentos dos comandos Tauri e o mesmo formato de erro.
 - O servidor despacha esses comandos no `kyrios-web/src/rpc.rs`, que chama o núcleo exatamente como o app.
   Cada comando exige um escopo; o que não está na tabela não existe pela web (bandeja, atualização,
-  controle do serviço, exportar para um caminho do servidor). Rede e Serviços ainda não estão no painel.
+  controle do serviço, exportar para um caminho do servidor).
 - A lógica de formulário que usa senha guardada (testar conexão, listar bancos, testar destino) foi
   para `kyrios_core::forms`: app e painel chamam a mesma função, e a senha nunca sai.
+- **Rede pelo painel:** a identidade GitHub é a da sessão (já provada no login). Não há segundo login, e
+  dispositivo autorizado fica vinculado a quem está logado.
+- **Serviços pelo painel:** o serviço é LocalSystem, então aplica o NSSM direto, sem UAC, com a mesma
+  validação (o `KyriosChronos` continua protegido). Escopos `services:view` e `services:run`.
 - O menu mostra só as telas com `<tela>:view`. O login é por Device Flow em tela própria.
 - O instalador põe o build em `web/` ao lado do serviço (`bundle.resources`); `KYRIOS_WEB_ROOT` sobrepõe.
   O `build.rs` do Tauri exige a pasta, então rode `npm run build:web` uma vez antes de `cargo test`.
@@ -301,7 +305,6 @@ de pé com ninguém logado. Desligado (padrão), não abre porta nenhuma.
 
 Ainda faltam:
 
-- Rede e Serviços pela web;
 - log ao vivo das execuções no navegador.
 
 ## Turso no lugar do SQLite?
