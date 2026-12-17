@@ -1199,7 +1199,7 @@ function registerIPC() {
   // conferido, e não há como desfazer sem o restore. Fica com auditoria.
   syncNetworkCall('compress-sync-network-folder', async (id, policy) => {
     const result = await syncNetwork.compressFolder(id, policy);
-    if (result.ok) logger.log('INFO', `SYNC_COMPRESSED folder=${id} mode=${result.mode || 'none'} added=${result.added || 0} removed=${result.removed || 0}`);
+    if (result.ok) logger.log('INFO', `SYNC_COMPRESSED folder=${id} mode=${result.mode || 'none'} added=${result.added || 0} updated=${result.updated || 0}`);
     return result;
   });
   syncNetworkCall('restore-sync-network-folder', async (id, policy) => {
