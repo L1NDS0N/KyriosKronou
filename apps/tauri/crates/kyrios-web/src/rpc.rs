@@ -21,12 +21,9 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Value};
 
-/// Observador sem janela: o serviço não tem para onde mandar log ao vivo.
-pub struct WebHooks;
-impl kyrios_core::executor::RunObserver for WebHooks {}
-impl kyrios_core::backup::BackupObserver for WebHooks {}
-impl kyrios_core::sync::run::SyncObserver for WebHooks {}
-impl scheduler::SchedulerHooks for WebHooks {}
+/// "Executar agora" pelo painel publica no mesmo barramento que o agendador.
+use crate::events::BusHooks as WebHooks;
+use kyrios_core::scheduler::SchedulerHooks;
 
 /// Escopo exigido por comando; `None` = comando inexistente pela web.
 pub fn scope(cmd: &str) -> Option<&'static str> {
@@ -99,6 +96,7 @@ pub async fn dispatch(ctx: &Ctx<'_>, cmd: &str, a: &Value) -> Result<Value, Erro
         "run_task_now" => {
             let task = TaskRepo(conn).get(&id()?).await?;
             let entry: HistoryEntry = scheduler::run_and_record(conn, &task, &WebHooks).await?;
+            WebHooks.on_finished(&entry);
             let (c2, e2) = (conn.clone(), entry.clone());
             tokio::spawn(async move { scheduler::run_task_syncs(&c2, &e2, &WebHooks).await });
             out(entry)
@@ -127,7 +125,9 @@ pub async fn dispatch(ctx: &Ctx<'_>, cmd: &str, a: &Value) -> Result<Value, Erro
         "delete_backup_profile" => out(BackupRepo(conn).delete(&id()?).await?),
         "run_backup_now" => {
             let p = BackupRepo(conn).get(&id()?).await?;
-            out(scheduler::run_backup_and_record(conn, &p, &ToolPaths::default(), &WebHooks).await?)
+            let run = scheduler::run_backup_and_record(conn, &p, &ToolPaths::default(), &WebHooks).await?;
+            WebHooks.on_backup_finished(&run);
+            out(run)
         }
         "backup_history" => out(BackupRepo(conn).history(limit(200, 2000)?).await?),
         "backup_tools" => out(forms::backup_tools()),
@@ -142,7 +142,9 @@ pub async fn dispatch(ctx: &Ctx<'_>, cmd: &str, a: &Value) -> Result<Value, Erro
         "delete_retention_profile" => out(RetentionRepo(conn).delete(&id()?).await?),
         "run_retention_now" => {
             let p = RetentionRepo(conn).get(&id()?).await?;
-            out(kyrios_core::retention::repo::run_and_record(conn, &p).await?)
+            let run = kyrios_core::retention::repo::run_and_record(conn, &p).await?;
+            WebHooks.on_retention_finished(&run);
+            out(run)
         }
         "preview_retention" => out(kyrios_core::retention::repo::preview(&arg::<String>(a, "folder")?, &arg(a, "policy")?).await?),
         "analyze_retention_folder" => out(kyrios_core::retention::repo::analyze_folder(&arg::<String>(a, "folder")?, &arg(a, "policy")?).await?),
@@ -155,7 +157,9 @@ pub async fn dispatch(ctx: &Ctx<'_>, cmd: &str, a: &Value) -> Result<Value, Erro
         "delete_sync_profile" => out(SyncRepo(conn).delete(&id()?).await?),
         "run_sync_now" => {
             let p = SyncRepo(conn).get(&id()?).await?;
-            out(kyrios_core::sync::run::run_and_record(conn, &p, "web", &WebHooks).await?)
+            let run = kyrios_core::sync::run::run_and_record(conn, &p, "web", &WebHooks).await?;
+            WebHooks.on_sync_finished(&run);
+            out(run)
         }
         "preview_sync" => out(kyrios_core::sync::run::preview(&SyncRepo(conn).get(&id()?).await?).await?),
         "sync_history" => out(SyncRepo(conn).history(limit(200, 1000)?).await?),

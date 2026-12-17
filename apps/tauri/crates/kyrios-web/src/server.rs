@@ -234,6 +234,7 @@ pub fn router(st: WebState) -> Router {
         .route("/api/tasks", get(tasks))
         .route("/api/history", get(history))
         .route("/api/rpc/{cmd}", post(rpc))
+        .route("/api/events", get(events_stream))
         .fallback(get(static_file))
         .layer(middleware::from_fn_with_state(st.clone(), guard))
         .with_state(st)
@@ -433,4 +434,22 @@ async fn static_file(State(st): State<WebState>, uri: axum::http::Uri) -> Respon
         Ok(bytes) => ([(header::CONTENT_TYPE, content_type(&file))], bytes).into_response(),
         Err(_) => (StatusCode::NOT_FOUND, "web panel not installed").into_response(),
     }
+}
+
+/// Tempo de vida de uma conexão SSE. O `EventSource` reconecta sozinho, e a
+/// reconexão passa de novo pela sessão e pela allowlist: tirar alguém da lista
+/// corta também os eventos, no máximo neste prazo.
+const SSE_LIFETIME: Duration = Duration::from_secs(300);
+
+async fn events_stream(user: User) -> axum::response::sse::Sse<impl futures_util::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>> {
+    use futures_util::StreamExt;
+    let scopes = user.scopes;
+    let stream = tokio_stream::wrappers::BroadcastStream::new(crate::events::subscribe())
+        // Lagged (assinante lento) só perde linhas; não derruba a conexão.
+        .filter_map(move |r| {
+            let ev = r.ok().filter(|e| scopes.contains(crate::events::scope(e.name)));
+            async move { ev.map(|e| Ok(axum::response::sse::Event::default().event(e.name).data(e.payload.to_string()))) }
+        })
+        .take_until(tokio::time::sleep(SSE_LIFETIME));
+    axum::response::sse::Sse::new(stream).keep_alive(axum::response::sse::KeepAlive::default())
 }

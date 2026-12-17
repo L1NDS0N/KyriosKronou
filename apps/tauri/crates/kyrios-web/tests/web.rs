@@ -176,3 +176,28 @@ async fn rede_usa_a_conta_da_sessao_e_servicos_exigem_escopo() {
     // O login da rede do app não existe no painel.
     assert_eq!(call(&app, rpc("network_login_start", &cookie, &csrf, json!({}))).await.0, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn eventos_ao_vivo_filtrados_pelo_escopo() {
+    let (app, _db) = setup(Fake(3, "op"), vec![WebUser { github_id: Some(3), login: "op".into(), scopes: vec!["tasks:view".into()] }]).await;
+    let (cookie, _) = session(&app).await;
+    assert_eq!(call(&app, Request::get("/api/events").body(Body::empty()).unwrap()).await.0, StatusCode::UNAUTHORIZED);
+    let res = app.clone().oneshot(Request::get("/api/events").header(header::COOKIE, &cookie).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(res.headers()[header::CONTENT_TYPE], "text/event-stream");
+    let mut body = res.into_body();
+    // Assinante registrado ao abrir o stream: publica depois.
+    tokio::spawn(async {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        kyrios_web::events::publish("backup://step", json!({ "profileId": "p", "database": "segredo-de-backup" }));
+        kyrios_web::events::publish("run://output", json!({ "taskId": "t1", "stream": "stdout", "line": "olá" }));
+    });
+    let mut seen = String::new();
+    while !seen.contains("run://output") {
+        let frame = tokio::time::timeout(std::time::Duration::from_secs(5), body.frame()).await.expect("evento chegou").unwrap().unwrap();
+        if let Ok(d) = frame.into_data() {
+            seen.push_str(&String::from_utf8_lossy(&d));
+        }
+    }
+    assert!(seen.contains("event: run://output") && seen.contains("olá"), "{seen}");
+    assert!(!seen.contains("segredo-de-backup"), "sem backups:view não recebe evento de backup");
+}

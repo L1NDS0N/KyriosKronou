@@ -19,6 +19,8 @@ hex = "0.4"
 rand = "0.8"
 libsql = { version = "0.10", default-features = false, features = ["core"] }
 async-trait = "0.1"
+tokio-stream = { version = "0.1", features = ["sync"] }
+futures-util = { version = "0.3", default-features = false }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

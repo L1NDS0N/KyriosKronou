@@ -21,28 +21,44 @@ use kyrios_core::model::HistoryEntry;
 use kyrios_core::{legacy, paths};
 use kyrios_core::scheduler::{Scheduler, SchedulerHooks};
 
+/// Loga e publica no barramento do painel web (log ao vivo no navegador).
 struct ServiceHooks;
-impl RunObserver for ServiceHooks {}
+use kyrios_web::events::BusHooks;
+impl RunObserver for ServiceHooks {
+    fn output(&self, task: &kyrios_core::model::Task, stream: kyrios_core::executor::Stream, line: &str) {
+        BusHooks.output(task, stream, line);
+    }
+}
 impl BackupObserver for ServiceHooks {
     fn step(&self, p: &BackupProfile, database: &str) {
         tracing::info!(profile = %p.name, database, "backup em andamento");
+        BusHooks.step(p, database);
     }
 }
-impl kyrios_core::sync::run::SyncObserver for ServiceHooks {}
+impl kyrios_core::sync::run::SyncObserver for ServiceHooks {
+    fn progress(&self, p: &kyrios_core::sync::SyncProfile, done: usize, total: usize, rel: &str) {
+        BusHooks.progress(p, done, total, rel);
+    }
+}
 impl SchedulerHooks for ServiceHooks {
     fn on_sync_finished(&self, r: &kyrios_core::sync::SyncRun) {
+        BusHooks.on_sync_finished(r);
         tracing::info!(profile = %r.profile_name, dest = %r.dest, trigger = %r.trigger, status = %r.status, copied = r.copied, deleted = r.deleted, failed = r.failed.len(), error = ?r.error, "sincronismo concluído");
     }
     fn on_backup_finished(&self, r: &BackupRun) {
+        BusHooks.on_backup_finished(r);
         tracing::info!(profile = %r.profile_name, status = r.status.as_str(), ms = r.duration_ms, bytes = r.total_size, "backup concluído");
     }
     fn on_retention_finished(&self, r: &kyrios_core::retention::repo::RetentionRun) {
+        BusHooks.on_retention_finished(r);
         tracing::info!(profile = %r.profile_name, folder = %r.folder_path, status = %r.status, deleted = r.deleted, freed = r.freed, "retenção concluída");
     }
     fn on_finished(&self, e: &HistoryEntry) {
+        BusHooks.on_finished(e);
         tracing::info!(task = %e.task_name, status = e.status.as_str(), ms = e.duration_ms, "execução concluída");
     }
     fn on_ownership_change(&self, owns: bool, owner: Option<&Owner>) {
+        BusHooks.on_ownership_change(owns, owner);
         tracing::info!(owns, owner = ?owner.map(|o| (o.role, o.pid)), "lease");
     }
 }

@@ -56,7 +56,11 @@ export const webAuth = {
   },
   start: () => web<WebFlow>('POST', '/auth/device/start'),
   poll: (handle: string) => web<WebPoll>('POST', '/auth/device/poll', { handle }),
-  logout: () => web<void>('POST', '/auth/logout'),
+  logout: async () => {
+    await web<void>('POST', '/auth/logout');
+    source?.close();
+    source = null;
+  },
 };
 
 export const api = {
@@ -185,7 +189,22 @@ export interface RunOutputEvent {
   line: string;
 }
 
+// Painel web: uma conexão SSE para a página toda; cada tela só registra ouvintes.
+// O servidor filtra pelos escopos da sessão e fecha a conexão a cada 5 min; o
+// EventSource reconecta sozinho (passando de novo pela allowlist).
+let source: EventSource | null = null;
+function webSource(): EventSource {
+  source ??= new EventSource('/api/events', { withCredentials: true });
+  return source;
+}
+
 export function onEvent<T>(name: string, handler: (payload: T) => void): Promise<UnlistenFn> {
+  if (isWeb) {
+    const es = webSource();
+    const fn = (e: MessageEvent<string>) => handler(JSON.parse(e.data) as T);
+    es.addEventListener(name, fn as EventListener);
+    return Promise.resolve(() => es.removeEventListener(name, fn as EventListener));
+  }
   if (!isTauri) return Promise.resolve(() => {});
   return listen<T>(name, (e) => handler(e.payload));
 }

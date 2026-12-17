@@ -5,6 +5,7 @@
 //! e o servidor só escuta em 127.0.0.1 até alguém ligar `bind_all` de propósito.
 
 pub mod access;
+pub mod events;
 pub mod perms;
 pub mod rpc;
 pub mod server;

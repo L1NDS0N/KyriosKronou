@@ -297,15 +297,17 @@ de pé com ninguém logado. Desligado (padrão), não abre porta nenhuma.
   dispositivo autorizado fica vinculado a quem está logado.
 - **Serviços pelo painel:** o serviço é LocalSystem, então aplica o NSSM direto, sem UAC, com a mesma
   validação (o `KyriosChronos` continua protegido). Escopos `services:view` e `services:run`.
+- **Ao vivo:** `GET /api/events` (SSE) entrega os mesmos eventos da janela, com o mesmo nome e formato
+  (`run://output`, `backup://step`, `sync://progress`, `*://finished`). Agendador do serviço e "executar
+  agora" do painel publicam num barramento comum. Cada sessão recebe só o que os escopos dela permitem;
+  a conexão dura 5 min e o `EventSource` reconecta passando de novo pela allowlist.
 - O menu mostra só as telas com `<tela>:view`. O login é por Device Flow em tela própria.
 - O instalador põe o build em `web/` ao lado do serviço (`bundle.resources`); `KYRIOS_WEB_ROOT` sobrepõe.
   O `build.rs` do Tauri exige a pasta, então rode `npm run build:web` uma vez antes de `cargo test`.
 - Arquivos estáticos não saem da pasta (`..`, unidade e `\\` são recusados) e rota desconhecida cai no
   `index.html`. CSP com `font-src 'self' data:`: o Vite embute fontes pequenas, medido no navegador.
 
-Ainda faltam:
-
-- log ao vivo das execuções no navegador.
+Não testado aqui: login real no GitHub (precisa de uma pessoa aprovando o código) e Windows de verdade.
 
 ## Turso no lugar do SQLite?
 
@@ -342,7 +344,7 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Serviços NSSM: listar, criar, editar, iniciar/parar/reiniciar, remover (UAC)
 - [x] Bandeja (menu, fechar para a bandeja, iniciar com o Windows)
 - [x] Atualização automática (cliente, guardas, `latest.json`) — falta a chave de assinatura e o passo no release.yml
-- [ ] Painel web — servidor, login, allowlist, CSRF e auditoria prontos; faltam rotas restantes, tela de allowlist e frontend
+- [x] Painel web (login GitHub Device Flow, allowlist por id, escopos, CSRF, auditoria, eventos ao vivo)
 - [x] Substituir o Electron no instalador e importar tarefas/histórico (JSON → libSQL)
 - [x] Importar perfis e histórico de backup
 - [x] Importar perfis e histórico de retenção
