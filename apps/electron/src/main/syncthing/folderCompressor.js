@@ -6,12 +6,14 @@
 //           apagar o original libera o espaco na hora.
 //  archive  tudo e anexado a um unico container por pasta. Economiza mais
 //           espaco, porque cada entrada tem um cabecalho uma so vez, e o
-//           container cresce de forma incremental.
+//           container cresce de forma incremental (`u` anexa sem reescrever
+//           tudo: 181 -> 194 bytes medidos no 7-Zip 25.01).
 //
-// O modo archive depende de duas coisas que a medicao no 7-Zip 25.01Dupin:
-// `u` anexa sem reescrever tudo (181 -> 194 bytes) e `d` remove de verdade
-// reescrevendo o container (194 -> 174). Sem o `d`, apagar um arquivo na
-// origem deixaria o dead weight preso no container para sempre.
+// O container so cresce e atualiza: nenhuma entrada sai dele porque o original
+// sumiu do disco. Quem apaga o original depois de arquivar e o proprio
+// compactador, entao "nao esta no disco" e o estado normal de tudo o que ja foi
+// arquivado. A versao anterior tirava (`d`) essas entradas e, medido contra o
+// 7-Zip real, a 2a passada esvaziava o container (added: 2, depois removed: 2).
 //
 // O container NUNCA pode ficar dentro da pasta sincronizada: ele sincronizaria
 // junto e a copia do container passaria a ser arquivada de novo dentro dele, um
@@ -99,30 +101,35 @@ function hasSegment(posix, segment) {
 // por arquivo seria compactado de novo, e o container e o manifest seriam
 // arquivados dentro deles. Sem esta lista o modo archive engulfia o proprio
 // arquivo a cada passada.
-const OWN_ARTIFACTS = ['.kyrios-manifest.json'];
-
+// O manifesto se chama <container>.kyrios-manifest.json: comparar o nome
+// inteiro com o sufixo nunca casava, entao o teste e por terminacao.
 function isOwnArtifact(posix, policy) {
   const nome = posix.split('/').pop();
-  if (OWN_ARTIFACTS.includes(nome.toLowerCase())) return true;
+  if (nome.toLowerCase().endsWith(MANIFEST_SUFFIX)) return true;
   if (policy.mode === 'perFile' && policy.extensions.length === 0 && /\.7z$/i.test(nome)) return true;
   return false;
 }
 
+function isExcluded(posix, policy) {
+  for (const pattern of policy.excludes) {
+    const clean = String(pattern).replace(/^\/+|\/+$/g, '');
+    if (!clean) continue;
+    if (clean.includes('/')) {
+      if (posix === clean || posix.startsWith(clean + '/')) return true;
+      continue;
+    }
+    if (hasSegment(posix, clean)) return true;
+  }
+  return false;
+}
+
+// Decide sobre ARQUIVOS. Pastas passam so por isExcluded (ver walk).
 function matches(relPath, policy) {
   const posix = relPath.split(path.sep).join('/');
   if (isOwnArtifact(posix, policy)) return false;
   const ext = path.extname(posix).toLowerCase();
   if (policy.extensions.length && !policy.extensions.includes(ext)) return false;
-  for (const pattern of policy.excludes) {
-    const clean = String(pattern).replace(/^\/+|\/+$/g, '');
-    if (!clean) continue;
-    if (clean.includes('/')) {
-      if (posix === clean || posix.startsWith(clean + '/')) return false;
-      continue;
-    }
-    if (hasSegment(posix, clean)) return false;
-  }
-  return true;
+  return !isExcluded(posix, policy);
 }
 
 function manifestPath(archive) { return archive + MANIFEST_SUFFIX; }
@@ -155,9 +162,15 @@ function walk(root, policy) {
     for (const entry of entries) {
       const full = path.join(current, entry.name);
       const rel = path.relative(root, full);
+      // Pasta passa so pela lista de exclusao. Pasta nao tem extensao, e com o
+      // filtro de extensoes aplicado a ela nenhuma subpasta era percorrida:
+      // ".log" configurado e sub/a.log nunca era compactado.
+      if (entry.isDirectory()) {
+        if (!isExcluded(rel.split(path.sep).join('/'), policy)) stack.push(full);
+        continue;
+      }
       if (!matches(rel, policy)) continue;
-      if (entry.isDirectory()) stack.push(full);
-      else if (entry.isFile()) {
+      if (entry.isFile()) {
         let size = 0;
         let mtime = 0;
         try {
@@ -184,19 +197,14 @@ function walk(root, policy) {
   return out.sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
-function escaparRegex(valor) {
-  return String(valor).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-
 class FolderCompressor {
   constructor(options = {}) {
     this.logger = options.logger || null;
     this.config = options.config || null;
-    // `sevenZip: null` significa "esta mÃ¡quina nÃ£o tem 7-Zip", que Ã© como os
-    // testes simulam a ausÃªncia. Confundir isso com "nÃ£o informed" fazia o
-    // seven() cair na busca automÃ¡tica e achar o 7-Zip de verdade: o teste de
-    // ausÃªncia passava a compactar de verdade em vez de recusar.
+    // `sevenZip: null` significa "esta máquina não tem 7-Zip", que é como os
+    // testes simulam a ausência. Confundir isso com "não informed" fazia o
+    // seven() cair na busca automática e achar o 7-Zip de verdade: o teste de
+    // ausência passava a compactar de verdade em vez de recusar.
     this.pinned7z = Object.prototype.hasOwnProperty.call(options, 'sevenZip');
     this.sevenZip = options.sevenZip || null;
   }
@@ -228,7 +236,7 @@ class FolderCompressor {
     const check = validate(policy, folderPath);
     if (!check.ok) return { ok: false, reason: check.reason };
     const p = check.policy;
-    if (p.mode === 'none') return { ok: true, skipped: 'modeOff', added: 0, removed: 0, updated: 0 };
+    if (p.mode === 'none') return { ok: true, skipped: 'modeOff', added: 0, updated: 0 };
     if (!fs.existsSync(folderPath)) return { ok: false, reason: 'sync.compression.folderMissing' };
 
     const exe = this.seven();
@@ -240,115 +248,59 @@ class FolderCompressor {
   }
 
   /**
-   * Comprime uma pasta inteira num Ãºnico container.
+   * Comprime uma pasta inteira num unico container: entra o que e novo (`a`),
+   * atualiza o que mudou (`u`) e nada sai.
    *
-   * Uma passada, com a ordem que importa: primeiro o que saiu da origem Ã©
-   * removido do container, depois o que Ã© novo entra. Fazer na ordem inversa
-   * deixaria o `u` reescrever um arquivo que jÃ¡ estava saindo do container.
+   * Nao ha `d` aqui de proposito. A passada anterior tirava do container toda
+   * entrada do manifesto ausente do disco, mas o original sai do disco
+   * justamente porque foi arquivado: a 2a passada apagava tudo o que a 1a
+   * guardou. Do disco local nao ha como separar "apagado na origem" de
+   * "arquivado por nos", e errar para o lado da remocao e perda de dado; errar
+   * para o outro e so espaco ocupado. O unico caminho de volta continua sendo
+   * restoreArchive, explicito.
    */
   async runArchive(folderPath, files, policy) {
     const archive = path.resolve(policy.archivePath);
     fs.mkdirSync(path.dirname(archive), { recursive: true });
 
     const manifest = readManifest(archive);
-    const onDisk = new Map(files.map((f) => [f.rel, f]));
     let added = 0;
     let updated = 0;
-    let removed = 0;
-    const failed = (detail, file) => ({ ok: false, reason: 'sync.compression.failed', detail, file, archive, added, updated, removed });
-
-    // O que sumiu da origem sai do container. SÃ³ o `u` nÃ£o resolveria: o
-    // arquivo apagado continuaria lÃ¡ para sempre ocupando espaÃ§o que o
-    // usuÃ¡rio jÃ¡ pagou para liberar. Ã‰ o `d` que faz isso, e ele existe.
-    // Uma falha aqui nao pode parar o laco: se o `d` falhar e a entrada
-    // continuar no manifest, toda execucao futura desta pasta tentaria de
-    // novo e falharia de novo - um arquivo envenenado que trava a
-    // compactacao do resto para sempre. Um catch por arquivo, seguindo em
-    // frente, e o resultado volta como parcial.
-    const falhas = [];
-    for (const rel of Object.keys(manifest.entries)) {
-      if (onDisk.has(rel)) continue;
-      if (!fs.existsSync(archive)) break;
-      try {
-        await this.sevenRun(['d', archive, rel]);
-      } catch (err) {
-        // Ou o 7z recusou, ou a entrada ja nao esta no container - que e
-        // exatamente o caso de uma queda no meio. Listar o container e o que
-        // distingue os dois, e um `l` e barato ao lado de reescrever tudo.
-        const dentro = await this.archiveContains(archive, rel);
-        if (dentro) {
-          falhas.push({ rel, detalhe: err.message });
-          continue;
-        }
-        this.log('WARN', `Compactacao: ${rel} nao estava mais no container; manifesto ajustado.`);
-      }
-      delete manifest.entries[rel];
-      removed++;
-      writeManifest(archive, manifest);
-    }
+    const failed = (detail, file) => ({ ok: false, reason: 'sync.compression.failed', detail, file, archive, added, updated });
 
     for (const file of files) {
       const known = manifest.entries[file.rel];
       if (known && known.mtime >= file.mtime) continue;
-      if (known) {
-        await this.sevenRun(['u', '-t7z', `-mx=${policy.level}`, '-bd', archive, file.abs], folderPath);
-        updated++;
-      } else {
-        await this.sevenRun(['a', '-t7z', `-mx=${policy.level}`, '-bd', archive, file.abs], folderPath);
-        added++;
+      try {
+        await this.sevenRun([known ? 'u' : 'a', '-t7z', `-mx=${policy.level}`, '-bd', archive, file.abs], folderPath);
+      } catch (err) {
+        // O original ainda esta no disco: a proxima passada tenta de novo.
+        return failed(err.message, file.rel);
       }
       // Mesmo cuidado do modo por arquivo: sem o container no disco, o
-      // original continua onde estava e a prÃ³xima passada tenta de novo.
-      if (!fs.existsSync(archive)) return failed('container nÃ£o foi criado', file.rel);
+      // original continua onde estava e a próxima passada tenta de novo.
+      if (!fs.existsSync(archive)) return failed('container não foi criado', file.rel);
+      if (known) updated++;
+      else added++;
       manifest.entries[file.rel] = { mtime: file.mtime, size: file.size };
       fs.unlinkSync(file.full);
-      // O manifesto Ã© gravado a cada arquivo, nÃ£o sÃ³ no fim. Se o app morrer
-      // no meio, o manifesto fica no mÃ¡ximo um arquivo atras - e um arquivo
-      // atras sÃ³ causa uma recolagem inofensiva. Gravando sÃ³ no fim, um
+      // O manifesto é gravado a cada arquivo, não só no fim. Se o app morrer
+      // no meio, o manifesto fica no máximo um arquivo atras - e um arquivo
+      // atras só causa uma recolagem inofensiva. Gravando só no fim, um
       // crash perderia tudo o que ja tinha sido arquivado.
       writeManifest(archive, manifest);
     }
 
     writeManifest(archive, manifest);
-    const resumo = { mode: 'archive', archive, added, updated, removed };
-    if (falhas.length) {
-      // O que sobrou e o que deu problema de verdade; o resto foi compactado.
-      return Object.assign({ ok: false, reason: 'sync.compression.partial', falhas }, resumo);
-    }
-    this.log('INFO', `SYNC_COMPRESSION archive=${archive} added=${added} updated=${updated} removed=${removed}`);
-    return Object.assign({ ok: true }, resumo);
-  }
-
-  /**
-   * O rel ainda esta dentro do container?
-   *
-   * Distingue "o 7z falhou" de "a entrada ja tinha saido" - que e o caso de
-   * uma queda entre o `d` e a gravacao do manifesto. Sem esta distincao, uma
-   * entrada orfa no manifesto faz toda execucao futura falhar, e a pasta nunca
-   * mais compacta.
-   */
-  async archiveContains(archive, rel) {
-    try {
-      const { stdout } = await this.sevenRun(['l', '-ba', archive]);
-      // O 7z lista com colunas de data, hora, atributos e tamanho antes do
-      // nome. Comparar a linha inteira com o nome nunca casaria; o que
-      // identifica a entrada é o último campo, e ele pode ter barra.
-      const alvo = String(rel).split('\\').join('/');
-      return String(stdout).split(/\r?\n/).some((linha) => {
-        const normalizada = linha.trim().replace(/\\/g, '/');
-        return normalizada === alvo || new RegExp('\\s' + escaparRegex(alvo) + '$').test(normalizada);
-      });
-    } catch (e) {
-      // Sem conseguir listar, não se pode afirmar que está dentro.
-      return false;
-    }
+    this.log('INFO', `SYNC_COMPRESSION archive=${archive} added=${added} updated=${updated}`);
+    return { ok: true, mode: 'archive', archive, added, updated };
   }
 
   async runPerFile(folderPath, files, policy) {
-    // `ok` fica de fora de propÃ³sito: os retornos de erro espalham este objeto
+    // `ok` fica de fora de propósito: os retornos de erro espalham este objeto
     // no fim para trazer as contagens, e um `ok: true` dentro dele sobrescreveria
     // o `ok: false` da falha logo acima - a recusa virava sucesso no log.
-    const result = { mode: 'perFile', added: 0, removed: 0, updated: 0, bytesBefore: 0, bytesAfter: 0 };
+    const result = { mode: 'perFile', added: 0, updated: 0, bytesBefore: 0, bytesAfter: 0 };
 
     // Falhar aqui NAO apaga o original: o container ausente e o aviso, e a
     // pasta intacta e o unico estado de onde da para retomar.
@@ -372,7 +324,7 @@ class FolderCompressor {
         // arquivo pela metade, e sem esta checagem o dado sumia com um
         // "sucesso" no log.
         if (!fs.existsSync(target)) {
-          return Object.assign({ ok: false, reason: 'sync.compression.failed', detail: 'container nÃ£o foi criado', file: file.rel }, result);
+          return Object.assign({ ok: false, reason: 'sync.compression.failed', detail: 'container não foi criado', file: file.rel }, result);
         }
         const compacted = fs.statSync(target).size;
         if (compacted === 0 && file.size > 0) {
@@ -416,3 +368,4 @@ module.exports.isWithin = isWithin;
 module.exports.find7z = find7z;
 module.exports.manifestPath = manifestPath;
 module.exports.walk = walk;
+module.exports.isExcluded = isExcluded;

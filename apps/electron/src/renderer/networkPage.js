@@ -686,7 +686,7 @@ class NetworkPage {
     const result = await window.api.compressSyncNetworkFolder(this.draft.id, this.draft.Compression);
     this.busy = null;
     if (result && result.ok) {
-      showToast(i18n.t('network.compressionDone').replace('{n}', String(result.added || 0)).replace('{r}', String(result.removed || 0)), 'success');
+      showToast(i18n.t('network.compressionDone').replace('{n}', String(result.added || 0)).replace('{u}', String(result.updated || 0)), 'success');
     } else {
       showToast(i18n.t('network.compressionFailed'), 'error');
     }
