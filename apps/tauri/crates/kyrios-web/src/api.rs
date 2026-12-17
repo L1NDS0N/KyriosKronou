@@ -83,6 +83,11 @@ pub fn routes() -> Router<WebState> {
         .route("/api/cron/preview", get(cron_preview))
         .route("/api/metrics", get(metrics))
         .route("/api/metrics/history", get(metrics_history))
+        // Limpeza de RAM: a web configura e pede; quem limpa é o serviço.
+        .route("/api/memory/config", get(memory_config).put(memory_save))
+        .route("/api/memory/status", get(memory_status))
+        .route("/api/memory/history", get(memory_history))
+        .route("/api/memory/run", post(memory_run))
         // Tarefas
         .route("/api/tasks", get(tasks).post(task_create))
         .route("/api/tasks/{id}", get(task_get).put(task_update).delete(task_delete))
@@ -467,6 +472,35 @@ async fn backup_test_target(State(st): State<WebState>, user: User, Json(b): Jso
 }
 
 // ─── Retenção ───
+
+async fn memory_config(State(st): State<WebState>, user: User) -> ApiResult<Json<Value>> {
+    user.need("memory:view")?;
+    ok(kyrios_core::memory::load(st.conn()).await)
+}
+
+async fn memory_save(State(st): State<WebState>, user: User, Json(cfg): Json<kyrios_core::memory::MemoryConfig>) -> ApiResult<Json<Value>> {
+    user.need("memory:write")?;
+    let detail = json!({ "enabled": cfg.enabled, "trigger": cfg.trigger });
+    audited(&user, "web.memory.config", detail, kyrios_core::memory::save(st.conn(), cfg).await)
+}
+
+async fn memory_status(State(st): State<WebState>, user: User) -> ApiResult<Json<Value>> {
+    user.need("memory:view")?;
+    ok(kyrios_core::memory::status(st.conn()).await)
+}
+
+async fn memory_history(State(st): State<WebState>, user: User, Query(q): Query<Limit>) -> ApiResult<Json<Value>> {
+    user.need("memory:view")?;
+    ok(kyrios_core::memory::history(st.conn(), q.limit.unwrap_or(100)).await)
+}
+
+/// Só enfileira: o serviço executa no próximo tique (o painel roda no
+/// serviço, mas a limpeza segue o mesmo caminho da janela).
+async fn memory_run(State(st): State<WebState>, user: User) -> ApiResult<Json<Value>> {
+    user.need("memory:run")?;
+    let by = format!("web:{}", user.actor.label());
+    audited(&user, "web.memory.run", json!({}), kyrios_core::memory::request_run(st.conn(), &by).await)
+}
 
 async fn retention(State(st): State<WebState>, user: User) -> ApiResult<Json<Value>> {
     user.need("retention:view")?;

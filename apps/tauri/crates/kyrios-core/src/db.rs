@@ -375,6 +375,19 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (run_id, seq)
     );
     "#,
+    // 10: histórico da limpeza de RAM (memory/). A configuração é uma só e
+    // mora em `app_meta` (`memory_cleanup`); o pedido de "limpar agora" da
+    // janela ao serviço também (`memory_cleanup_request`).
+    r#"
+    CREATE TABLE memory_history (
+        id         TEXT PRIMARY KEY,
+        started_at TEXT NOT NULL,
+        trigger    TEXT NOT NULL,
+        status     TEXT NOT NULL,
+        data       TEXT NOT NULL
+    );
+    CREATE INDEX memory_history_started ON memory_history(started_at DESC);
+    "#,
 ];
 
 /// Roda em `Db::open`, antes de a conexão ser compartilhada: a transação

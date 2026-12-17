@@ -6,6 +6,7 @@ mod commands;
 mod events;
 mod files;
 mod links;
+mod memory;
 mod network;
 mod nssm;
 mod service;
@@ -133,6 +134,11 @@ pub fn run() {
             commands::set_backup_tool_config,
             commands::log_renderer_error,
             commands::test_upload_target,
+            memory::memory_config,
+            memory::save_memory_config,
+            memory::memory_status,
+            memory::memory_history,
+            memory::request_memory_cleanup,
             commands::list_retention_profiles,
             commands::create_retention_profile,
             commands::update_retention_profile,

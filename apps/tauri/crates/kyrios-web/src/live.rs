@@ -26,6 +26,7 @@ pub fn run_screen(k: RunKind) -> &'static str {
         RunKind::Backup => "backups",
         RunKind::Sync => "sync",
         RunKind::Retention => "retention",
+        RunKind::Memory => "memory",
     }
 }
 

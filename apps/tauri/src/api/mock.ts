@@ -7,6 +7,7 @@ import type { CalendarData, Occurrence, OccurrenceState, PendingSchedule, Schedu
 import type { DeviceView, FolderView, GithubActor, NetworkStatus, StFolder } from './types';
 import type { CompressionOutcome, FolderHooks, NetworkInstance } from './types';
 import type { SyncInput, SyncProfile, SyncRun } from './types';
+import type { MemoryConfig, MemoryRun, MemoryRunRequest, MemSnapshot } from './types';
 import type { RetentionInput, RetentionPolicy, RetentionProfile, RetentionRun } from './types';
 import type { BackupProfile, BackupProfileInput, BackupRun, CronPreview, HistoryEntry, ServiceStatus, Task, TaskInput, ToolConfig } from './types';
 
@@ -321,7 +322,7 @@ function mockAdvice(expression: string, exclude?: ScheduleExclude, pending: Pend
 }
 
 // Painel web (prévia): configuração e um servidor fictício.
-const WEB_SCREENS = ['monitor', 'tasks', 'backups', 'sync', 'retention', 'network', 'services', 'scripts', 'history', 'logs', 'calendar', 'runs'];
+const WEB_SCREENS = ['monitor', 'tasks', 'backups', 'sync', 'retention', 'network', 'services', 'scripts', 'history', 'logs', 'calendar', 'runs', 'memory'];
 const WEB_ACTIONS = ['view', 'write', 'run', 'delete'];
 let webAccess: WebAccess = { enabled: false, bindAll: false, port: 7600, users: [{ githubId: 1001, login: 'ana', scopes: ['*'] }, { githubId: null, login: 'operador', scopes: ['*:view', 'tasks:run'] }] };
 const webView = (): WebAccessView => ({
@@ -346,6 +347,38 @@ function mockSample(i: number): MetricSample {
     diskRead: Math.round(wave(7, 0, 9e6)), diskWrite: Math.round(wave(5, 1e5, 4e6)), netRecv: Math.round(wave(6, 2e4, 2e6)), netSent: Math.round(wave(8, 1e4, 6e5)),
     volumes: [{ drive: 'C:\\', label: 'Sistema', total: 256e9, free: 88e9, used: 168e9, pct: 65.6 }, { drive: 'D:\\', label: 'Dados', total: 2e12, free: 1.2e12, used: 0.8e12, pct: 40 }],
   };
+}
+
+// Limpeza de RAM: o "serviço" da prévia atende o pedido 1,5 s depois.
+const GB = 1024 ** 3;
+let memoryConfig: MemoryConfig = {
+  enabled: true, trigger: 'usage', cronExpression: '0 3 * * *', thresholdPercent: 85, hysteresisPercent: 5, sustainSecs: 60, cooldownMinutes: 30,
+  emptyWorkingSets: true, flushModified: true, purgeStandby: true, combinePages: false, excludedProcesses: ['sqlservr.exe'],
+};
+const snap = (available: number): MemSnapshot => ({ total: 16 * GB, available, loadPercent: Math.round(((16 * GB - available) / (16 * GB)) * 100) });
+const memoryRuns: MemoryRun[] = [
+  { id: 'm1', startedAt: iso(-180), trigger: 'usage', durationMs: 2_340, status: 'success', before: snap(2.1 * GB), after: snap(5.4 * GB), freed: 3.3 * GB,
+    report: { trimmed: 142, excluded: 1, inaccessible: 9, stepsOk: 3, errors: [] } },
+  { id: 'm2', startedAt: iso(-1620), trigger: 'schedule', durationMs: 1_910, status: 'partial', before: snap(4 * GB), after: snap(4.6 * GB), freed: 0.6 * GB,
+    report: { trimmed: 120, excluded: 1, inaccessible: 11, stepsOk: 1, errors: ['memory.standbyFailed|0xC0000022'] } },
+];
+let memoryPending: MemoryRunRequest | null = null;
+function memoryValidate(c: MemoryConfig): MemoryConfig {
+  const bad = (m: string) => { throw { code: 'error.memory', message: m }; };
+  if (c.thresholdPercent < 50 || c.thresholdPercent > 99) bad('memory.invalidThreshold');
+  if (c.hysteresisPercent < 1 || c.hysteresisPercent > 30) bad('memory.invalidHysteresis');
+  if (c.sustainSecs < 0 || c.sustainSecs > 3600) bad('memory.invalidSustain');
+  if (c.cooldownMinutes < 1 || c.cooldownMinutes > 1440) bad('memory.invalidCooldown');
+  if (!(c.emptyWorkingSets || c.flushModified || c.purgeStandby || c.combinePages)) bad('memory.noAction');
+  if (c.trigger === 'schedule' && !c.cronExpression.trim()) throw { code: 'error.invalidCron', message: '' };
+  const seen = new Set<string>();
+  const excludedProcesses = c.excludedProcesses.map((x) => x.trim()).filter((x) => {
+    const k = x.toLowerCase().replace(/^.*[\\/]/, '').replace(/\.exe$/, '');
+    if (!k || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  return { ...c, excludedProcesses };
 }
 
 export async function mockBackend<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -594,6 +627,21 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
       case 'web_user_remove': webUser(String(args.login)); webAccess = { ...webAccess, users: webAccess.users.filter((u) => u.login !== String(args.login).toLowerCase()) }; return webView();
       case 'web_user_set_scopes': { const u = webUser(String(args.login)); u.scopes = [...(args.scopes as string[])]; return webView(); }
       case 'metrics_current': return { running: true, sample: mockSample(300), host: { hostname: 'SRV01', os: 'Windows Server 2022 Standard', cpuModel: 'Intel Xeon E-2236', cpuCount: 12, totalMemory: 16 * 1024 ** 3, uptime: 86400 * 12 } };
+      case 'memory_config': return memoryConfig;
+      case 'save_memory_config': memoryConfig = memoryValidate(args.config as MemoryConfig); return memoryConfig;
+      case 'memory_history': return memoryRuns.slice(0, (args.limit as number) ?? 100);
+      case 'memory_status': return { current: snap(3.2 * GB), serviceActive: true, pending: memoryPending, lastRun: memoryRuns[0] ?? null };
+      case 'request_memory_cleanup': {
+        const req = { id: crypto.randomUUID(), requestedAt: Date.now(), by: 'window' };
+        memoryPending = req;
+        setTimeout(() => {
+          if (memoryPending?.id !== req.id) return;
+          memoryPending = null;
+          memoryRuns.unshift({ id: crypto.randomUUID(), startedAt: iso(0), trigger: 'manual', durationMs: 2_050, status: 'success', before: snap(3.2 * GB), after: snap(6 * GB), freed: 2.8 * GB,
+            report: { trimmed: 151, excluded: memoryConfig.excludedProcesses.length, inaccessible: 8, stepsOk: 3, errors: [] } });
+        }, 1500);
+        return req;
+      }
       case 'metrics_history': return Array.from({ length: 300 }, (_, i) => mockSample(i + 1));
       default: throw { code: 'error.unknown', message: `comando desconhecido: ${cmd}` };
     }

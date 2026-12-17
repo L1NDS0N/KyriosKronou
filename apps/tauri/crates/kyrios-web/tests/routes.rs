@@ -35,6 +35,11 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("POST", "/api/backups/x/run", "backups:run"),
     ("POST", "/api/backups/test-connection", "backups:write"),
     ("POST", "/api/backups/test-target", "backups:write"),
+    ("GET", "/api/memory/config", "memory:view"),
+    ("PUT", "/api/memory/config", "memory:write"),
+    ("GET", "/api/memory/status", "memory:view"),
+    ("GET", "/api/memory/history", "memory:view"),
+    ("POST", "/api/memory/run", "memory:run"),
     ("GET", "/api/retention", "retention:view"),
     ("POST", "/api/retention", "retention:write"),
     ("POST", "/api/retention/preview", "retention:write"),
@@ -217,4 +222,23 @@ async fn estaticos_servidos_com_csp_e_sem_sair_da_pasta() {
     assert_eq!(app.clone().oneshot(Request::get("/tasks").body(Body::empty()).unwrap()).await.unwrap().status(), StatusCode::OK);
     assert_eq!(app.clone().oneshot(Request::get("/api/nada").body(Body::empty()).unwrap()).await.unwrap().status(), StatusCode::NOT_FOUND);
     assert_eq!(app.clone().oneshot(Request::get("/assets/..%2f..%2findex.html").body(Body::empty()).unwrap()).await.unwrap().status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn limpeza_de_ram_pela_web_so_configura_e_pede_ao_servico() {
+    let ctx = Ctx::new(&["memory"]).await;
+    let cfg = json!({ "enabled": true, "trigger": "usage", "thresholdPercent": 90, "excludedProcesses": ["sqlservr.exe"] });
+    let (s, _, body) = ctx.write(Method::PUT, "/api/memory/config", cfg).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(ctx.get("/api/memory/config").await.2["thresholdPercent"], 90);
+    let (s, _, body) = ctx.write(Method::PUT, "/api/memory/config", json!({ "thresholdPercent": 10 })).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["message"], "memory.invalidThreshold");
+    let (s, _, req) = ctx.write(Method::POST, "/api/memory/run", json!({})).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(req["by"].as_str().unwrap().starts_with("web:"), "{req}");
+    // Nada foi limpo pela requisição: o pedido espera o serviço.
+    let status = ctx.get("/api/memory/status").await.2;
+    assert_eq!(status["pending"]["id"], req["id"]);
+    assert_eq!(ctx.get("/api/memory/history").await.2, json!([]));
 }

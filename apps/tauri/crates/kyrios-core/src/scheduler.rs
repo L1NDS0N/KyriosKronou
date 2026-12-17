@@ -193,6 +193,9 @@ impl FireGuard {
     pub fn try_start_now(&mut self, key: &str) -> bool {
         self.running.insert(key.to_string())
     }
+    pub fn is_running(&self, key: &str) -> bool {
+        self.running.contains(key)
+    }
     pub fn finish(&mut self, task_id: &str) {
         self.running.remove(task_id);
     }
@@ -208,11 +211,30 @@ pub struct Scheduler<H: SchedulerHooks + 'static> {
     watchers: Option<crate::sync::watch::Watchers>,
     /// Última leitura de cada pasta da Rede (vira borda para pré/pós).
     network_hooks: Arc<tokio::sync::Mutex<crate::syncthing::hooks::Bridge>>,
+    /// Estado do gatilho por consumo da limpeza de RAM (histerese).
+    memory_usage: crate::memory::trigger::UsageTrigger,
+    memory_cleaner: Arc<dyn crate::memory::sys::Cleaner>,
 }
 
 impl<H: SchedulerHooks + 'static> Scheduler<H> {
     pub fn new(conn: Connection, role: Role, hooks: Arc<H>) -> Self {
-        Self { conn, role, hooks, guard: Default::default(), owns: false, watchers: None, network_hooks: Default::default() }
+        Self {
+            conn,
+            role,
+            hooks,
+            guard: Default::default(),
+            owns: false,
+            watchers: None,
+            network_hooks: Default::default(),
+            memory_usage: Default::default(),
+            memory_cleaner: Arc::new(crate::memory::sys::SystemCleaner),
+        }
+    }
+
+    /// Para testes: limpeza de RAM contra um sistema falso.
+    pub fn with_memory_cleaner(mut self, cleaner: Arc<dyn crate::memory::sys::Cleaner>) -> Self {
+        self.memory_cleaner = cleaner;
+        self
     }
 
     /// Um tique: renova o lease e, se for o dono, dispara o que venceu.
@@ -278,6 +300,14 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
                 guard.lock().unwrap().finish(&key);
             });
         }
+        // Limpeza de RAM: só o serviço. Na GUI de um usuário comum faltaria
+        // o privilégio das listas standby/modificada e a execução sairia
+        // pela metade; o pedido manual espera o serviço (ou vence).
+        if self.role == Role::Service {
+            if let Err(e) = self.memory_tick(&now).await {
+                tracing::warn!("limpeza de RAM: {e}");
+            }
+        }
         let syncs = SyncRepo(&self.conn).list().await?;
         if self.watchers.is_none() {
             self.watchers = Some(self.spawn_watch_dispatcher());
@@ -301,6 +331,40 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
         }
         self.spawn_network_hooks().await?;
         Ok(true)
+    }
+
+    /// Pedido manual, cron ou consumo — nessa ordem; uma limpeza por vez.
+    async fn memory_tick(&mut self, minute: &DateTime<Local>) -> Result<()> {
+        use crate::memory::{self, trigger::schedule_due, TriggerMode};
+        const KEY: &str = "memory";
+        if self.guard.lock().unwrap().is_running(KEY) {
+            return Ok(());
+        }
+        let cfg = memory::load(&self.conn).await?;
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let fire = if let Some(req) = memory::take_request(&self.conn, now_ms).await? {
+            tracing::info!(by = req.by.as_str(), "limpeza de RAM pedida");
+            self.guard.lock().unwrap().try_start_now(KEY).then_some("manual")
+        } else if schedule_due(&cfg, minute) {
+            self.guard.lock().unwrap().try_start(KEY, *minute).then_some("schedule")
+        } else if cfg.enabled && cfg.trigger == TriggerMode::Usage {
+            let cleaner = self.memory_cleaner.clone();
+            let load = tokio::task::spawn_blocking(move || cleaner.snapshot()).await.map_err(|_| crate::Error::Memory("memory.readFailed".into()))??.load_percent;
+            let last = memory::last_run_ms(&self.conn).await?;
+            (self.memory_usage.observe(&cfg, now_ms, load, last) && self.guard.lock().unwrap().try_start_now(KEY)).then_some("usage")
+        } else {
+            self.memory_usage = Default::default();
+            None
+        };
+        let Some(trigger) = fire else { return Ok(()) };
+        let (conn, guard, cleaner) = (self.conn.clone(), self.guard.clone(), self.memory_cleaner.clone());
+        tokio::spawn(async move {
+            if let Err(e) = memory::run_and_record(&conn, &cfg, trigger, cleaner).await {
+                tracing::error!("falha ao registrar limpeza de RAM: {e}");
+            }
+            guard.lock().unwrap().finish(KEY);
+        });
+        Ok(())
     }
 
     /// Tarefa antes/depois do sincronismo das pastas da Rede e compactação.
@@ -511,6 +575,67 @@ mod tests {
         assert!(ok, "mudança na origem chegou ao destino sem agenda");
         let h = SyncRepo(db.conn()).history(5).await.unwrap();
         assert_eq!(h[0].trigger, "watch");
+    }
+
+    /// Sistema falso para a limpeza de RAM: uso fixo, conta as limpezas.
+    struct FakeRam {
+        load: u8,
+        cleans: std::sync::atomic::AtomicUsize,
+    }
+    impl crate::memory::sys::Cleaner for FakeRam {
+        fn snapshot(&self) -> Result<crate::memory::sys::MemSnapshot> {
+            Ok(crate::memory::sys::MemSnapshot { total: 100, available: 100 - self.load as u64, load_percent: self.load })
+        }
+        fn clean(&self, _: &crate::memory::sys::CleanOptions) -> crate::memory::sys::CleanReport {
+            self.cleans.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            crate::memory::sys::CleanReport { steps_ok: 1, ..Default::default() }
+        }
+    }
+
+    async fn wait_memory_runs(conn: &Connection, n: usize) -> usize {
+        for _ in 0..100 {
+            let h = crate::memory::history(conn, 10).await.unwrap();
+            if h.len() >= n {
+                return h.len();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        crate::memory::history(conn, 10).await.unwrap().len()
+    }
+
+    #[tokio::test]
+    async fn limpeza_de_ram_por_consumo_roda_no_servico_uma_vez_ate_rearmar() {
+        use crate::memory::{self, MemoryConfig, TriggerMode};
+        let db = Db::open(&DbConfig::Memory).await.unwrap();
+        memory::save(db.conn(), MemoryConfig { enabled: true, trigger: TriggerMode::Usage, sustain_secs: 0, ..Default::default() }).await.unwrap();
+        let ram = Arc::new(FakeRam { load: 95, cleans: Default::default() });
+        let mut s = Scheduler::new(db.conn().clone(), Role::Service, Arc::new(Quiet)).with_memory_cleaner(ram.clone());
+        assert!(s.tick().await.unwrap());
+        assert_eq!(wait_memory_runs(db.conn(), 1).await, 1);
+        assert_eq!(memory::history(db.conn(), 1).await.unwrap()[0].trigger, "usage");
+        // Uso continua alto: desarmado, não limpa de novo.
+        s.tick().await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(ram.cleans.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn pedido_manual_so_o_servico_executa() {
+        use crate::memory;
+        let db = Db::open(&DbConfig::Memory).await.unwrap();
+        let ram = Arc::new(FakeRam { load: 40, cleans: Default::default() });
+        memory::request_run(db.conn(), "window").await.unwrap();
+        // GUI dona do lease (sem serviço): o pedido fica esperando.
+        let mut gui = Scheduler::new(db.conn().clone(), Role::Gui, Arc::new(Quiet)).with_memory_cleaner(ram.clone());
+        assert!(gui.tick().await.unwrap());
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(ram.cleans.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(memory::status(db.conn()).await.unwrap().pending.is_some());
+        let mut svc = Scheduler::new(db.conn().clone(), Role::Service, Arc::new(Quiet)).with_memory_cleaner(ram.clone());
+        assert!(svc.tick().await.unwrap(), "serviço toma o lease da GUI");
+        assert_eq!(wait_memory_runs(db.conn(), 1).await, 1);
+        assert_eq!(memory::history(db.conn(), 1).await.unwrap()[0].trigger, "manual");
+        assert!(memory::status(db.conn()).await.unwrap().pending.is_none());
     }
 
     #[cfg(unix)]

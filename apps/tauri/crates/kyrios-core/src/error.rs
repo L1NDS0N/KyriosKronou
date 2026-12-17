@@ -38,6 +38,9 @@ pub enum Error {
     /// Código de i18n do acesso web (`web.*`): login, escopo, porta.
     #[error("{0}")]
     Web(String),
+    /// Código de i18n da limpeza de RAM (`memory.*`).
+    #[error("{0}")]
+    Memory(String),
     #[error("dados inválidos: {0}")]
     Validation(String),
     #[error("banco de dados: {0}")]
@@ -64,6 +67,7 @@ impl Error {
             Error::Services(_) => "error.services",
             Error::Files(_) => "error.files",
             Error::Web(_) => "error.web",
+            Error::Memory(_) => "error.memory",
             Error::Validation(_) => "error.validation",
             Error::Db(_) => "error.database",
             Error::Io(_) => "error.io",

@@ -495,7 +495,7 @@ export type UpdateStatus = 'idle' | 'checking' | 'current' | 'available' | 'down
 export interface UpdateState { status: UpdateStatus; current: string; version: string; notes: string; percent: number; reason: string }
 
 // ─── Execuções ao vivo (gravadas no banco por quem executa: janela ou serviço) ───
-export type RunKind = 'task' | 'backup' | 'sync' | 'retention';
+export type RunKind = 'task' | 'backup' | 'sync' | 'retention' | 'memory';
 export type LiveStatus = 'running' | 'success' | 'partial' | 'failed' | 'abandoned';
 export type StepState = 'running' | 'done' | 'failed' | 'skipped';
 /** `label` é chave i18n com parâmetros (`runs.step.database|vendas`). */
@@ -584,3 +584,50 @@ export interface MetricSample {
 }
 export interface MetricHost { hostname: string; os: string; cpuModel: string; cpuCount: number; totalMemory: number; uptime: number }
 export interface MetricsCurrent { running: boolean; sample: MetricSample | null; host: MetricHost | null }
+
+// ---- Limpeza de RAM (issue #7) -------------------------------------------------
+
+export type MemoryTrigger = 'schedule' | 'usage';
+
+export interface MemoryConfig {
+  /** Liga os gatilhos automáticos; "limpar agora" funciona desligado. */
+  enabled: boolean;
+  trigger: MemoryTrigger;
+  cronExpression: string;
+  thresholdPercent: number;
+  hysteresisPercent: number;
+  sustainSecs: number;
+  cooldownMinutes: number;
+  emptyWorkingSets: boolean;
+  flushModified: boolean;
+  purgeStandby: boolean;
+  combinePages: boolean;
+  excludedProcesses: string[];
+}
+
+export interface MemSnapshot { total: number; available: number; loadPercent: number }
+
+export interface MemoryCleanReport { trimmed: number; excluded: number; inaccessible: number; stepsOk: number; errors: string[] }
+
+export interface MemoryRun {
+  id: string;
+  startedAt: string;
+  trigger: MemoryTrigger | 'manual';
+  durationMs: number;
+  status: 'success' | 'partial' | 'error';
+  before: MemSnapshot | null;
+  after: MemSnapshot | null;
+  /** Disponível depois − antes, em bytes. */
+  freed: number;
+  report: MemoryCleanReport;
+}
+
+export interface MemoryRunRequest { id: string; requestedAt: number; by: string }
+
+export interface MemoryStatus {
+  current: MemSnapshot | null;
+  /** Só o serviço limpa; sem ele, o pedido espera (e vence em 10 min). */
+  serviceActive: boolean;
+  pending: MemoryRunRequest | null;
+  lastRun: MemoryRun | null;
+}
