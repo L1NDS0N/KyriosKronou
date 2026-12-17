@@ -91,7 +91,8 @@ async fn engine(stop: impl std::future::Future<Output = ()>) -> Result<(), Box<d
             tracing::error!("painel web: {e}");
         }
     });
-    Scheduler::new(db.conn().clone(), Role::Service, Arc::new(ServiceHooks)).run_until(stop).await;
+    let hook_net = Arc::new(kyrios_core::syncthing::Network::new(db.conn().clone(), kyrios_core::syncthing::daemon::Daemon::new(kyrios_core::syncthing::home())));
+    Scheduler::new(db.conn().clone(), Role::Service, Arc::new(ServiceHooks)).with_network(hook_net).run_until(stop).await;
     let _ = web_stop.send(());
     let _ = web.await;
     tracing::info!("serviço parado");

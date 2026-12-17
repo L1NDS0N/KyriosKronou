@@ -162,6 +162,9 @@ export const ptBR = {
   history: { when: 'Quando', task: 'Tarefa', status: 'Status', duration: 'Duração', message: 'Mensagem', empty: 'Nenhuma execução registrada.' },
   status: { success: 'Sucesso', error: 'Erro', timeout: 'Tempo esgotado', busy: 'Ocupado', partial: 'Parcial' },
   network: {
+    hooks: 'Tarefas da pasta', hooksHint: 'Tarefas já cadastradas no Agendador. O pré roda quando a pasta passa a ter o que sincronizar; o pós, quando chega a 100%. Uma vez a cada 5 minutos no máximo.',
+    preTask: 'Antes de sincronizar', postTask: 'Depois de sincronizar', noTask: 'Nenhuma', taskDisabled: 'desativada',
+    preBlocks: 'Se a tarefa de antes falhar, pausar a pasta', hookTaskMissing: 'A tarefa vinculada não existe mais.', hookTaskDisabled: 'A tarefa vinculada está desativada.',
     daemon: 'Daemon Syncthing', start: 'Iniciar daemon', starting: 'Iniciando…', stop: 'Parar daemon', running: 'Em execução', stopped: 'Parado',
     installTitle: 'Syncthing não instalado', installDesc: 'A rede de sincronismo usa um daemon Syncthing. Instale-o (por exemplo, choco install syncthing) e reabra esta tela.',
     startDesc: 'Inicie o daemon para trocar dados com os seus dispositivos.', detectedVersion: 'Versão detectada: v{v}', port: 'Porta {port}', home: 'Perfil',

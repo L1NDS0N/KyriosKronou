@@ -49,8 +49,8 @@ pub fn scope(cmd: &str) -> Option<&'static str> {
         "delete_sync_profile" => "sync:delete",
         "run_sync_now" => "sync:run",
         "read_logs" => "logs:view",
-        "network_status" | "network_overview" | "network_folders" | "network_ignores" | "network_devices" | "network_identity" => "network:view",
-        "network_save_folder" | "network_delete_folder" | "network_save_ignores" | "network_authorize" | "network_revoke" => "network:write",
+        "network_status" | "network_overview" | "network_folders" | "network_ignores" | "network_devices" | "network_identity" | "network_folder_hooks" => "network:view",
+        "network_save_folder" | "network_delete_folder" | "network_save_ignores" | "network_authorize" | "network_revoke" | "network_save_folder_hooks" => "network:write",
         "network_start" | "network_stop" | "network_rescan" => "network:run",
         "nssm_status" | "nssm_list" => "services:view",
         "nssm_apply" => "services:run",
@@ -59,7 +59,7 @@ pub fn scope(cmd: &str) -> Option<&'static str> {
 }
 
 pub fn mutates(cmd: &str) -> bool {
-    !(cmd.starts_with("list_") || cmd.ends_with("_history") || cmd.starts_with("preview_") || cmd.starts_with("analyze_") || matches!(cmd, "cron_preview" | "dashboard_stats" | "scheduler_status" | "legacy_report" | "backup_tools" | "read_logs" | "network_status" | "network_overview" | "network_folders" | "network_ignores" | "network_devices" | "network_identity" | "nssm_status" | "nssm_list"))
+    !(cmd.starts_with("list_") || cmd.ends_with("_history") || cmd.starts_with("preview_") || cmd.starts_with("analyze_") || matches!(cmd, "cron_preview" | "dashboard_stats" | "scheduler_status" | "legacy_report" | "backup_tools" | "read_logs" | "network_status" | "network_overview" | "network_folders" | "network_ignores" | "network_devices" | "network_identity" | "network_folder_hooks" | "nssm_status" | "nssm_list"))
 }
 
 fn arg<T: DeserializeOwned>(args: &Value, key: &str) -> Result<T, Error> {
@@ -187,6 +187,8 @@ pub async fn dispatch(ctx: &Ctx<'_>, cmd: &str, a: &Value) -> Result<Value, Erro
         "network_devices" => out(net.devices().await?),
         // No painel a identidade é a da sessão: não há segundo login nem logout da rede.
         "network_identity" => out(Some(ctx.actor)),
+        "network_folder_hooks" => out(kyrios_core::syncthing::hooks::HooksRepo(conn).get(&id()?).await?),
+        "network_save_folder_hooks" => out(kyrios_core::syncthing::hooks::HooksRepo(conn).save(&arg(a, "hooks")?).await?),
         "network_authorize" => out(net.authorize(&arg::<String>(a, "deviceId")?, &arg::<String>(a, "name")?, ctx.actor).await?),
         "network_revoke" => out(net.revoke(&arg::<String>(a, "deviceId")?, Some(ctx.actor)).await?),
 

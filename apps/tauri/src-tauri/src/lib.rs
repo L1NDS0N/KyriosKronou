@@ -94,12 +94,16 @@ pub fn run() {
             // A GUI disputa o lease como `Gui`: executa só se não houver serviço
             // vivo, e fica passiva no instante em que o serviço aparece.
             let hooks = Arc::new(events::WindowHooks(app.handle().clone()));
-            tauri::async_runtime::spawn(Scheduler::new(conn, Role::Gui, hooks).run_forever());
+            // Instância própria da fachada da rede: só lê o daemon que já estiver de pé.
+            let hook_net = std::sync::Arc::new(kyrios_core::syncthing::Network::new(conn.clone(), kyrios_core::syncthing::daemon::Daemon::new(kyrios_core::syncthing::home())));
+            tauri::async_runtime::spawn(Scheduler::new(conn, Role::Gui, hooks).with_network(hook_net).run_forever());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             web::web_access_get,
             web::web_access_save,
+            network::network_folder_hooks,
+            network::network_save_folder_hooks,
             commands::list_tasks,
             commands::create_task,
             commands::update_task,

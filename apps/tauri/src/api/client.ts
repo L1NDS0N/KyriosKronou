@@ -8,6 +8,7 @@ import type { UpdateState } from './types';
 import type { TrayLabels, WebAccess, WindowPrefs } from './types';
 import type { NssmOp, NssmService, NssmStatus } from './types';
 import type { ExportFormat, LogEntry, LogKind } from './types';
+import type { FolderHooks } from './types';
 import type { DeviceAuth, DeviceFlow, DeviceView, FolderView, GithubActor, LoginPoll, NetworkOverview, NetworkStatus, StFolder } from './types';
 import type { SyncDestination, SyncInput, SyncPreview, SyncProfile, SyncRun } from './types';
 import type { RetentionAnalysis, RetentionInput, RetentionPlan, RetentionPolicy, RetentionProfile, RetentionRun } from './types';
@@ -131,6 +132,8 @@ export const api = {
     rescan: (id: string) => call<void>('network_rescan', { id }),
     ignores: (id: string) => call<string[]>('network_ignores', { id }),
     saveIgnores: (id: string, lines: string[]) => call<void>('network_save_ignores', { id, lines }),
+    hooks: (id: string) => call<FolderHooks>('network_folder_hooks', { id }),
+    saveHooks: (hooks: FolderHooks) => call<FolderHooks>('network_save_folder_hooks', { hooks }),
     devices: () => call<DeviceView[]>('network_devices'),
     identity: () => call<GithubActor | null>('network_identity'),
     loginStart: () => call<DeviceFlow>('network_login_start'),

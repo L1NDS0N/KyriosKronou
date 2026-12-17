@@ -485,3 +485,6 @@ export interface WebAccess { enabled: boolean; bindAll: boolean; port: number; u
 // ─── Atualização ───
 export type UpdateStatus = 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'blocked' | 'error';
 export interface UpdateState { status: UpdateStatus; current: string; version: string; notes: string; percent: number; reason: string }
+
+/** Tarefas que a pasta da rede dispara (gravadas no Kyrios, não no Syncthing). */
+export interface FolderHooks { folderId: string; preTaskId: string | null; postTaskId: string | null; preBlocks: boolean }

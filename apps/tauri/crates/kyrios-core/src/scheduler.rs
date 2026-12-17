@@ -181,11 +181,20 @@ pub struct Scheduler<H: SchedulerHooks + 'static> {
     owns: bool,
     /// Criado no primeiro tique (precisa do runtime para o despachante).
     watchers: Option<crate::sync::watch::Watchers>,
+    /// Rede Syncthing para os gatilhos pré/pós-sincronismo (só o dono do lease confere).
+    network: Option<(Arc<crate::syncthing::Network>, Arc<tokio::sync::Mutex<crate::syncthing::hooks::Bridge>>)>,
 }
 
 impl<H: SchedulerHooks + 'static> Scheduler<H> {
     pub fn new(conn: Connection, role: Role, hooks: Arc<H>) -> Self {
-        Self { conn, role, hooks, guard: Default::default(), owns: false, watchers: None }
+        Self { conn, role, hooks, guard: Default::default(), owns: false, watchers: None, network: None }
+    }
+
+    /// Liga os gatilhos de tarefa pré/pós-sincronismo das pastas da rede.
+    pub fn with_network(mut self, network: Arc<crate::syncthing::Network>) -> Self {
+        let bridge = crate::syncthing::hooks::Bridge::new(crate::paths::data_dir().join("syncthing"));
+        self.network = Some((network, Arc::new(tokio::sync::Mutex::new(bridge))));
+        self
     }
 
     /// Um tique: renova o lease e, se for o dono, dispara o que venceu.
@@ -205,6 +214,20 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
             return Ok(false);
         }
         let now = Local::now().with_second(0).and_then(|t| t.with_nanosecond(0)).expect("minuto válido");
+        if let Some((net, bridge)) = &self.network {
+            // try_lock: uma varredura lenta (tarefa de pós demorada) não empilha outra.
+            if let Ok(mut b) = bridge.clone().try_lock_owned() {
+                let (net, conn, hooks) = (net.clone(), self.conn.clone(), self.hooks.clone());
+                tokio::spawn(async move {
+                    // Daemon parado: não há o que conferir, e a rede não é iniciada por isto.
+                    if let Some(client) = net.running_client().await {
+                        for f in b.check(&conn, &client, hooks.as_ref()).await {
+                            tracing::info!(folder = %f.folder_id, task = %f.task_id, phase = f.phase, ok = f.ok, reason = ?f.reason, "gatilho da rede");
+                        }
+                    }
+                });
+            }
+        }
         let tasks = TaskRepo(&self.conn).list().await?;
         for task in due_tasks(&tasks, &now).into_iter().cloned() {
             if !self.guard.lock().unwrap().try_start(&task.id, now) {

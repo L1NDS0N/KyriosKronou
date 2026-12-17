@@ -162,6 +162,9 @@ export const en: Messages = {
   history: { when: 'When', task: 'Task', status: 'Status', duration: 'Duration', message: 'Message', empty: 'No runs recorded.' },
   status: { success: 'Success', error: 'Error', timeout: 'Timed out', busy: 'Busy', partial: 'Partial' },
   network: {
+    hooks: 'Folder tasks', hooksHint: 'Tasks already in the Scheduler. Pre runs when the folder gets something to sync; post when it reaches 100%. At most once every 5 minutes.',
+    preTask: 'Before syncing', postTask: 'After syncing', noTask: 'None', taskDisabled: 'disabled',
+    preBlocks: 'If the before task fails, pause the folder', hookTaskMissing: 'The linked task no longer exists.', hookTaskDisabled: 'The linked task is disabled.',
     daemon: 'Syncthing daemon', start: 'Start daemon', starting: 'Starting…', stop: 'Stop daemon', running: 'Running', stopped: 'Stopped',
     installTitle: 'Syncthing is not installed', installDesc: 'The sync network runs on a Syncthing daemon. Install it (for example, choco install syncthing) and reopen this screen.',
     startDesc: 'Start the daemon to exchange data with your devices.', detectedVersion: 'Version detected: v{v}', port: 'Port {port}', home: 'Profile',

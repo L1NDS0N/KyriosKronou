@@ -8,6 +8,7 @@ pub mod auth;
 pub mod client;
 pub mod daemon;
 pub mod github;
+pub mod hooks;
 pub mod model;
 
 use std::path::PathBuf;
@@ -78,6 +79,11 @@ impl Network {
 
     pub async fn status(&self) -> DaemonStatus {
         self.daemon.status().await
+    }
+
+    /// Cliente do daemon que já está de pé, sem iniciar nada (o agendador usa).
+    pub async fn running_client(&self) -> Option<Client> {
+        self.daemon.find_running().await.map(|(c, _)| c)
     }
 
     async fn client(&self) -> Result<Client> {
@@ -160,7 +166,9 @@ impl Network {
     }
 
     pub async fn delete_folder(&self, id: &str) -> Result<()> {
-        self.client().await?.req(Method::DELETE, &format!("/rest/config/folders/{}", enc(id)), None).await.map(|_| ())
+        self.client().await?.req(Method::DELETE, &format!("/rest/config/folders/{}", enc(id)), None).await?;
+        // Pasta que some leva junto os gatilhos: um id reaproveitado depois não herda tarefa.
+        hooks::HooksRepo(&self.conn).delete(id).await
     }
 
     pub async fn rescan(&self, id: &str) -> Result<()> {

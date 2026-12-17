@@ -231,6 +231,18 @@ const MIGRATIONS: &[&str] = &[
         authorized_at TEXT NOT NULL
     );
     "#,
+    // 9: tarefas pré/pós-sincronismo por pasta da rede. Ficam AQUI, não na
+    // pasta do Syncthing: medido no 1.27, ele aceita o PUT e descarta campo
+    // desconhecido — no Electron, PostSyncTaskId/Compression nunca persistiam.
+    r#"
+    CREATE TABLE syncthing_folder_hooks (
+        folder_id    TEXT PRIMARY KEY,
+        pre_task_id  TEXT,
+        post_task_id TEXT,
+        pre_blocks   INTEGER NOT NULL DEFAULT 0,
+        compression  TEXT NOT NULL DEFAULT '{}'
+    );
+    "#,
 ];
 
 pub(crate) async fn migrate(conn: &Connection) -> Result<()> {

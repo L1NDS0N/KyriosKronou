@@ -128,6 +128,7 @@ function fromInput(input: TaskInput, base?: Task): Task {
 }
 
 let updateState = { status: 'idle', current: '2.0.0', version: '', notes: '', percent: 0, reason: '' };
+const netHooks: Record<string, { folderId: string; preTaskId: string | null; postTaskId: string | null; preBlocks: boolean }> = {};
 let windowPrefs = { closeToTray: true, autostart: false };
 let webAccess = { enabled: false, bindAll: false, port: 7600, users: [{ githubId: 583231, login: 'l1nds0n', scopes: ['*'] }] as { githubId: number | null; login: string; scopes: string[] }[] };
 
@@ -221,6 +222,8 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
       case 'network_delete_folder': netFolders = netFolders.filter((x) => x.folder.id !== id); return undefined;
       case 'network_rescan': return undefined;
       case 'network_ignores': return netIgnores[id] ?? [];
+      case 'network_folder_hooks': return netHooks[id] ?? { folderId: id, preTaskId: null, postTaskId: null, preBlocks: false };
+      case 'network_save_folder_hooks': { const h = args.hooks as { folderId: string; preTaskId: string | null; postTaskId: string | null; preBlocks: boolean }; netHooks[h.folderId] = h; return h; }
       case 'network_save_ignores': netIgnores = { ...netIgnores, [id]: args.lines as string[] }; return undefined;
       case 'network_devices': return netDevices;
       case 'network_identity': return netActor;

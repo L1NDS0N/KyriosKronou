@@ -225,6 +225,20 @@ Windows (`HKCU\…\Run`, abre escondido com `--minimized`).
 Medido: sem a biblioteca de bandeja (Linux sem appindicator) o tray dá *panic*, não erro;
 o setup o captura e, sem ícone, fechar volta a fechar de verdade (nunca esconde sem volta).
 
+### Tarefas pré/pós-sincronismo (Rede)
+
+No editor da pasta: uma tarefa já cadastrada para **antes** e outra para **depois** de sincronizar.
+- Os vínculos ficam na tabela `syncthing_folder_hooks` (migração 9), **não** na pasta do Syncthing.
+  Medido no 1.27: ele aceita o `PUT` com `PostSyncTaskId`/`Compression` e descarta os campos. No Electron
+  esses vínculos nunca chegavam a ser gravados.
+- Só o dono do lease confere, a cada tique, e só com o daemon já de pé (a rede não é iniciada por isso).
+- **Pós:** dispara na passagem para 100% (`/rest/db/completion`), não enquanto já está em 100%.
+- **Pré:** dispara quando a pasta passa a ter `needItems`. Um surto que começa dentro da carência dispara
+  quando ela passa; no Electron ele era descartado.
+- **Carência:** 5 minutos, em carimbo no disco (`syncthing/.hook-*.stamp`), compartilhada por GUI e serviço.
+- **Pré bloqueante:** se falhar, pausa a pasta (`PATCH paused: true`, medido).
+- Apagar a pasta apaga os vínculos; disparos vão para a auditoria.
+
 ## Logs
 
 GUI e serviço gravam no mesmo arquivo diário `%ProgramData%\KyriosChronos\logs\kyrios-AAAA-MM-DD.jsonl`
@@ -339,7 +353,8 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Sincronismo: local, rede, FTP/FTPS, SFTP; incremental/completo, espelho, exclusões, limpeza do destino, agenda e gatilho por tarefa, simulação
 - [x] Sincronismo: vigiar a pasta
 - [x] Rede (Syncthing): daemon, métricas, pastas (tipo, avançado, versionamento, filtros), dispositivos com autorização GitHub
-- [ ] Rede: instâncias, pré/pós-sincronismo, compressão, instalação pelo Chocolatey
+- [x] Rede: tarefas pré/pós-sincronismo
+- [ ] Rede: instâncias (cópia local), compressão das pastas, instalação pelo Chocolatey
 - [x] Logs: arquivo compartilhado GUI × serviço, abas logs/erros/auditoria, filtros, exportação
 - [x] Serviços NSSM: listar, criar, editar, iniciar/parar/reiniciar, remover (UAC)
 - [x] Bandeja (menu, fechar para a bandeja, iniciar com o Windows)

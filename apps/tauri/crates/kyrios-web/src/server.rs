@@ -371,7 +371,7 @@ async fn rpc(State(st): State<WebState>, user: User, Path(cmd): Path<String>, bo
     let args = body.map(|b| b.0).unwrap_or(Value::Null);
     if crate::rpc::mutates(&cmd) {
         // Só o comando e o alvo: os argumentos podem trazer senha.
-        let target = args.get("id").or_else(|| args.get("deviceId")).or_else(|| args.pointer("/op/name")).cloned();
+        let target = args.get("id").or_else(|| args.get("deviceId")).or_else(|| args.pointer("/op/name")).or_else(|| args.pointer("/hooks/folderId")).cloned();
         user.audit(&format!("web.{cmd}"), json!({ "id": target }));
     }
     let ctx = crate::rpc::Ctx { conn: &st.0.conn, network: &st.0.network, actor: &user.actor };

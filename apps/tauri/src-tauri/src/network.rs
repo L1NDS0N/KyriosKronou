@@ -120,3 +120,18 @@ pub async fn network_authorize(state: State<'_, AppState>, device_id: String, na
 pub async fn network_revoke(state: State<'_, AppState>, device_id: String) -> Result<()> {
     state.network.revoke(&device_id, actor(&state).as_ref()).await
 }
+
+use kyrios_core::syncthing::hooks::{FolderHooks, HooksRepo};
+
+#[tauri::command]
+pub async fn network_folder_hooks(state: State<'_, AppState>, id: String) -> Result<FolderHooks> {
+    HooksRepo(state.db.conn()).get(&id).await
+}
+
+#[tauri::command]
+pub async fn network_save_folder_hooks(state: State<'_, AppState>, hooks: FolderHooks) -> Result<FolderHooks> {
+    let saved = HooksRepo(state.db.conn()).save(&hooks).await?;
+    let who = actor(&state).map(|a| a.label()).unwrap_or_else(|| "local".into());
+    tracing::info!(target: "audit", folder = %saved.folder_id, pre = ?saved.pre_task_id, post = ?saved.post_task_id, blocks = saved.pre_blocks, actor = %who, "gatilhos da pasta da rede gravados");
+    Ok(saved)
+}
