@@ -346,7 +346,8 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
             tracing::info!(by = req.by.as_str(), "limpeza de RAM pedida");
             self.guard.lock().unwrap().try_start_now(KEY).then_some("manual")
         } else if schedule_due(&cfg, minute) {
-            self.guard.lock().unwrap().try_start(KEY, *minute).then_some("schedule")
+            let last = memory::last_run_ms(&self.conn).await?;
+            (memory::trigger::schedule_gap_ok(last, now_ms) && self.guard.lock().unwrap().try_start(KEY, *minute)).then_some("schedule")
         } else if cfg.enabled && cfg.trigger == TriggerMode::Usage {
             let cleaner = self.memory_cleaner.clone();
             let load = tokio::task::spawn_blocking(move || cleaner.snapshot()).await.map_err(|_| crate::Error::Memory("memory.readFailed".into()))??.load_percent;

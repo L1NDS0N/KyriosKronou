@@ -408,7 +408,7 @@ export const en: Messages = {
     workingSetsFailed: 'Could not list processes (error {0}).', modifiedFailed: 'Windows refused to write the modified list ({0}).',
     standbyFailed: 'Windows refused to purge the standby list ({0}).', combineFailed: 'Windows refused to combine pages ({0}).',
     invalidThreshold: 'The usage threshold must be between 50% and 99%.', invalidHysteresis: 'Hysteresis must be between 1 and 30 points.',
-    invalidSustain: 'Time above threshold goes up to 3600 s.', invalidCooldown: 'The minimum interval must be between 1 and 1440 minutes.',
+    invalidSustain: 'Time above threshold goes up to 3600 s.', scheduleTooFrequent: 'Scheduled cleanup needs at least 15 minutes between runs.', invalidCooldown: 'The minimum interval must be between 1 and 1440 minutes.',
     noAction: 'Pick at least one thing to clean.', invalidProcess: 'Process name too long.', tooManyProcesses: 'At most 200 excluded processes.',
   },
   monitor: {

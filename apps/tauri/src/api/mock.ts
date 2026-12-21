@@ -369,6 +369,8 @@ function memoryValidate(c: MemoryConfig): MemoryConfig {
   if (c.hysteresisPercent < 1 || c.hysteresisPercent > 30) bad('memory.invalidHysteresis');
   if (c.sustainSecs < 0 || c.sustainSecs > 3600) bad('memory.invalidSustain');
   if (c.cooldownMinutes < 1 || c.cooldownMinutes > 1440) bad('memory.invalidCooldown');
+  // Prévia: só o campo de minutos; o núcleo varre o ano inteiro (memory::trigger).
+  if (c.trigger === 'schedule' && /^(\*|\*\/([1-9]|1[0-4]))\s/.test(c.cronExpression.trim())) bad('memory.scheduleTooFrequent');
   if (!(c.emptyWorkingSets || c.flushModified || c.purgeStandby || c.combinePages)) bad('memory.noAction');
   if (c.trigger === 'schedule' && !c.cronExpression.trim()) throw { code: 'error.invalidCron', message: '' };
   const seen = new Set<string>();

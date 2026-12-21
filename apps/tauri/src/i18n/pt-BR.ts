@@ -408,7 +408,7 @@ export const ptBR = {
     workingSetsFailed: 'Não foi possível listar os processos (erro {0}).', modifiedFailed: 'O Windows recusou gravar a lista modificada ({0}).',
     standbyFailed: 'O Windows recusou descartar a lista standby ({0}).', combineFailed: 'O Windows recusou combinar páginas ({0}).',
     invalidThreshold: 'O limite de uso deve ficar entre 50% e 99%.', invalidHysteresis: 'A histerese deve ficar entre 1 e 30 pontos.',
-    invalidSustain: 'O tempo acima do limite vai até 3600 s.', invalidCooldown: 'O intervalo mínimo deve ficar entre 1 e 1440 minutos.',
+    invalidSustain: 'O tempo acima do limite vai até 3600 s.', scheduleTooFrequent: 'A limpeza agendada precisa de pelo menos 15 minutos entre uma execução e outra.', invalidCooldown: 'O intervalo mínimo deve ficar entre 1 e 1440 minutos.',
     noAction: 'Escolha pelo menos uma coisa para limpar.', invalidProcess: 'Nome de processo longo demais.', tooManyProcesses: 'No máximo 200 processos excluídos.',
   },
   monitor: {

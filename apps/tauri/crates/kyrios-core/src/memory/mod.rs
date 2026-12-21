@@ -82,6 +82,11 @@ impl Default for MemoryConfig {
     }
 }
 
+/// Menor distância entre duas limpezas agendadas. Decisão do usuário: descartar
+/// a lista standby obriga o Windows a reler do disco o que estava em cache, e
+/// um cron a cada minuto deixaria a máquina lenta sem ganho.
+pub const MIN_SCHEDULE_GAP_MINUTES: i64 = 15;
+
 fn invalid(code: &str) -> Error {
     Error::Memory(code.into())
 }
@@ -106,7 +111,10 @@ impl MemoryConfig {
         }
         self.cron_expression = self.cron_expression.trim().to_string();
         if self.trigger == TriggerMode::Schedule || !self.cron_expression.is_empty() {
-            CronSchedule::parse(&self.cron_expression)?;
+            let cron = CronSchedule::parse(&self.cron_expression)?;
+            if trigger::shortest_gap_minutes(&cron).is_some_and(|gap| gap < MIN_SCHEDULE_GAP_MINUTES) {
+                return Err(invalid("memory.scheduleTooFrequent"));
+            }
         }
         let mut seen = std::collections::HashSet::new();
         let mut list = Vec::new();
@@ -395,6 +403,14 @@ mod tests {
         assert!(MemoryConfig { hysteresis_percent: 0, ..base.clone() }.validated().is_err());
         assert!(MemoryConfig { cooldown_minutes: 0, ..base.clone() }.validated().is_err());
         assert!(MemoryConfig { cron_expression: "lixo".into(), ..base.clone() }.validated().is_err());
+        // Agendada: no mínimo 15 min entre duas limpezas, inclusive na virada da hora.
+        for cron in ["* * * * *", "*/5 * * * *", "0,10 * * * *", "50,55 * * * *", "0,14 3 * * *"] {
+            let err = MemoryConfig { cron_expression: cron.into(), ..base.clone() }.validated().unwrap_err();
+            assert_eq!(err.to_string(), "memory.scheduleTooFrequent", "{cron}");
+        }
+        for cron in ["*/15 * * * *", "0,15,30,45 * * * *", "0 3 * * *", "0,15 3 * * *"] {
+            assert!(MemoryConfig { cron_expression: cron.into(), ..base.clone() }.validated().is_ok(), "{cron}");
+        }
         // Por consumo, cron vazio é aceito.
         assert!(MemoryConfig { trigger: TriggerMode::Usage, cron_expression: " ".into(), ..base.clone() }.validated().is_ok());
         let none = MemoryConfig { empty_working_sets: false, flush_modified: false, purge_standby: false, combine_pages: false, ..base.clone() };

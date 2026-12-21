@@ -496,6 +496,11 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
   cada tique de 15 s), intervalo mínimo desde a última limpeza de qualquer gatilho (lido do
   histórico) e **histerese**: depois de disparar, só rearma abaixo de `limite − histerese` — uma
   limpeza que não baixa o uso não vira laço. Lógica pura em `memory/trigger.rs`, testada.
+- **Agendada: no mínimo 15 min entre limpezas.** A validação recusa cron que dispare mais perto
+  que isso em qualquer ponto do ano (varre um ano bissexto, minuto a minuto), e o agendador ainda
+  pula o disparo se a última limpeza, de qualquer gatilho, começou há menos de 15 min. Descartar a
+  standby obriga o Windows a reler do disco o que estava em cache; com cron a cada minuto, quem tem
+  `memory:write` no painel deixaria a máquina lenta.
 - Configuração em `app_meta.memory_cleanup`; histórico (gatilho, disponível antes/depois,
   duração, processos, erros) em `memory_history` (migração 11) e nas execuções ao vivo (`memory`).
 - Painel web: `/api/memory/*` com escopos `memory:view|write|run`, auditados.
