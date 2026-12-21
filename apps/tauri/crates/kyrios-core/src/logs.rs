@@ -80,7 +80,7 @@ impl Visit for Collect {
     }
 }
 
-fn file_for(dir: &Path, day: NaiveDate) -> PathBuf {
+pub fn file_for(dir: &Path, day: NaiveDate) -> PathBuf {
     dir.join(format!("{PREFIX}{}{EXT}", day.format("%Y-%m-%d")))
 }
 

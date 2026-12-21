@@ -10,6 +10,7 @@
 //!   kyrios-chronos-service console     mesmo motor em primeiro plano (Ctrl+C para)
 //!   kyrios-chronos-service run         ponto de entrada do SCM (não chame à mão)
 //!   kyrios-chronos-service syncthing-install   Syncthing pelo Chocolatey (admin)
+//!   kyrios-chronos-service cli ...     linha de comando (crate kyrios-cli; `cli --help`)
 
 use tracing_subscriber::prelude::*;
 use std::sync::Arc;
@@ -119,6 +120,14 @@ fn nssm_op(arg: String) -> Result<(), Box<dyn std::error::Error>> {
 
 fn main() {
     let cmd = std::env::args().nth(1).unwrap_or_default();
+    // A CLI escreve na saída padrão e devolve o próprio código de saída;
+    // só a auditoria dela vai para o arquivo de log (origem `cli`).
+    if cmd == "cli" {
+        let _ = tracing_subscriber::registry()
+            .with(kyrios_core::logs::FileLayer::new(kyrios_core::logs::log_dir(), "cli"))
+            .try_init();
+        std::process::exit(kyrios_cli::main_with_args(std::env::args().skip(2).collect()));
+    }
     let result: Result<(), Box<dyn std::error::Error>> = match cmd.as_str() {
         "console" => {
             let _ = tracing_subscriber::registry().with(tracing_subscriber::fmt::layer().with_filter(tracing_subscriber::filter::LevelFilter::INFO)).with(file_layer()).try_init();
@@ -176,7 +185,7 @@ fn main() {
             Ok(())
         }
         _ => {
-            eprintln!("uso: kyrios-chronos-service <install|uninstall|start|stop|status|console>");
+            eprintln!("uso: kyrios-chronos-service <install|uninstall|start|stop|status|console|cli>");
             std::process::exit(2);
         }
     };
