@@ -113,16 +113,21 @@ function matches(relPath, policy) {
   if (isOwnArtifact(posix, policy)) return false;
   const ext = path.extname(posix).toLowerCase();
   if (policy.extensions.length && !policy.extensions.includes(ext)) return false;
+  return !excluded(relPath, policy);
+}
+
+function excluded(relPath, policy) {
+  const posix = relPath.split(path.sep).join('/');
   for (const pattern of policy.excludes) {
     const clean = String(pattern).replace(/^\/+|\/+$/g, '');
     if (!clean) continue;
     if (clean.includes('/')) {
-      if (posix === clean || posix.startsWith(clean + '/')) return false;
+      if (posix === clean || posix.startsWith(clean + '/')) return true;
       continue;
     }
-    if (hasSegment(posix, clean)) return false;
+    if (hasSegment(posix, clean)) return true;
   }
-  return true;
+  return false;
 }
 
 function manifestPath(archive) { return archive + MANIFEST_SUFFIX; }
@@ -155,8 +160,10 @@ function walk(root, policy) {
     for (const entry of entries) {
       const full = path.join(current, entry.name);
       const rel = path.relative(root, full);
+      // Pasta passa so pela exclusao: pela lista de extensoes ela (sem
+      // extensao) era descartada e nenhuma subpasta era percorrida.
+      if (entry.isDirectory()) { if (!excluded(rel, policy)) stack.push(full); continue; }
       if (!matches(rel, policy)) continue;
-      if (entry.isDirectory()) stack.push(full);
       else if (entry.isFile()) {
         let size = 0;
         let mtime = 0;
@@ -242,9 +249,7 @@ class FolderCompressor {
   /**
    * Comprime uma pasta inteira num Ãºnico container.
    *
-   * Uma passada, com a ordem que importa: primeiro o que saiu da origem Ã©
-   * removido do container, depois o que Ã© novo entra. Fazer na ordem inversa
-   * deixaria o `u` reescrever um arquivo que jÃ¡ estava saindo do container.
+   * O container so cresce ou atualiza: nada e removido dele (veja abaixo).
    */
   async runArchive(folderPath, files, policy) {
     const archive = path.resolve(policy.archivePath);
@@ -254,39 +259,14 @@ class FolderCompressor {
     const onDisk = new Map(files.map((f) => [f.rel, f]));
     let added = 0;
     let updated = 0;
-    let removed = 0;
     const failed = (detail, file) => ({ ok: false, reason: 'sync.compression.failed', detail, file, archive, added, updated, removed });
 
-    // O que sumiu da origem sai do container. SÃ³ o `u` nÃ£o resolveria: o
-    // arquivo apagado continuaria lÃ¡ para sempre ocupando espaÃ§o que o
-    // usuÃ¡rio jÃ¡ pagou para liberar. Ã‰ o `d` que faz isso, e ele existe.
-    // Uma falha aqui nao pode parar o laco: se o `d` falhar e a entrada
-    // continuar no manifest, toda execucao futura desta pasta tentaria de
-    // novo e falharia de novo - um arquivo envenenado que trava a
-    // compactacao do resto para sempre. Um catch por arquivo, seguindo em
-    // frente, e o resultado volta como parcial.
+    // Nada sai do container. O arquivo some da origem justamente porque o
+    // compactador o apagou depois de arquivar; remover do container o que
+    // nao esta no disco (o `d` de antes) esvaziava o container na 2a passada.
+    // Medido contra o 7-Zip real: 1a passada added=2, 2a removed=2, vazio.
     const falhas = [];
-    for (const rel of Object.keys(manifest.entries)) {
-      if (onDisk.has(rel)) continue;
-      if (!fs.existsSync(archive)) break;
-      try {
-        await this.sevenRun(['d', archive, rel]);
-      } catch (err) {
-        // Ou o 7z recusou, ou a entrada ja nao esta no container - que e
-        // exatamente o caso de uma queda no meio. Listar o container e o que
-        // distingue os dois, e um `l` e barato ao lado de reescrever tudo.
-        const dentro = await this.archiveContains(archive, rel);
-        if (dentro) {
-          falhas.push({ rel, detalhe: err.message });
-          continue;
-        }
-        this.log('WARN', `Compactacao: ${rel} nao estava mais no container; manifesto ajustado.`);
-      }
-      delete manifest.entries[rel];
-      removed++;
-      writeManifest(archive, manifest);
-    }
-
+    const removed = 0;
     for (const file of files) {
       const known = manifest.entries[file.rel];
       if (known && known.mtime >= file.mtime) continue;

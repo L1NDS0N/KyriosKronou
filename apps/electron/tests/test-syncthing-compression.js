@@ -121,6 +121,28 @@ describe('Compactacao: selecao de arquivos', () => {
     expect(compressor.matches('dump.sql', p)).to.equal(false);
   });
 
+  it('com lista de extensoes, ainda entra nas subpastas', () => {
+    // Bug do Electron: a pasta (sem extensao) caia no filtro e nada abaixo
+    // da raiz era percorrido.
+    const dir = temp();
+    try {
+      arquivo(dir, 'sub/funda/x.bak', 'x');
+      arquivo(dir, 'sub/y.txt', 'y');
+      const p = compressor.normalize({ extensions: ['.bak'] });
+      expect(compressor.walk(dir, p).map((f) => f.rel)).to.deep.equal(['sub/funda/x.bak']);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('a exclusao ainda poda subpastas inteiras', () => {
+    const dir = temp();
+    try {
+      arquivo(dir, 'cache/x.bak', 'x');
+      arquivo(dir, 'ok/y.bak', 'y');
+      const p = compressor.normalize({ extensions: ['.bak'], excludes: ['cache'] });
+      expect(compressor.walk(dir, p).map((f) => f.rel)).to.deep.equal(['ok/y.bak']);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('sem lista de extensoes, aceita tudo', () => {
     expect(compressor.matches('qqq.bin', compressor.normalize({}))).to.equal(true);
   });
@@ -226,7 +248,7 @@ describe('Compactacao: um arquivo por vez', () => {
 });
 
 describe('Compactacao: container unico', () => {
-  it('anexa o que e novo, reescreve o que mudou e remove o que sumiu', async () => {
+  it('anexa o que e novo e reescreve o que mudou', async () => {
     const dir = temp();
     const fora = temp();
     try {
@@ -258,7 +280,9 @@ describe('Compactacao: container unico', () => {
     }
   });
 
-  it('remove do container o arquivo que desapareceu da origem', async () => {
+  it('nunca remove do container o que o proprio compactador apagou da origem', async () => {
+    // Bug do Electron: a 2a passada dava `d` em tudo o que nao estava no
+    // disco - e nada estava, porque a 1a passada apagou os originais.
     const dir = temp();
     const fora = temp();
     try {
@@ -267,16 +291,17 @@ describe('Compactacao: container unico', () => {
       const c = new FolderCompressor({ sevenZip: 'C:\\fake\\7z.exe' });
       c.sevenRun = fakeSeven(estado, true);
 
-      arquivo(dir, 'sai.txt', 'S');
+      arquivo(dir, 'a.txt', 'A');
+      arquivo(dir, 'b.txt', 'B');
       await c.compressFolder(dir, { mode: 'archive', archivePath: archive });
-      expect(estado.entries['sai.txt']).to.equal(true);
-
-      fs.rmSync(path.join(dir, 'sai.txt'), { force: true });
       const r = await c.compressFolder(dir, { mode: 'archive', archivePath: archive });
-      expect(r.removed).to.equal(1);
-      // Sem o `d`, o arquivo continuaria preso no container ocupando espaco.
-      expect(estado.calls.some((chamada) => chamada[0] === 'd')).to.equal(true);
-      expect(estado.entries['sai.txt']).to.equal(undefined);
+      expect(r.ok).to.equal(true);
+      expect(r.removed).to.equal(0);
+      expect(estado.calls.some((chamada) => chamada[0] === 'd')).to.equal(false);
+      expect(estado.entries['a.txt']).to.equal(true);
+      expect(estado.entries['b.txt']).to.equal(true);
+      const manifest = JSON.parse(fs.readFileSync(compressor.manifestPath(archive), 'utf8'));
+      expect(Object.keys(manifest.entries).sort()).to.deep.equal(['a.txt', 'b.txt']);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
       fs.rmSync(fora, { recursive: true, force: true });

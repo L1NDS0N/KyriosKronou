@@ -64,61 +64,31 @@ function sevenZipFalso(conteudo) {
 }
 
 describe('Compactação: uma queda não envenena a pasta', () => {
-  it('o `d` que falha porque a entrada já saiu não trava as execuções seguintes', async () => {
+  it('entrada do manifesto sem arquivo no disco nao vira remocao', async () => {
+    // O container so cresce: uma entrada antiga no manifest e o que ja foi
+    // arquivado (e apagado da origem), nao algo a tirar do container.
     const dir = temp();
     const fora = temp();
     try {
       const archive = path.join(fora, 'tudo.7z');
       fs.writeFileSync(archive, 'container');
-
-      // O manifest mente: diz que 'velho.zip' está no container, mas ele não
-      // está mais - foi uma execução anterior que morreu antes de gravar.
       fs.writeFileSync(compressor.manifestPath(archive), JSON.stringify({
         entries: { 'velho.zip': { mtime: 1, size: 1 } },
       }));
-
       arquivo(dir, 'novo.zip', 'x', 2000);
-      const run = sevenZipFalso([]);        // o container não tem 'velho.zip'
+      const run = sevenZipFalso(['velho.zip']);
+      const chamadas = [];
       const c = new FolderCompressor({ sevenZip: 'C:\\falso\\7z.exe' });
-      c.sevenRun = run;
+      c.sevenRun = async (args, cwd) => { chamadas.push(args[0]); return run(args, cwd); };
 
       const r = await c.compressFolder(dir, { mode: 'archive', archivePath: archive });
-
-      expect(r.ok, 'a falha do `d` orfa não pode abortar a pasta toda').to.equal(true);
+      expect(r.ok).to.equal(true);
       expect(r.added).to.equal(1);
-      // E a entrada orfa saiu do manifest, senão a próxima volta a tentá-la.
+      expect(r.removed).to.equal(0);
+      expect(chamadas).to.not.include('d');
       const manifest = JSON.parse(fs.readFileSync(compressor.manifestPath(archive), 'utf8'));
-      expect(manifest.entries['velho.zip'], 'entrada orfa foi removida do manifesto').to.equal(undefined);
+      expect(manifest.entries['velho.zip']).to.not.equal(undefined);
       expect(manifest.entries['novo.zip']).to.not.equal(undefined);
-    } finally { fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(fora, { recursive: true, force: true }); }
-  });
-
-  it('um `d` que falha porque o 7z realmente nao conseguiu fica registrado como falha', async () => {
-    const dir = temp();
-    const fora = temp();
-    try {
-      const archive = path.join(fora, 'tudo.7z');
-      fs.writeFileSync(archive, 'container');
-      fs.writeFileSync(compressor.manifestPath(archive), JSON.stringify({
-        entries: { 'preso.zip': { mtime: 1, size: 1 } },
-      }));
-      arquivo(dir, 'outro.zip', 'x', 2000);
-
-      // Aqui o container TEM o arquivo, e mesmo assim o `d` falha: é um
-      // problema real, e ele não pode virar "já estava resolvido".
-      const run = sevenZipFalso(['preso.zip']);
-      run.estado.dentro.add('preso.zip');
-      const originalD = run;
-      const c = new FolderCompressor({ sevenZip: 'C:\\falso\\7z.exe' });
-      c.sevenRun = async (args) => {
-        if (args[0] === 'd') throw new Error('disco cheio');
-        return originalD(args);
-      };
-
-      const r = await c.compressFolder(dir, { mode: 'archive', archivePath: archive });
-      expect(r.ok, 'uma remocao que falhou de verdade é parcial, nao sucesso').to.equal(false);
-      expect(r.reason).to.equal('sync.compression.partial');
-      expect(r.falhas[0].rel).to.equal('preso.zip');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(fora, { recursive: true, force: true }); }
   });
 
