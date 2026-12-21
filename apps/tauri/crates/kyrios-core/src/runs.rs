@@ -54,7 +54,7 @@ pub enum RunKind {
 }
 
 impl RunKind {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             RunKind::Task => "task",
             RunKind::Backup => "backup",
@@ -63,7 +63,7 @@ impl RunKind {
             RunKind::Memory => "memory",
         }
     }
-    fn parse(s: &str) -> Self {
+    pub fn parse(s: &str) -> Self {
         match s {
             "backup" => RunKind::Backup,
             "sync" => RunKind::Sync,
@@ -86,7 +86,7 @@ pub enum LiveStatus {
 }
 
 impl LiveStatus {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             LiveStatus::Running => "running",
             LiveStatus::Success => "success",

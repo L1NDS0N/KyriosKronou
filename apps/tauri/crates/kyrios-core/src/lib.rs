@@ -19,6 +19,7 @@ pub mod model;
 pub mod paths;
 pub mod pathsuggest;
 pub mod repo;
+pub mod requests;
 pub mod retention;
 pub mod runs;
 pub mod schedule;

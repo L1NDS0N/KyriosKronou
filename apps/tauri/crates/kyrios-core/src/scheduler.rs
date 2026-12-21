@@ -201,6 +201,40 @@ impl FireGuard {
     }
 }
 
+/// Executa o alvo de um pedido como o "executar agora" da janela e devolve
+/// (status, mensagem) para o pedido.
+async fn run_requested<H: SchedulerHooks>(conn: &Connection, req: &crate::requests::RunRequest, hooks: &H) -> Result<(String, String)> {
+    match req.kind {
+        RunKind::Task => {
+            let task = TaskRepo(conn).get(&req.target_id).await?;
+            let entry = run_and_record(conn, &task, hooks).await?;
+            hooks.on_finished(&entry);
+            run_task_syncs(conn, &entry, hooks).await;
+            Ok((entry.status.as_str().into(), entry.message))
+        }
+        RunKind::Backup => {
+            let profile = BackupRepo(conn).get(&req.target_id).await?;
+            let tools = crate::backup::tools::load(conn).await.unwrap_or_default().paths();
+            let run = run_backup_and_record(conn, &profile, &tools, hooks).await?;
+            hooks.on_backup_finished(&run);
+            Ok((run.status.as_str().into(), String::new()))
+        }
+        RunKind::Sync => {
+            let profile = SyncRepo(conn).get(&req.target_id).await?;
+            let run = crate::sync::run::run_and_record(conn, &profile, "manual", hooks).await?;
+            hooks.on_sync_finished(&run);
+            Ok((run.status.clone(), run.error.clone().unwrap_or_default()))
+        }
+        RunKind::Retention => {
+            let profile = RetentionRepo(conn).get(&req.target_id).await?;
+            let run = retention_repo::run_and_record(conn, &profile).await?;
+            hooks.on_retention_finished(&run);
+            Ok((run.status.clone(), run.error.clone().unwrap_or_default()))
+        }
+        RunKind::Memory => Err(crate::Error::Validation("kind".into())),
+    }
+}
+
 pub struct Scheduler<H: SchedulerHooks + 'static> {
     conn: Connection,
     role: Role,
@@ -254,6 +288,10 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
             return Ok(false);
         }
         let now = Local::now().with_second(0).and_then(|t| t.with_nanosecond(0)).expect("minuto válido");
+        // Antes do cron: o pedido manual não espera o que venceu neste minuto.
+        if let Err(e) = self.requests_tick().await {
+            tracing::warn!("pedidos de execução: {e}");
+        }
         let tasks = TaskRepo(&self.conn).list().await?;
         for task in due_tasks(&tasks, &now).into_iter().cloned() {
             if !self.guard.lock().unwrap().try_start(&task.id, now) {
@@ -331,6 +369,46 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
         }
         self.spawn_network_hooks().await?;
         Ok(true)
+    }
+
+    /// "Executar agora" pedido pela CLI (`requests.rs`). Passa pelo mesmo
+    /// `FireGuard` do cron: alvo já rodando neste processo vira `busy`, nunca
+    /// uma segunda cópia em paralelo.
+    async fn requests_tick(&self) -> Result<()> {
+        use crate::requests::{self, RequestStatus};
+        for req in requests::take_pending(&self.conn, self.role.as_str(), chrono::Utc::now().timestamp_millis()).await? {
+            let key = match req.kind {
+                RunKind::Task => req.target_id.clone(),
+                RunKind::Backup => format!("backup:{}", req.target_id),
+                RunKind::Sync => format!("sync:{}", req.target_id),
+                RunKind::Retention => format!("retention:{}", req.target_id),
+                RunKind::Memory => {
+                    requests::finish(&self.conn, &req.id, RequestStatus::Missing, None, "").await?;
+                    continue;
+                }
+            };
+            if !self.guard.lock().unwrap().try_start_now(&key) {
+                requests::finish(&self.conn, &req.id, RequestStatus::Busy, None, "").await?;
+                continue;
+            }
+            tracing::info!(kind = req.kind.as_str(), target = %req.target_id, by = %req.requested_by, "execução pedida");
+            let (conn, hooks, guard) = (self.conn.clone(), self.hooks.clone(), self.guard.clone());
+            tokio::spawn(async move {
+                let outcome = run_requested(&conn, &req, hooks.as_ref()).await;
+                let r = match outcome {
+                    Ok((status, message)) => requests::finish(&conn, &req.id, RequestStatus::Done, Some(&status), &message).await,
+                    Err(crate::Error::TaskNotFound(_) | crate::Error::BackupProfileNotFound(_) | crate::Error::SyncProfileNotFound(_) | crate::Error::RetentionProfileNotFound(_)) => {
+                        requests::finish(&conn, &req.id, RequestStatus::Missing, None, "").await
+                    }
+                    Err(e) => requests::finish(&conn, &req.id, RequestStatus::Done, Some("error"), e.code()).await,
+                };
+                if let Err(e) = r {
+                    tracing::error!("não fechou o pedido {}: {e}", req.id);
+                }
+                guard.lock().unwrap().finish(&key);
+            });
+        }
+        Ok(())
     }
 
     /// Pedido manual, cron ou consumo — nessa ordem; uma limpeza por vez.
@@ -554,6 +632,49 @@ mod tests {
         alive.kill().unwrap();
         alive.wait().unwrap();
         assert!(gui.tick().await.unwrap(), "serviço morto: a GUI assume");
+    }
+
+    #[tokio::test]
+    async fn pedido_manual_so_o_dono_executa_e_nunca_em_paralelo() {
+        use crate::requests::{self, RequestStatus};
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&DbConfig::Local { path: dir.path().join("k.db") }).await.unwrap();
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("a.txt"), b"oi").unwrap();
+        let input: crate::sync::SyncInput = serde_json::from_value(serde_json::json!({
+            "name": "Manual", "sourcePath": src.display().to_string(), "dest": {"engine": "local", "path": dst.display().to_string()}
+        })).unwrap();
+        let p = SyncRepo(db.conn()).create(input).await.unwrap();
+        let mut alive = crate::testutil::live_process();
+        assert!(Lease::with_pid(db.conn(), Role::Service, alive.id()).refresh().await.unwrap());
+        let req = requests::request(db.conn(), RunKind::Sync, &p.id, "cli:teste").await.unwrap();
+        // GUI passiva não consome o pedido.
+        let mut gui = Scheduler::new(db.conn().clone(), Role::Gui, Arc::new(Quiet));
+        assert!(!gui.tick().await.unwrap());
+        assert_eq!(requests::get(db.conn(), &req.id).await.unwrap().unwrap().status, RequestStatus::Pending);
+        alive.kill().unwrap();
+        alive.wait().unwrap();
+        // Dono executa, com o mesmo guarda das execuções agendadas.
+        let mut owner = Scheduler::new(db.conn().clone(), Role::Gui, Arc::new(Quiet));
+        assert!(owner.tick().await.unwrap());
+        let mut done = None;
+        for _ in 0..200 {
+            let r = requests::get(db.conn(), &req.id).await.unwrap().unwrap();
+            if r.status.is_final() {
+                done = Some(r);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let done = done.expect("pedido terminou");
+        assert_eq!((done.status, done.run_status.as_deref(), done.taken_by.as_deref()), (RequestStatus::Done, Some("success"), Some("gui")));
+        assert!(dst.join("a.txt").exists());
+        // Alvo já rodando no dono: o pedido vira `busy`, sem segunda cópia.
+        owner.guard.lock().unwrap().try_start_now(&format!("sync:{}", p.id));
+        let again = requests::request(db.conn(), RunKind::Sync, &p.id, "cli:teste").await.unwrap();
+        owner.requests_tick().await.unwrap();
+        assert_eq!(requests::get(db.conn(), &again.id).await.unwrap().unwrap().status, RequestStatus::Busy);
     }
 
     #[tokio::test]

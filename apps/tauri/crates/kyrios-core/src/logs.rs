@@ -196,7 +196,7 @@ pub enum ExportFormat {
     Csv,
 }
 
-pub(crate) fn csv_cell(s: &str) -> String {
+pub fn csv_cell(s: &str) -> String {
     // Fórmula no começo vira comando no Excel (injeção de CSV).
     let s = if s.starts_with(['=', '+', '-', '@']) { format!("'{s}") } else { s.to_string() };
     format!("\"{}\"", s.replace('"', "\"\""))
