@@ -80,7 +80,7 @@ impl Visit for Collect {
     }
 }
 
-fn file_for(dir: &Path, day: NaiveDate) -> PathBuf {
+pub fn file_for(dir: &Path, day: NaiveDate) -> PathBuf {
     dir.join(format!("{PREFIX}{}{EXT}", day.format("%Y-%m-%d")))
 }
 
@@ -196,7 +196,7 @@ pub enum ExportFormat {
     Csv,
 }
 
-pub(crate) fn csv_cell(s: &str) -> String {
+pub fn csv_cell(s: &str) -> String {
     // Fórmula no começo vira comando no Excel (injeção de CSV).
     let s = if s.starts_with(['=', '+', '-', '@']) { format!("'{s}") } else { s.to_string() };
     format!("\"{}\"", s.replace('"', "\"\""))

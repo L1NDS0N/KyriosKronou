@@ -33,6 +33,7 @@ apps/tauri/
 │   ├── transfer.rs         exportar/importar tarefas, perfis de backup e histórico
 │   ├── memory/             limpeza de RAM: gatilho (puro), leitura e limpeza Win32
 │   └── paths.rs            %ProgramData%\KyriosChronos
+├── crates/kyrios-cli/      Linha de comando (`kyrios-chronos-service cli ...`) — sem Tauri
 ├── crates/kyrios-service/  Serviço Windows nativo (SCM, sem NSSM) + controle (status/install)
 ├── src-tauri/              Casca fina: estado, comandos e eventos
 ├── scripts/build-sidecar.mjs  põe o binário do serviço onde o bundle do Tauri o procura
@@ -509,6 +510,56 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 
 ⚠️ Chamadas Win32/NT compiladas (`cargo check --target x86_64-pc-windows-gnu`), não medidas num Windows real.
 
+## CLI
+
+[Issue #9](https://github.com/L1NDS0N/KyriosKronou/issues/9). Lógica no crate `kyrios-cli`
+(sem Tauri); o ponto de entrada é o binário do serviço, que já vai no instalador:
+
+```bash
+kyrios-chronos-service cli summary                      # resumo do painel
+kyrios-chronos-service cli tasks list --json            # tarefas (também backups, syncs, retention)
+kyrios-chronos-service cli history --kind backups --since 2026-12-01 --status error --csv -o falhas.csv
+kyrios-chronos-service cli logs --kind audit --follow   # JSON-lines de %ProgramData%\KyriosChronos\logs
+kyrios-chronos-service cli watch                        # execuções em andamento (watch <runId> = saída ao vivo)
+kyrios-chronos-service cli scheduler                    # dono do lease e pedidos pendentes
+kyrios-chronos-service cli tasks run "Backup diário" --follow
+kyrios-chronos-service cli syncs create --from-file perfil.json   # mesmo JSON da tela (`-` = stdin)
+kyrios-chronos-service cli backups disable Banco
+kyrios-chronos-service cli tasks delete <id> --yes
+```
+
+- Alvo por ID ou nome exato (sem diferenciar maiúsculas); nome repetido exige o ID.
+- `--json` em todo comando (erros também, na saída padrão: `{"error":{code,message,exit}}`);
+  `watch`/`logs --follow` saem em uma linha JSON por evento. `--lang pt-BR|en` (padrão:
+  `KYRIOS_LANG`/`LANG`, senão pt-BR). A ajuda (`--help`) está só em pt-BR.
+- **Executar agora não executa na CLI nem toma o lease**: grava um pedido em `run_requests`
+  (migração 12, `kyrios-core::requests`) que o dono do lease (serviço ou janela) consome no
+  tique seguinte (até 15 s), pelo mesmo `FireGuard` do cron — alvo já rodando lá vira `busy`,
+  nunca uma segunda cópia. Sem dono vivo a CLI recusa (código 4); pedido não consumido vence em
+  5 min. Pedido repetido para o mesmo alvo devolve o pendente. `--wait`/`--follow` acompanham
+  o pedido e a execução ao vivo.
+- Criar/editar/remover/ligar passam pela validação dos repositórios do núcleo. Toda mutação e
+  todo pedido vão para a auditoria com `via=cli`, `actor` (usuário do Windows, `DOMÍNIO\usuário`)
+  e resultado; nunca o corpo do JSON. Senha nunca sai (nem em `--json`); dos serviços NSSM sai só
+  `hasParameters`, não a linha de argumentos.
+- Os textos de erro do núcleo continuam em pt-BR; o `code` é o mesmo da janela.
+
+| Código | Significado |
+|---|---|
+| 0 | ok |
+| 1 | erro inesperado (banco, disco) |
+| 2 | uso inválido: argumento, JSON de entrada, validação (cron, campo obrigatório), nome ambíguo |
+| 3 | não encontrado |
+| 4 | recusado: sem agendador vivo, alvo em execução, `delete` sem `--yes`, regra do núcleo (destino dentro da origem…), NSSM ausente |
+| 5 | `run --wait`: terminou sem sucesso (erro, parcial, timeout) |
+| 6 | `run --wait`: tempo de espera esgotado (o pedido continua) |
+
+Da issue #9 **ficou de fora**: alterar serviços NSSM pela CLI (exige elevação; a janela faz
+pelo UAC), métricas do sistema (o painel web tem `/api/metrics`) e um executável próprio
+`kyrios-chronos.exe` (hoje é `kyrios-chronos-service cli`). Não medido num Windows real: o
+usuário comum gravar no banco e no log de `%ProgramData%` quando eles foram criados pelo serviço
+(LocalSystem) — se a ACL negar, a mutação falha com `error.database` e a auditoria se perde.
+
 ## Paridade com o Electron
 
 - [x] Casca visual (tema Lunar Dark, titlebar própria, menu lateral, topo)
@@ -545,4 +596,5 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Importar perfis e histórico de backup
 - [x] Importar perfis e histórico de retenção
 - [x] Importar perfis e histórico de sincronismo
+- [x] CLI ([issue #9](https://github.com/L1NDS0N/KyriosKronou/issues/9)): relatórios, exportação, `watch`, `logs --follow`, CRUD e "executar agora" pelo dono do lease — falta NSSM (mutação), métricas e medir no Windows
 - [x] Limpeza de RAM por tempo/consumo (pelo serviço; [issue #7](https://github.com/L1NDS0N/KyriosKronou/issues/7)) — falta medir num Windows real

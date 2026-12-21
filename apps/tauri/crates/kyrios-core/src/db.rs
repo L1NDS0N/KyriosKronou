@@ -419,6 +419,23 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX memory_history_started ON memory_history(started_at DESC);
     "#,
+    // 12: "executar agora" pedido pela CLI e consumido pelo dono do lease
+    // (requests.rs): a CLI nunca executa nem toma o lease.
+    r#"
+    CREATE TABLE run_requests (
+        id           TEXT PRIMARY KEY,
+        kind         TEXT NOT NULL,
+        target_id    TEXT NOT NULL,
+        requested_at INTEGER NOT NULL,
+        requested_by TEXT NOT NULL,
+        status       TEXT NOT NULL,
+        taken_by     TEXT,
+        run_status   TEXT,
+        message      TEXT,
+        finished_at  INTEGER
+    );
+    CREATE INDEX run_requests_status ON run_requests(status, requested_at);
+    "#,
 ];
 
 /// Roda em `Db::open`, antes de a conexão ser compartilhada: a transação

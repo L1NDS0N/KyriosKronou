@@ -5,7 +5,7 @@
 # Windows são cascas finas sobre o mesmo núcleo.
 [workspace]
 resolver = "2"
-members = ["crates/kyrios-core", "crates/kyrios-service", "crates/kyrios-web", "src-tauri"]
+members = ["crates/kyrios-core", "crates/kyrios-cli", "crates/kyrios-service", "crates/kyrios-web", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
