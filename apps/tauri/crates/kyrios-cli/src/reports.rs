@@ -124,7 +124,7 @@ async fn collect(ctx: &Ctx, kinds: &[HistKind]) -> CliResult<Vec<HistoryRow>> {
             rows.push(HistoryRow { kind: "retention", run_id: r.id, target_id: r.profile_id, target_name: r.profile_name, started_at: r.started_at, duration_ms: r.duration_ms, status: r.status, detail });
         }
     }
-    rows.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+    rows.sort_by_key(|r| std::cmp::Reverse(r.started_at));
     Ok(rows)
 }
 

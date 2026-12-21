@@ -200,6 +200,7 @@ async fn runs_e_watch_seguem_a_execucao() {
 
 #[tokio::test]
 async fn servicos_nssm_so_leitura_sem_parametros() {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut e = env().await;
     let r = cli(&e.ctx, &["services", "list", "--json"]).await;
     assert_eq!((r.code, r.json()["error"]["code"].as_str()), (exit::REFUSED, Some("services.nssmNotFound")));
