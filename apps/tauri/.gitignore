@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-web/
+target/
+src-tauri/gen/
+*.db
+*.db-wal
+*.db-shm
+*.tsbuildinfo
+src-tauri/binaries/

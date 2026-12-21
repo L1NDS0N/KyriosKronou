@@ -38,6 +38,11 @@ env:
   ELECTRON_CACHE: ${{ github.workspace }}\.cache\electron
   ELECTRON_BUILDER_CACHE: ${{ github.workspace }}\.cache\electron-builder
 
+# O app Electron vive em apps/electron (a reescrita em Tauri fica em apps/tauri).
+defaults:
+  run:
+    working-directory: apps/electron
+
 jobs:
   test:
     name: Tests
@@ -58,6 +63,7 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
+          cache-dependency-path: apps/electron/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -83,6 +89,7 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
+          cache-dependency-path: apps/electron/package-lock.json
 
       # Keyed by the lockfile: a dependency bump is the only thing that
       # invalidates it, and restore-keys keep the previous cache as a warm base.
@@ -92,7 +99,7 @@ jobs:
           path: |
             .cache/electron
             .cache/electron-builder
-          key: electron-win-x64-${{ hashFiles('package-lock.json') }}
+          key: electron-win-x64-${{ hashFiles('apps/electron/package-lock.json') }}
           restore-keys: |
             electron-win-x64-
 
@@ -111,12 +118,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: kyrios-chronos-portable
-          path: build/KyriosChronos-win32-x64/
+          path: apps/electron/build/KyriosChronos-win32-x64/
           retention-days: 30
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
           name: kyrios-chronos-installer
-          path: dist/*.exe
+          path: apps/electron/dist/*.exe
           retention-days: 30

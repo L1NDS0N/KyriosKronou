@@ -1,0 +1,29 @@
+[package]
+name = "kyrios-web"
+description = "Painel web do Kyrios Chronos: servidor HTTP hospedado pelo serviço. Não conhece Tauri."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kyrios-core = { path = "../kyrios-core" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+rand = "0.8"
+libsql = { version = "0.10", default-features = false, features = ["core"] }
+async-trait = "0.1"
+# Métricas sem nome de contador traduzido (ver metrics.rs).
+sysinfo = { version = "0.40", default-features = false, features = ["system", "disk", "network"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+tracing-subscriber = "0.3"
+tempfile = "3"

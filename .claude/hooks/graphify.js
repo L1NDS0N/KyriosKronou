@@ -22,7 +22,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const ROOT = path.resolve(__dirname, '..', '..');
+// O app Electron mora em apps/electron desde a separação para a versão Tauri.
+const ROOT = path.resolve(__dirname, '..', '..', 'apps', 'electron');
 const OUT = path.join(ROOT, 'graphify-out');
 
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch (e) { return ''; } };

@@ -8,6 +8,8 @@
 
 <p align="center"><strong>Kyrios Chronos — Κύριος Χρόνος</strong><br>Agendamento, backup, sincronismo, retenção e serviços Windows em um único aplicativo.</p>
 
+> **Estrutura do repositório:** o app Electron (em produção) fica em [`apps/electron`](./apps/electron); a reescrita em Tauri + React + Rust, em andamento, fica em [`apps/tauri`](./apps/tauri).
+
 #Windows #Electron #TaskScheduler #Cron #NSSM #WindowsService #MySQL #MariaDB #SQLServer #DatabaseBackup #FolderSync #SFTP #SMB #BackupRetention #DevOps #PowerShell #Automation #SelfHosted #ElectronApp #NodeJS #OpenSource
 
 > Agendador de tarefas moderno com suporte a cron, gerenciador de serviços do Windows e backup de bancos de dados.
@@ -219,7 +221,7 @@ O processo que detém a execução também serve uma **interface web** (Express,
 ```bash
 # clonar e instalar dependências
 git clone https://github.com/l1nds0n/kyrios-chronos.git
-cd kyrios-chronos
+cd kyrios-chronos/apps/electron
 npm install
 
 # rodar o app

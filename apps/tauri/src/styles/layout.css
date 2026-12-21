@@ -1,0 +1,45 @@
+/* Casca: barra de título, menu lateral, topo e área de página. */
+.titlebar {
+  position: relative; z-index: 10; display: flex; justify-content: space-between; align-items: center;
+  height: var(--titlebar-h); padding: 0 4px 0 14px;
+  background: rgba(5,5,8,.85); backdrop-filter: blur(30px); border-bottom: 1px solid var(--glass-border);
+}
+.titlebar-brand { display: flex; align-items: center; gap: 10px; }
+.titlebar-logo {
+  position: relative; width: 24px; height: 24px; display: grid; place-items: center; overflow: hidden;
+  background: var(--glass2); border: 1px solid var(--glass-border2); border-radius: 7px;
+}
+.titlebar-logo img { width: 20px; height: 20px; border-radius: 5px; object-fit: cover; }
+.brand-name { font-size: 12px; font-weight: 600; color: var(--text3); letter-spacing: .5px; }
+.titlebar-buttons { display: flex; gap: 2px; }
+.tb-btn { width: 32px; height: 26px; display: grid; place-items: center; background: none; border: none; color: var(--text3); border-radius: 5px; cursor: pointer; transition: var(--transition); }
+.tb-btn:hover { background: var(--glass2); color: var(--text2); }
+.tb-btn[data-tone="danger"]:hover { background: var(--red-dim); color: var(--red); }
+
+.app { position: relative; z-index: 1; display: flex; height: calc(100vh - var(--titlebar-h)); }
+
+.sidebar {
+  width: var(--sidebar-w); min-width: var(--sidebar-w); display: flex; flex-direction: column; padding: 12px 0; overflow: hidden;
+  background: rgba(8,8,14,.7); backdrop-filter: blur(40px); border-right: 1px solid var(--glass-border);
+}
+.sidebar-nav { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.sidebar-divider { height: 1px; background: var(--glass-border); margin: 8px 4px; }
+.nav-btn {
+  position: relative; display: flex; align-items: center; gap: 12px; width: 100%; height: 42px; padding: 0 14px;
+  background: none; border: none; border-radius: var(--radius-xs); color: var(--text3);
+  font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: var(--transition);
+}
+.nav-btn svg { width: 20px; height: 20px; flex-shrink: 0; }
+.nav-btn:hover { background: var(--glass2); color: var(--text2); }
+.nav-btn[aria-current="page"] { background: var(--glass2); color: var(--primary-light); }
+.nav-btn[aria-current="page"]::before {
+  content: ''; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+  width: 2px; height: 20px; border-radius: 0 2px 2px 0; background: var(--moon); box-shadow: 0 0 8px rgba(200,200,212,.2);
+}
+
+.content { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
+.topbar { display: flex; justify-content: space-between; align-items: center; padding: 14px var(--page-px) 8px; }
+.topbar-title { font-size: 20px; font-weight: 700; color: var(--text2); letter-spacing: -.3px; }
+.topbar-right { display: flex; align-items: center; gap: 10px; }
+.page-container { flex: 1; overflow: auto; padding: 8px var(--page-px) 40px; container: content / inline-size; }
+.page { animation: pageIn .3s cubic-bezier(.4,0,.2,1); min-width: 0; }
