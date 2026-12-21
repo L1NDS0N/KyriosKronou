@@ -2,11 +2,9 @@ name: Tauri
 
 # Verificação da reescrita em apps/tauri. Não empacota nem publica: o release
 # continua sendo o do Electron (release.yml) até a versão Tauri ter paridade.
+# Só manual, como o build.yml, para poupar a cota do Actions (#6).
 on:
-  push:
-    paths: ['apps/tauri/**', '.github/workflows/tauri.yml']
-  pull_request:
-    paths: ['apps/tauri/**', '.github/workflows/tauri.yml']
+  workflow_dispatch:
 
 concurrency:
   group: tauri-${{ github.ref }}
