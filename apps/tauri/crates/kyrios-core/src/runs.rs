@@ -506,6 +506,27 @@ pub async fn for_target(conn: &Connection, target_id: &str) -> Result<Option<Run
     Ok(query(conn, "WHERE status = 'running' AND target_id = ?1", params![target_id]).await?.into_iter().map(|r| r.summary).find(|s| s.status == LiveStatus::Running))
 }
 
+/// O alvo está rodando em OUTRO processo vivo, ou foi executado por ele a
+/// partir de `since_ms`? O `FireGuard` do agendador só enxerga o próprio
+/// processo; janela e serviço trocam de lease com execuções em curso.
+/// Execução de processo que morreu não conta: ela não terminou.
+pub async fn elsewhere(conn: &Connection, kind: RunKind, target_id: &str, since_ms: Option<i64>) -> Result<bool> {
+    let now = now_ms();
+    let mut rows = conn
+        .query(
+            "SELECT status, pid, updated_at FROM live_runs WHERE kind = ?1 AND target_id = ?2 AND pid <> ?3 AND (status = 'running' OR started_at >= ?4)",
+            params![kind.as_str(), target_id, std::process::id() as i64, since_ms.unwrap_or(i64::MAX)],
+        )
+        .await?;
+    while let Some(r) = rows.next().await? {
+        let running = r.get::<String>(0)? == "running";
+        if !running || (now - r.get::<i64>(2)? <= STALE_MS && crate::lease::is_pid_alive(r.get::<i64>(1)? as u32)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Detalhe de uma execução, com as linhas depois de `since_seq`.
 pub async fn detail(conn: &Connection, run_id: &str, since_seq: i64) -> Result<Option<RunDetail>> {
     let Some(row) = query(conn, "WHERE id = ?1", params![run_id]).await?.into_iter().next() else {
