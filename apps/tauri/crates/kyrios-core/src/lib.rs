@@ -3,6 +3,7 @@
 //! Tudo aqui roda igual no app Tauri e no serviço Windows (sessão 0, sem GUI),
 //! por isso nenhum módulo pode depender de Tauri nem de janela.
 
+pub mod access;
 pub mod cron;
 pub mod db;
 pub mod error;

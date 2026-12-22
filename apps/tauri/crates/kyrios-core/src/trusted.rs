@@ -145,7 +145,10 @@ fn read(_p: &Path) -> std::io::Result<Security> {
 }
 
 #[cfg(windows)]
-fn read(p: &Path) -> std::io::Result<Security> {
+pub(crate) use win::sid_string;
+
+#[cfg(windows)]
+pub(crate) fn read(p: &Path) -> std::io::Result<Security> {
     win::read(p)
 }
 
@@ -179,7 +182,7 @@ mod win {
         String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len))
     }
 
-    unsafe fn sid_string(sid: PSID) -> std::io::Result<String> {
+    pub unsafe fn sid_string(sid: PSID) -> std::io::Result<String> {
         let mut out: *mut u16 = std::ptr::null_mut();
         if ConvertSidToStringSidW(sid, &mut out) == 0 {
             return Err(std::io::Error::last_os_error());

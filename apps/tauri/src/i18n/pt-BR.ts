@@ -422,7 +422,7 @@ export const ptBR = {
   },
   error: {
     invalidCron: 'Expressão cron inválida.', taskNotFound: 'Tarefa não encontrada.', validation: 'Preencha os campos obrigatórios.',
-    database: 'Falha no banco de dados.', io: 'Falha de leitura/gravação.', json: 'Dados corrompidos.', unknown: 'Erro inesperado.',
+    database: 'Falha no banco de dados.', dataAccess: 'Esta conta não pode gravar na pasta de dados do Κύριος Χρόνος.', io: 'Falha de leitura/gravação.', json: 'Dados corrompidos.', unknown: 'Erro inesperado.',
     syncProfileNotFound: 'Perfil de sincronismo não encontrado.', retentionProfileNotFound: 'Perfil de retenção não encontrado.', backupProfileNotFound: 'Perfil de backup não encontrado.', secret: 'A senha salva não pode ser lida nesta máquina. Digite-a de novo.',
   },
 };

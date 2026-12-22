@@ -56,6 +56,9 @@ impl Db {
         let db = match config {
             DbConfig::Local { path } => {
                 ensure_parent(path)?;
+                if crate::access::denied(path) {
+                    return Err(crate::Error::DataAccess(path.display().to_string()));
+                }
                 Builder::new_local(path).build().await?
             }
             DbConfig::Memory => {

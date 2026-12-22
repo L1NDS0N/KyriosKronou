@@ -81,6 +81,20 @@ Diferenças em relação ao Electron: não precisa de NSSM nem de `ELECTRON_RUN_
 binário é serviço nativo); o lease mora no banco e é decidido numa transação, em vez de um
 JSON lido e regravado sem trava (dois processos podiam se achar donos ao mesmo tempo);
 saída limpa solta o lease e o outro processo assume no tique seguinte, sem esperar 45 s.
+Se o motor falha (banco inacessível), o serviço termina com erro e o Windows o reinicia.
+
+**Quem acessa os dados** (`access.rs`): instalar o serviço tranca `%ProgramData%\KyriosChronos`
+para Administradores, SYSTEM e as contas liberadas; a de quem instalou entra sozinha. Com a
+herança padrão do Windows, o que o serviço criava a conta comum não gravava (nem a janela nem a
+CLI abriam o banco) e qualquer conta da máquina lia as senhas cifradas. Outra conta:
+
+```
+kyrios-chronos-service grant-access [SID]   # como administrador; sem SID, a própria conta
+```
+
+A janela que não consegue abrir os dados oferece isso pelo UAC. Liberar uma conta é deixá-la
+mudar o que o serviço executa como SYSTEM: só pessoas, nunca grupos. Sem serviço instalado a
+pasta fica como o Windows a criou.
 
 **Transações** (`db::transaction`): o processo inteiro compartilha uma conexão, e no SQLite a
 transação é da conexão — um `BEGIN` aberto engolia as escritas de outras tarefas (o flusher
@@ -183,6 +197,10 @@ mesmos cenários de teste (incluindo o incidente das 180+17 cópias sobrevivente
 - Recusas que evitam destruição: destino dentro da origem, origem dentro do destino (o espelho
   apagaria a origem), raiz de disco/compartilhamento como destino, e **espelho com origem
   vazia** (disco desmontado não pode esvaziar o destino).
+- Pasta ou arquivo da origem sem permissão de leitura não conta como apagado: o espelho não mexe
+  na cópia do destino e a execução sai parcial, com o caminho na lista de falhas.
+- Perfil FTP/SFTP importado do Electron entra com o espelho **desligado** (lá ele nunca apagou
+  nada; aqui apagaria do servidor na primeira execução), com aviso no Painel.
 - Cópia via arquivo temporário + renomear, conferindo tamanho; data da origem preservada.
 - Limpeza opcional do destino depois da cópia, com a política da tela de Retenção.
 - Agenda por cron e/ou "ao fim da tarefa" (só se ela deu certo, salvo opção contrária).
@@ -296,7 +314,8 @@ Fase 2:
   volta a 100 %. Janela mínima de 5 min por fase reivindicada num `UPDATE` condicional na
   própria linha (GUI e serviço não disparam duas vezes na troca de lease). Compactação 7z
   (por arquivo ou num container fora da pasta, com manifesto) só com a pasta completa e com
-  trava por pasta; restaurar extrai de volta. Argumentos em lista, com `--` antes dos nomes.
+  trava por pasta; restaurar extrai ao lado do container e só então move o que falta, sem tocar
+  em arquivo que já está na pasta. Argumentos em lista, com `--` antes dos nomes.
   Dois bugs de perda de dados do Electron corrigidos e fixados contra o **7-Zip real**
   (`ciclo_real_com_7zip`, usa `KYRIOS_TEST_7Z` ou o do `PATH`): (1) a 2ª passada tirava do
   container (`d`) tudo o que não estava no disco — mas quem apagou o original foi o próprio
@@ -556,9 +575,10 @@ kyrios-chronos-service cli tasks delete <id> --yes
 
 Da issue #9 **ficou de fora**: alterar serviços NSSM pela CLI (exige elevação; a janela faz
 pelo UAC), métricas do sistema (o painel web tem `/api/metrics`) e um executável próprio
-`kyrios-chronos.exe` (hoje é `kyrios-chronos-service cli`). Não medido num Windows real: o
-usuário comum gravar no banco e no log de `%ProgramData%` quando eles foram criados pelo serviço
-(LocalSystem) — se a ACL negar, a mutação falha com `error.database` e a auditoria se perde.
+`kyrios-chronos.exe` (hoje é `kyrios-chronos-service cli`). A conta que usa a CLI precisa estar
+liberada na pasta de dados (veja "Quem acessa os dados"); sem isso todo comando sai com
+`error.dataAccess`. A troca de permissões não foi medida num Windows real: há um teste para
+rodar lá, em terminal de administrador (`cargo test -p kyrios-core tranca_a_arvore`).
 
 ## Paridade com o Electron
 

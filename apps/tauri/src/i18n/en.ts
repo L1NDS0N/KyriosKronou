@@ -422,7 +422,7 @@ export const en: Messages = {
   },
   error: {
     invalidCron: 'Invalid cron expression.', taskNotFound: 'Task not found.', validation: 'Fill in the required fields.',
-    database: 'Database failure.', io: 'Read/write failure.', json: 'Corrupted data.', unknown: 'Unexpected error.',
+    database: 'Database failure.', dataAccess: 'This account cannot write to the Κύριος Χρόνος data folder.', io: 'Read/write failure.', json: 'Corrupted data.', unknown: 'Unexpected error.',
     syncProfileNotFound: 'Sync profile not found.', retentionProfileNotFound: 'Retention profile not found.', backupProfileNotFound: 'Backup profile not found.', secret: 'The saved password cannot be read on this machine. Type it again.',
   },
 };
