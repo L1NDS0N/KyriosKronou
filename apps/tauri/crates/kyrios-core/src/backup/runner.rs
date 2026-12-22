@@ -1,6 +1,6 @@
 //! Executa um perfil: um arquivo por banco, depois compressão.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -146,9 +146,12 @@ pub async fn run_profile(profile: &BackupProfile, secrets: &Secrets, tools: &Too
         }
     }
     if results.is_empty() {
+        let mut used = HashSet::new();
         for db in &databases {
             obs.step(profile, db);
-            let mut r = backup_one(profile, &conn, db, tools, Local::now()).await;
+            let now = Local::now();
+            let stem = unique_stem(&profile.naming_pattern, db, databases.len() > 1, now, &mut used);
+            let mut r = backup_one(profile, &conn, db, tools, &stem).await;
             send(profile, secrets, &mut r, &mut learned, obs).await;
             results.push(r);
         }
@@ -183,14 +186,48 @@ async fn send(p: &BackupProfile, secrets: &Secrets, r: &mut DbResult, learned: &
         }
         r.uploads.push(outcome);
     }
-    if !p.keep_local && r.uploads.iter().all(|u| u.success) && std::fs::remove_file(&file).is_ok() {
+    // Destino SMB apontando para a própria pasta do backup: o "envio" é o
+    // mesmo arquivo, e apagar o local apagaria a única cópia.
+    let same = |remote: &Option<String>| match (remote.as_ref().map(std::fs::canonicalize), std::fs::canonicalize(&file)) {
+        (Some(Ok(a)), Ok(b)) => a == b,
+        _ => false,
+    };
+    if !p.keep_local && r.uploads.iter().all(|u| u.success && !same(&u.remote_path)) && std::fs::remove_file(&file).is_ok() {
         r.file_path = None;
     }
 }
 
-async fn backup_one(p: &BackupProfile, conn: &Connection, db: &str, tools: &ToolPaths, now: DateTime<Local>) -> DbResult {
+/// Nome do arquivo de um banco, sem repetir nesta execução. Um padrão sem
+/// `{database}` dava o mesmo nome a todos os bancos do perfil: cada dump
+/// sobrescrevia o anterior e a execução ainda saía como sucesso.
+fn unique_stem(pattern: &str, db: &str, many: bool, now: DateTime<Local>, used: &mut HashSet<String>) -> String {
+    let stem = match pattern.trim() {
+        p if many && !p.is_empty() && !p.contains("{database}") => file_stem(&format!("{p}_{{database}}"), db, now),
+        p => file_stem(p, db, now),
+    };
+    // `a/b` e `a:b` viram o mesmo nome; e o Windows não diferencia caixa.
+    let mut name = stem.clone();
+    let mut n = 2;
+    while !used.insert(name.to_lowercase()) {
+        name = format!("{stem}_{n}");
+        n += 1;
+    }
+    name
+}
+
+/// Ferramenta que saiu com código 0 sem gravar nada não fez backup.
+fn finish_dump(part: Partial, final_dump: &Path) -> Result<(), String> {
+    let tmp = part.0.as_ref().unwrap();
+    if std::fs::metadata(tmp).map_err(|e| e.to_string())?.len() == 0 {
+        return Err("backup.emptyDump".into());
+    }
+    std::fs::rename(tmp, final_dump).map_err(|e| e.to_string())?;
+    part.keep();
+    Ok(())
+}
+
+async fn backup_one(p: &BackupProfile, conn: &Connection, db: &str, tools: &ToolPaths, stem: &str) -> DbResult {
     let timeout = Duration::from_secs(p.timeout_secs.max(60) as u64);
-    let stem = file_stem(&p.naming_pattern, db, now);
     let dump_name = format!("{stem}{}", dump_extension(p));
     let dir = Path::new(&p.backup_path);
     let final_dump = dir.join(&dump_name);
@@ -204,10 +241,9 @@ async fn backup_one(p: &BackupProfile, conn: &Connection, db: &str, tools: &Tool
             if let Err(e) = mysql::dump(&tool, conn, &p.extra_args, db, part.0.as_ref().unwrap(), timeout).await {
                 return fail(db, e);
             }
-            if let Err(e) = std::fs::rename(part.0.as_ref().unwrap(), &final_dump) {
-                return fail(db, e.to_string());
+            if let Err(e) = finish_dump(part, &final_dump) {
+                return fail(db, e);
             }
-            part.keep();
         }
         (Engine::Sqlserver, _) if db == ALL_DATABASES => return fail(db, "backup.sqlserverNeedsDatabases"),
         (Engine::Sqlserver, SqlServerFormat::Bak) => {
@@ -227,10 +263,9 @@ async fn backup_one(p: &BackupProfile, conn: &Connection, db: &str, tools: &Tool
             if let Err(e) = sqlserver::backup_bacpac(&tool, conn, db, part.0.as_ref().unwrap(), timeout).await {
                 return fail(db, e);
             }
-            if let Err(e) = std::fs::rename(part.0.as_ref().unwrap(), &final_dump) {
-                return fail(db, e.to_string());
+            if let Err(e) = finish_dump(part, &final_dump) {
+                return fail(db, e);
             }
-            part.keep();
         }
     }
 
@@ -271,4 +306,76 @@ async fn compress_dump(p: &BackupProfile, dump: &Path, tools: &ToolPaths, timeou
     part.keep();
     let _ = std::fs::remove_file(dump);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bancos_do_mesmo_perfil_nunca_dividem_o_arquivo() {
+        let now = Local::now();
+        let mut used = HashSet::new();
+        let mut stem = |p: &str, db: &str, many| unique_stem(p, db, many, now, &mut used);
+        assert_eq!(stem("diario", "erp", true), "diario_erp");
+        assert_eq!(stem("diario", "folha", true), "diario_folha");
+        assert_eq!(stem("{database}", "a/b", true), "a_b");
+        assert_eq!(stem("{database}", "A:B", true), "A_B_2");
+        assert_eq!(stem("unico", "erp", false), "unico", "um banco só: o nome é o que a pessoa escolheu");
+    }
+
+    /// mysqldump falso: grava no `--result-file` o que o caso pede.
+    #[cfg(unix)]
+    fn fake_dump(dir: &Path, body: &str) -> ToolPaths {
+        use std::os::unix::fs::PermissionsExt;
+        let tool = dir.join("mysqldump");
+        std::fs::write(&tool, format!("#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in --result-file=*) printf '{body}' > \"${{a#--result-file=}}\";; esac; done\n")).unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ToolPaths { mysqldump: Some(tool.display().to_string()), ..Default::default() }
+    }
+
+    #[cfg(unix)]
+    async fn profile(folder: &Path, extra: serde_json::Value) -> BackupProfile {
+        let db = crate::db::Db::open(&crate::db::DbConfig::Memory).await.unwrap();
+        let mut v = serde_json::json!({
+            "name": "ERP", "engine": "mysql", "host": "h", "user": "u", "databases": ["erp", "folha"], "namingPattern": "diario",
+            "backupPath": folder.display().to_string(), "cronExpression": "0 3 * * *", "compression": "none"
+        });
+        v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        super::super::repo::BackupRepo(db.conn()).create(serde_json::from_value(v).unwrap()).await.unwrap()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dois_bancos_dois_arquivos_e_dump_vazio_e_erro() {
+        let d = tempfile::tempdir().unwrap();
+        let folder = d.path().join("bk");
+        let p = profile(&folder, serde_json::json!({})).await;
+        let run = run_profile(&p, &Secrets::default(), &fake_dump(d.path(), "dados"), &NoopBackupObserver).await;
+        assert_eq!(run.status, BackupStatus::Success, "{:?}", run.results);
+        assert!(folder.join("diario_erp.sql").exists() && folder.join("diario_folha.sql").exists());
+
+        let run = run_profile(&p, &Secrets::default(), &fake_dump(d.path(), ""), &NoopBackupObserver).await;
+        assert_eq!((run.status, run.results[0].message.as_str()), (BackupStatus::Error, "backup.emptyDump"));
+        assert_eq!(std::fs::read(folder.join("diario_erp.sql")).unwrap(), b"dados", "o backup bom de antes continua lá");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn destino_igual_a_pasta_local_nao_apaga_a_unica_copia() {
+        let d = tempfile::tempdir().unwrap();
+        let folder = d.path().join("bk");
+        let mut p = profile(&folder, serde_json::json!({"databases": ["erp"]})).await;
+        p.keep_local = false;
+        let target = |path: &Path| -> upload::UploadTarget {
+            crate::sync::Destination { engine: crate::sync::EngineKind::Smb, path: path.display().to_string(), ..Default::default() }.as_target()
+        };
+        let tools = fake_dump(d.path(), "dados");
+        p.targets = vec![target(&folder)];
+        let run = run_profile(&p, &Secrets::default(), &tools, &NoopBackupObserver).await;
+        assert!(folder.join("diario.sql").exists() && run.results[0].file_path.is_some());
+        p.targets = vec![target(&d.path().join("nas"))];
+        run_profile(&p, &Secrets::default(), &tools, &NoopBackupObserver).await;
+        assert!(d.path().join("nas/diario.sql").exists() && !folder.join("diario.sql").exists());
+    }
 }
