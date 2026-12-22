@@ -15,7 +15,7 @@ const lines = (v: string) => v.split('\n').map((l) => l.trim()).filter(Boolean);
 /** Resultado da compactação/restauração em texto (o núcleo devolve código + detalhe). */
 export function outcomeText(t: (k: MessageKey, v?: Record<string, string | number>) => string, o: CompressionOutcome, restore = false): string {
   if (!o.ok) return maybeKey(t, `${o.reason ?? 'network.compression.failed'}|${o.detail ?? ''}`);
-  return restore ? t('network.restoreDone', { n: o.added }) : t('network.compressDone', { added: o.added, updated: o.updated });
+  return restore ? t(o.kept > 0 ? 'network.restoreKept' : 'network.restoreDone', { n: o.added, kept: o.kept }) : t('network.compressDone', { added: o.added, updated: o.updated });
 }
 
 interface Props {

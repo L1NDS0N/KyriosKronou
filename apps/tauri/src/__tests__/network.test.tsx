@@ -127,10 +127,11 @@ describe('NetworkPage (backend de prévia)', () => {
 
   it('resultado da compactação traduzido pelo código', () => {
     const t = (k: string, v?: Record<string, string | number>) => translate('pt-BR', k as MessageKey, v);
-    const base = { mode: 'archive' as const, file: null, added: 0, updated: 0, bytesBefore: 0, bytesAfter: 0 };
+    const base = { mode: 'archive' as const, file: null, added: 0, updated: 0, kept: 0, bytesBefore: 0, bytesAfter: 0 };
     expect(outcomeText(t, { ...base, ok: false, reason: 'network.compression.sevenZipMissing', detail: '' })).toBe('7-Zip não encontrado nesta máquina.');
     expect(outcomeText(t, { ...base, ok: false, reason: 'network.compression.failed', detail: 'disco cheio' })).toBe('A compactação falhou: disco cheio');
     expect(outcomeText(t, { ...base, ok: true, reason: null, detail: null, added: 3 }, true)).toBe('Restaurado: 3 arquivo(s).');
+    expect(outcomeText(t, { ...base, ok: true, reason: null, detail: null, added: 1, kept: 2 }, true)).toContain('Outros 2');
   });
 
   it('tempo de atividade legível', () => {
