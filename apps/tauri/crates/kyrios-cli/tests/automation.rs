@@ -145,7 +145,7 @@ async fn executar_agora_e_pedido_ao_dono_do_lease() {
     // --wait: o dono consome e o código de saída diz o resultado.
     let r = with_owner(&e.ctx, &mut sched, &["tasks", "run", "Eco", "--wait", "--json", "--timeout", "30"]).await;
     assert_eq!(r.code, exit::OK, "{}", r.out);
-    assert_eq!((r.json()["status"].as_str(), r.json()["runStatus"].as_str(), r.json()["takenBy"].as_str()), (Some("done"), Some("success"), Some("gui")));
+    assert_eq!((r.json()["status"].as_str(), r.json()["runStatus"].as_str(), r.json()["takenBy"].as_str().and_then(|t| t.split(':').next().map(String::from)).as_deref()), (Some("done"), Some("success"), Some("gui")));
     let r = with_owner(&e.ctx, &mut sched, &["tasks", "run", "Falha", "--wait", "--json"]).await;
     assert_eq!((r.code, r.json()["data"]["runStatus"].as_str()), (exit::RUN_FAILED, Some("error")));
 

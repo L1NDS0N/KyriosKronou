@@ -669,7 +669,7 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         let done = done.expect("pedido terminou");
-        assert_eq!((done.status, done.run_status.as_deref(), done.taken_by.as_deref()), (RequestStatus::Done, Some("success"), Some("gui")));
+        assert_eq!((done.status, done.run_status.as_deref(), done.taken_by.as_deref()), (RequestStatus::Done, Some("success"), Some(format!("gui:{}", std::process::id()).as_str())));
         assert!(dst.join("a.txt").exists());
         // Alvo já rodando no dono: o pedido vira `busy`, sem segunda cópia.
         owner.guard.lock().unwrap().try_start_now(&format!("sync:{}", p.id));

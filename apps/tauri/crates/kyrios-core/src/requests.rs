@@ -70,7 +70,7 @@ pub struct RunRequest {
     /// Quem pediu (`cli:<usuário>`), para a auditoria.
     pub requested_by: String,
     pub status: RequestStatus,
-    /// Papel do processo que consumiu (`service`/`gui`).
+    /// Papel e PID do processo que consumiu (`service:4711`).
     pub taken_by: Option<String>,
     /// Status da execução (`success`, `error`, `partial`...), quando terminou.
     pub run_status: Option<String>,
@@ -99,10 +99,30 @@ fn now_ms() -> i64 {
     Utc::now().timestamp_millis()
 }
 
+/// Pedido `running` cujo dono morreu (serviço parado ou reiniciado no meio)
+/// nunca seria fechado: o `run` seguinte do mesmo alvo o receberia de volta
+/// como "em curso" e o `--wait` esperaria uma execução que não existe.
+async fn close_orphans(tx: &Connection, now_ms: i64, pid_alive: impl Fn(u32) -> bool) -> Result<()> {
+    let mut rows = tx.query("SELECT id, taken_by FROM run_requests WHERE status = 'running'", ()).await?;
+    let mut dead = vec![];
+    while let Some(r) = rows.next().await? {
+        let pid = r.get::<Option<String>>(1)?.and_then(|t| t.rsplit_once(':').and_then(|(_, p)| p.parse::<u32>().ok()));
+        if !pid.is_some_and(&pid_alive) {
+            dead.push(r.get::<String>(0)?);
+        }
+    }
+    drop(rows);
+    for id in dead {
+        tx.execute("UPDATE run_requests SET status = 'done', run_status = 'abandoned', finished_at = ?2 WHERE id = ?1", params![id, now_ms]).await?;
+    }
+    Ok(())
+}
+
 /// Grava o pedido. Já havendo um pendente ou em curso para o mesmo alvo,
 /// devolve esse (dois `run` seguidos = uma execução).
 pub async fn request(conn: &Connection, kind: RunKind, target_id: &str, by: &str) -> Result<RunRequest> {
     let tx = crate::db::transaction(conn).await?;
+    close_orphans(&tx, now_ms(), crate::lease::is_pid_alive).await?;
     let mut rows = tx
         .query(
             &format!("SELECT {COLS} FROM run_requests WHERE kind = ?1 AND target_id = ?2 AND status IN ('pending','running') AND (status = 'running' OR requested_at >= ?3) ORDER BY requested_at DESC LIMIT 1"),
@@ -154,6 +174,8 @@ pub async fn list(conn: &Connection, limit: u32) -> Result<Vec<RunRequest>> {
 /// `expired`; terminados antigos são apagados.
 pub async fn take_pending(conn: &Connection, taker: &str, now_ms: i64) -> Result<Vec<RunRequest>> {
     let tx = crate::db::transaction(conn).await?;
+    close_orphans(&tx, now_ms, crate::lease::is_pid_alive).await?;
+    let taker = format!("{taker}:{}", std::process::id());
     tx.execute("UPDATE run_requests SET status = 'expired', finished_at = ?1 WHERE status = 'pending' AND requested_at < ?2", params![now_ms, now_ms - TTL_MS]).await?;
     tx.execute("DELETE FROM run_requests WHERE status NOT IN ('pending','running') AND COALESCE(finished_at, requested_at) < ?1", params![now_ms - KEEP_MS]).await?;
     let mut rows = tx.query(&format!("SELECT {COLS} FROM run_requests WHERE status = 'pending' ORDER BY requested_at"), ()).await?;
@@ -163,16 +185,15 @@ pub async fn take_pending(conn: &Connection, taker: &str, now_ms: i64) -> Result
     }
     drop(rows);
     for r in &mut out {
-        tx.execute("UPDATE run_requests SET status = 'running', taken_by = ?2 WHERE id = ?1", params![r.id.clone(), taker]).await?;
+        tx.execute("UPDATE run_requests SET status = 'running', taken_by = ?2 WHERE id = ?1", params![r.id.clone(), taker.clone()]).await?;
         r.status = RequestStatus::Running;
-        r.taken_by = Some(taker.to_string());
+        r.taken_by = Some(taker.clone());
     }
     tx.commit().await?;
     Ok(out)
 }
 
-/// Fecha o pedido. Pedido `running` cujo dono morreu fica assim até vencer o
-/// dia; quem espera (`--wait`) tem o próprio tempo limite.
+/// Fecha o pedido. O de um dono que morreu é fechado por [`close_orphans`].
 pub async fn finish(conn: &Connection, id: &str, status: RequestStatus, run_status: Option<&str>, message: &str) -> Result<()> {
     let msg: String = message.chars().take(1000).collect();
     conn.execute(
@@ -204,8 +225,23 @@ mod tests {
         assert_eq!(request(c, RunKind::Task, "t1", "cli:bia").await.unwrap().id, a.id);
         finish(c, &a.id, RequestStatus::Done, Some("success"), "ok").await.unwrap();
         let got = get(c, &a.id).await.unwrap().unwrap();
-        assert_eq!((got.status, got.run_status.as_deref(), got.taken_by.as_deref()), (RequestStatus::Done, Some("success"), Some("service")));
+        assert_eq!((got.status, got.run_status.as_deref(), got.taken_by.as_deref()), (RequestStatus::Done, Some("success"), Some(format!("service:{}", std::process::id()).as_str())));
         assert_ne!(request(c, RunKind::Task, "t1", "cli:ana").await.unwrap().id, a.id);
+    }
+
+    /// Antes: o pedido ficava `running` para sempre e todo `run` seguinte do
+    /// mesmo alvo devolvia esse pedido morto em vez de executar.
+    #[tokio::test]
+    async fn pedido_de_dono_morto_e_fechado_e_o_alvo_volta_a_rodar() {
+        let db = Db::open(&DbConfig::Memory).await.unwrap();
+        let c = db.conn();
+        let a = request(c, RunKind::Backup, "b1", "cli:ana").await.unwrap();
+        take_pending(c, "service", now_ms()).await.unwrap();
+        c.execute("UPDATE run_requests SET taken_by = ?1", params![format!("service:{}", u32::MAX - 7)]).await.unwrap();
+        let b = request(c, RunKind::Backup, "b1", "cli:ana").await.unwrap();
+        assert_ne!(a.id, b.id);
+        let old = get(c, &a.id).await.unwrap().unwrap();
+        assert_eq!((old.status, old.run_status.as_deref()), (RequestStatus::Done, Some("abandoned")));
     }
 
     #[tokio::test]
