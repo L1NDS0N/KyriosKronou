@@ -59,6 +59,8 @@ export const en: Messages = {
     retentionDisabled: 'Retention profiles disabled because their policy or cron is not accepted by this version: {names}. Review before enabling.',
     syncs: '{n} sync profiles and {history} runs were brought over; passwords are now stored encrypted.',
     syncsDisabled: 'Syncs disabled because this version rejects their setup (folder missing on this machine, destination inside the source, invalid cron…): {names}. Review before enabling.',
+    syncsMirrorOff: 'Mirroring turned off in: {names}. In the previous version it never deleted anything over FTP/SFTP; here it would delete from the server whatever is gone from the source. Simulate before turning it on.',
+    filesDamaged: 'Damaged files from the previous version: {names}. Only what could be read was imported; check whether anything is missing.',
   },
   backup: {
     new: 'New Profile', editTitle: 'Edit Backup Profile', emptyTitle: 'No backup profiles', emptyText: 'Create a profile to schedule MySQL/MariaDB or SQL Server dumps.',
@@ -72,6 +74,7 @@ export const en: Messages = {
     testConnection: 'Test connection', testOk: 'Connected: {version}', loadDatabases: 'Load databases',
     databases: 'Databases', allDatabases: 'All databases (--all-databases)', databasesHint: 'One per line, or load them from the server.',
     sqlserverNeedsDatabases: 'SQL Server requires choosing the databases.',
+    emptyDump: 'The tool finished without an error, but the file is empty. No backup was made.',
     format: 'Format', formats: { bak: '.bak (native, written by the server)', bacpac: '.bacpac (SqlPackage, written here)' },
     bakRemoteHint: 'The .bak is written by SQL Server on ITS disk. Use a path that exists on the server (or a UNC share the SQL service account can reach).',
     path: 'Destination folder', naming: 'File name pattern', namingHint: 'Variables: {database}, {date}, {time}, {timestamp}.',
@@ -123,6 +126,7 @@ export const en: Messages = {
     destNotAbsolute: 'Use a full destination path (e.g. E:\\Copy or \\\\server\\share\\folder).', destIsRoot: 'A drive or share root cannot be the destination.',
     destInsideSource: 'The destination cannot be the source or inside it.', sourceInsideDest: 'The source cannot be inside the destination: the mirror would delete the source itself.',
     hostRequired: 'Enter the server.', badExclude: 'Invalid exclude pattern: {0}.',
+    sourceUnreadable: 'Could not be read at the source: not copied, and the mirror left the copy at the destination alone.',
     mirrorEmptySource: 'The source is empty and the mirror would delete the whole destination. Nothing was done — check that the source folder/drive is reachable.',
   },
   retention: {
@@ -223,7 +227,7 @@ export const en: Messages = {
     archiveOutsideHint: 'Outside the shared folder: inside it, the container would sync into itself. The container only grows: deleting a file at the source does not remove it from there.',
     compressNow: 'Compress now', restore: 'Restore from container', saveFirst: 'Save the folder before compressing.',
     confirmCompress: 'Compress “{name}” now? The originals are deleted once the container is verified.', confirmRestore: 'Extract the container back into the folder?',
-    compressDone: 'Compression: {added} new, {updated} updated.', restoreDone: 'Restored: {n} file(s).',
+    compressDone: 'Compression: {added} new, {updated} updated.', restoreDone: 'Restored: {n} file(s).', restoreKept: 'Restored: {n} file(s). Another {kept} were already in the folder and were left as they were.',
     paused: 'Paused', resume: 'Resume', instanceStart: 'Start instance', instanceStop: 'Stop instance',
     compression: {
       archivePathRequired: 'Enter the container file.', archivePathNotAbsolute: 'The container file needs an absolute path.',

@@ -59,6 +59,8 @@ export const ptBR = {
     retentionDisabled: 'Perfis de retenção desativados porque a política ou o cron não é aceito nesta versão: {names}. Revise antes de ligar.',
     syncs: '{n} perfis de sincronismo e {history} execuções foram trazidos; as senhas agora ficam cifradas.',
     syncsDisabled: 'Sincronismos desativados porque esta versão recusa a configuração (pasta inexistente nesta máquina, destino dentro da origem, cron inválido…): {names}. Revise antes de ligar.',
+    syncsMirrorOff: 'Espelho desligado em: {names}. Na versão anterior ele nunca apagava nada em FTP/SFTP; ligado aqui, apagaria do servidor o que não existe mais na origem. Simule antes de ligar.',
+    filesDamaged: 'Arquivos da versão anterior danificados: {names}. Foi importado só o que deu para ler; confira se falta algum cadastro.',
   },
   backup: {
     new: 'Novo Perfil', editTitle: 'Editar Perfil de Backup', emptyTitle: 'Nenhum perfil de backup', emptyText: 'Crie um perfil para agendar dumps de MySQL/MariaDB ou SQL Server.',
@@ -72,6 +74,7 @@ export const ptBR = {
     testConnection: 'Testar conexão', testOk: 'Conectado: {version}', loadDatabases: 'Carregar bancos',
     databases: 'Bancos', allDatabases: 'Todos os bancos (--all-databases)', databasesHint: 'Um por linha, ou carregue do servidor.',
     sqlserverNeedsDatabases: 'O SQL Server exige escolher os bancos.',
+    emptyDump: 'A ferramenta terminou sem erro, mas o arquivo saiu vazio. O backup não foi feito.',
     format: 'Formato', formats: { bak: '.bak (nativo, gravado pelo servidor)', bacpac: '.bacpac (SqlPackage, gravado aqui)' },
     bakRemoteHint: 'O .bak é gravado pelo SQL Server no disco DELE. Use um caminho que exista no servidor (ou um compartilhamento UNC que a conta do serviço do SQL alcance).',
     path: 'Pasta de destino', naming: 'Padrão do nome', namingHint: 'Variáveis: {database}, {date}, {time}, {timestamp}.',
@@ -123,6 +126,7 @@ export const ptBR = {
     destNotAbsolute: 'Use um caminho completo no destino (ex.: E:\\Copia ou \\\\servidor\\share\\pasta).', destIsRoot: 'A raiz de um disco ou de um compartilhamento não pode ser destino.',
     destInsideSource: 'O destino não pode ser a origem nem ficar dentro dela.', sourceInsideDest: 'A origem não pode ficar dentro do destino: o espelho apagaria a própria origem.',
     hostRequired: 'Informe o servidor.', badExclude: 'Padrão de exclusão inválido: {0}.',
+    sourceUnreadable: 'Não deu para ler na origem: não foi copiado, e o espelho não mexeu na cópia que está no destino.',
     mirrorEmptySource: 'A origem está vazia e o espelho apagaria todo o destino. Nada foi feito — confira se a pasta/disco de origem está acessível.',
   },
   retention: {
@@ -223,7 +227,7 @@ export const ptBR = {
     archiveOutsideHint: 'Fora da pasta compartilhada: dentro dela o container sincronizaria para dentro dele mesmo. O container só cresce: apagar um arquivo na origem não o tira de lá.',
     compressNow: 'Compactar agora', restore: 'Restaurar do container', saveFirst: 'Salve a pasta antes de compactar.',
     confirmCompress: 'Compactar “{name}” agora? Os originais são apagados depois de conferido o container.', confirmRestore: 'Extrair o container de volta para a pasta?',
-    compressDone: 'Compactação: {added} novo(s), {updated} atualizado(s).', restoreDone: 'Restaurado: {n} arquivo(s).',
+    compressDone: 'Compactação: {added} novo(s), {updated} atualizado(s).', restoreDone: 'Restaurado: {n} arquivo(s).', restoreKept: 'Restaurado: {n} arquivo(s). Outros {kept} já estavam na pasta e ficaram como estavam.',
     paused: 'Pausada', resume: 'Retomar', instanceStart: 'Iniciar instância', instanceStop: 'Parar instância',
     compression: {
       archivePathRequired: 'Informe o arquivo do container.', archivePathNotAbsolute: 'O arquivo do container precisa de caminho absoluto.',

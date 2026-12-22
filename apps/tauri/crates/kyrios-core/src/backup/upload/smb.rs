@@ -92,8 +92,8 @@ pub async fn upload(t: &UploadTarget, password: &str, file: &Path, name: &str) -
                 return Err(e);
             }
         }
-        // `rename` no Windows falha se o destino existe.
-        let _ = std::fs::remove_file(&fin);
+        // O `rename` da std já substitui, no Windows também; apagar antes
+        // deixaria o destino sem cópia se a troca falhasse.
         std::fs::rename(&part, &fin).map_err(|e| e.to_string())?;
         Ok((fin.display().to_string(), Learned::default()))
     })
