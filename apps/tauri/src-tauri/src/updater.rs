@@ -6,8 +6,9 @@
 //! - O feed é fixo no repositório oficial (tauri.conf.json): um fork não
 //!   baixa o binário de outro.
 //! - Em desenvolvimento não há instalação para substituir.
-//! - Não instala com tarefa, backup, sincronismo ou retenção rodando neste
-//!   processo: o instalador fecha o app e deixaria a operação pela metade.
+//! - Não instala com tarefa, backup, sincronismo ou retenção rodando, nesta
+//!   janela ou no serviço: o instalador fecha a janela, PARA o serviço e
+//!   deixaria a operação pela metade. Conferido de novo depois do download.
 
 use std::sync::Mutex;
 
@@ -103,12 +104,19 @@ pub async fn update_check(app: AppHandle) -> UpdateState {
     }
 }
 
+/// Execuções em curso nesta máquina. As do serviço só aparecem no banco; o
+/// contador deste processo cobre o que não vira execução (compactação).
+async fn busy(app: &AppHandle) -> usize {
+    let live = kyrios_core::runs::active(app.state::<crate::AppState>().db.conn()).await.map(|r| r.len()).unwrap_or(0);
+    live.max(kyrios_core::scheduler::running_work())
+}
+
 /// Baixa, confere a assinatura e roda o instalador (no Windows o app fecha).
 #[tauri::command]
 pub async fn update_install(app: AppHandle, st: State<'_, UpdaterState>) -> Result<UpdateState, ()> {
-    let busy = kyrios_core::scheduler::running_work();
-    if busy > 0 {
-        return Ok(set(&app, |s| s.reason = format!("update.busy|{busy}")));
+    let n = busy(&app).await;
+    if n > 0 {
+        return Ok(set(&app, |s| s.reason = format!("update.busy|{n}")));
     }
     let Some(update) = st.pending.lock().unwrap_or_else(|e| e.into_inner()).take() else {
         return Ok(set(&app, |s| s.reason = "update.nothingPending".into()));
@@ -118,7 +126,7 @@ pub async fn update_install(app: AppHandle, st: State<'_, UpdaterState>) -> Resu
     let mut got: u64 = 0;
     let h = app.clone();
     let r = update
-        .download_and_install(
+        .download(
             move |chunk, total| {
                 got += chunk as u64;
                 if let Some(t) = total.filter(|t| *t > 0) {
@@ -129,6 +137,18 @@ pub async fn update_install(app: AppHandle, st: State<'_, UpdaterState>) -> Resu
             || {},
         )
         .await;
+    let r = match r {
+        Ok(bytes) => {
+            // O download demora: um backup agendado pode ter começado.
+            let n = busy(&app).await;
+            if n > 0 {
+                *st.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(update);
+                return Ok(set(&app, |s| { s.status = "available"; s.reason = format!("update.busy|{n}"); }));
+            }
+            update.install(bytes)
+        }
+        Err(e) => Err(e),
+    };
     match r {
         Ok(()) => {
             tracing::info!(target: "audit", version = %version, "atualização instalada");

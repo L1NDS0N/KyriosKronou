@@ -220,8 +220,8 @@ Updater do Tauri (`src-tauri/src/updater.rs`): o pacote só é aceito com assina
 válida. Feed fixo no repositório oficial
 (`releases/latest/download/latest.json`, ao lado do `latest.yml` do Electron, sem conflito).
 Guardas: build de desenvolvimento, `KYRIOS_SKIP_UPDATES=1`, build sem chave pública (o plugin
-nem é registrado — exigiria a chave e recusaria abrir o app) e trabalho em andamento neste
-processo (`scheduler::running_work`: tarefa, backup, sincronismo ou retenção).
+nem é registrado — exigiria a chave e recusaria abrir o app) e trabalho em andamento na janela **ou
+no serviço** (o instalador para o serviço no meio do backup), conferido de novo após o download.
 A janela confere 15 s depois de abrir; versão nova vira um aviso no topo; instalar pede
 confirmação, baixa com progresso e roda o NSIS em modo passivo.
 
