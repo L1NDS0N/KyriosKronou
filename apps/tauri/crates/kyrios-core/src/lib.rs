@@ -14,6 +14,7 @@ pub mod nssm;
 pub mod legacy;
 pub mod backup;
 pub mod process;
+pub mod proctree;
 pub mod secrets;
 pub mod model;
 pub mod paths;

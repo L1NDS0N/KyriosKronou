@@ -40,7 +40,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["r
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_NetworkManagement_WNet", "Win32_Security", "Win32_Security_Authorization", "Win32_UI_Shell", "Win32_System_Com", "Win32_System_SystemInformation", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_NetworkManagement_WNet", "Win32_Security", "Win32_Security_Authorization", "Win32_UI_Shell", "Win32_System_Com", "Win32_System_SystemInformation", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_Globalization"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
