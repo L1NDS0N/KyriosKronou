@@ -7,6 +7,9 @@ license.workspace = true
 
 [dependencies]
 kyrios-core = { path = "../kyrios-core" }
+kyrios-cli = { path = "../kyrios-cli" }
+kyrios-local = { path = "../kyrios-local" }
+futures-util = { version = "0.3", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

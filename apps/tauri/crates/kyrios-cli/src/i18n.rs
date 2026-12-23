@@ -1,7 +1,7 @@
 //! Textos da saída humana, em pt-BR e en. A saída `--json` não passa por
 //! aqui: chaves e códigos são estáveis e não dependem do idioma.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum, serde::Serialize, serde::Deserialize)]
 pub enum Lang {
     #[value(name = "pt-BR", alias = "pt", alias = "pt-br")]
     Pt,
@@ -70,6 +70,8 @@ texts! {
     "col.startup" => "INÍCIO DO SERVIÇO", "STARTUP";
     "col.requested" => "PEDIDO EM", "REQUESTED";
     "col.by" => "POR", "BY";
+    "col.account" => "CONTA", "ACCOUNT";
+    "col.scopes" => "PODE", "ALLOWED";
     "kind.task" => "tarefa", "task";
     "kind.backup" => "backup", "backup";
     "kind.sync" => "sincronismo", "sync";
@@ -103,6 +105,18 @@ texts! {
     "err.notFound" => "{0} inexistente: {1}", "{0} not found: {1}";
     "err.ambiguous" => "\"{0}\" corresponde a mais de um item; use o ID", "\"{0}\" matches more than one item; use the ID";
     "err.deleteNeedsYes" => "remover é definitivo: repita com --yes", "deleting is permanent: repeat with --yes";
+    "done.granted" => "{0} liberada: {1}", "{0} allowed: {1}";
+    "done.revoked" => "{0} não usa mais o serviço", "{0} can no longer use the service";
+    "access.elevates" => "Atenção: criar ou alterar tarefas e perfis equivale a ser administrador desta máquina, porque o serviço os executa como SYSTEM.", "Warning: creating or changing tasks and profiles amounts to being an administrator of this machine, because the service runs them as SYSTEM.";
+    "err.forbidden" => "{0} não tem permissão para isto ({1}). Um administrador libera com: cli access grant", "{0} is not allowed to do this ({1}). An administrator can allow it with: cli access grant";
+    "err.notAllowed" => "{0} não está liberada para usar o serviço. Um administrador libera com: cli access grant", "{0} is not allowed to use the service. An administrator can allow it with: cli access grant";
+    "err.serviceOffline" => "o serviço não está atendendo e esta conta não abre os dados direto; um administrador precisa iniciar o serviço", "the service is not answering and this account cannot open the data directly; an administrator must start the service";
+    "err.adminOnly" => "só um administrador (terminal elevado) decide quem usa o serviço", "only an administrator (elevated terminal) decides who may use the service";
+    "err.accountNotFound" => "conta de usuário não encontrada: {0} (grupos não são aceitos)", "user account not found: {0} (groups are not accepted)";
+    "err.accountNotGranted" => "{0} não estava na lista", "{0} was not on the list";
+    "err.badScope" => "escopo inexistente: {0} (exemplos: tasks:view, backups, *:view)", "unknown scope: {0} (examples: tasks:view, backups, *:view)";
+    "err.passwordRequired" => "para mudar o servidor ou o destino, informe a senha de novo", "to change the server or destination, provide the password again";
+    "err.connectionLost" => "a conexão com o serviço caiu antes do fim; confira o resultado antes de repetir", "the connection to the service was lost before the end; check the result before retrying";
     "err.noScheduler" => "nenhum agendador em execução (serviço ou janela); a CLI não executa por conta própria", "no scheduler running (service or window); the CLI never runs work itself";
     "err.busy" => "{0} já está em execução", "{0} is already running";
     "err.expired" => "o agendador não consumiu o pedido a tempo", "the scheduler did not pick up the request in time";

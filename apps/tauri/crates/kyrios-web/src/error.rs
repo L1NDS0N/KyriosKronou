@@ -23,6 +23,10 @@ impl ApiError {
     pub fn forbidden() -> Self {
         Self::web(StatusCode::FORBIDDEN, "forbidden")
     }
+    /// Ver `kyrios_core::retarget`.
+    pub fn password_required() -> Self {
+        Self::web(StatusCode::BAD_REQUEST, "passwordRequired")
+    }
     /// O que só faz sentido na janela (UAC, arquivo salvo no disco do servidor...).
     pub fn desktop_only() -> Self {
         Self::web(StatusCode::NOT_IMPLEMENTED, "desktopOnly")

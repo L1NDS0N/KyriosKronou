@@ -17,6 +17,7 @@ path = "src/main.rs"
 kyrios-core = { path = "../kyrios-core" }
 kyrios-web = { path = "../kyrios-web" }
 kyrios-cli = { path = "../kyrios-cli" }
+kyrios-local = { path = "../kyrios-local" }
 serde.workspace = true
 tokio.workspace = true
 tracing.workspace = true

@@ -11,7 +11,8 @@
 //!   kyrios-chronos-service console     mesmo motor em primeiro plano (Ctrl+C para)
 //!   kyrios-chronos-service run         ponto de entrada do SCM (não chame à mão)
 //!   kyrios-chronos-service syncthing-install   Syncthing pelo Chocolatey (admin)
-//!   kyrios-chronos-service cli ...     linha de comando (crate kyrios-cli; `cli --help`)
+//!   kyrios-chronos-service cli ...     linha de comando (crate kyrios-cli; `cli --help`); com o serviço
+//!                                      de pé, roda dentro dele, com a conta de quem digitou
 
 use tracing_subscriber::prelude::*;
 use std::sync::Arc;
@@ -71,9 +72,16 @@ async fn engine(stop: impl std::future::Future<Output = ()>) -> Result<(), Box<d
     let web = tokio::spawn(kyrios_web::host(db.conn().clone(), Role::Service, kyrios_web::host::default_static_dir(), async move {
         let _ = web_rx.await;
     }));
+    // A CLI fala por aqui: a conta não precisa de acesso à pasta de dados.
+    let (local_stop, local_rx) = tokio::sync::oneshot::channel::<()>();
+    let local = tokio::spawn(kyrios_web::local::serve(db.conn().clone(), kyrios_local::endpoint(), async move {
+        let _ = local_rx.await;
+    }));
     Scheduler::new(db.conn().clone(), Role::Service, Arc::new(ServiceHooks)).run_until(stop).await;
     let _ = web_stop.send(());
     let _ = web.await;
+    let _ = local_stop.send(());
+    let _ = local.await;
     tracing::info!("serviço parado");
     Ok(())
 }
@@ -140,10 +148,10 @@ fn main() {
     // A CLI escreve na saída padrão e devolve o próprio código de saída;
     // só a auditoria dela vai para o arquivo de log (origem `cli`).
     if cmd == "cli" {
-        let _ = tracing_subscriber::registry()
-            .with(kyrios_core::logs::FileLayer::new(kyrios_core::logs::log_dir(), "cli"))
-            .try_init();
-        std::process::exit(kyrios_cli::main_with_args(std::env::args().skip(2).collect()));
+        // (dentro do serviço, quem audita é ele).
+        std::process::exit(kyrios_cli::main_with_args(std::env::args().skip(2).collect(), || {
+            let _ = tracing_subscriber::registry().with(kyrios_core::logs::FileLayer::new(kyrios_core::logs::log_dir(), "cli")).try_init();
+        }));
     }
     let result: Result<(), Box<dyn std::error::Error>> = match cmd.as_str() {
         "console" => {

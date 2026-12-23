@@ -18,7 +18,7 @@ pub async fn env() -> Env {
     let db = Db::open(&DbConfig::Local { path: dir.path().join("k.db") }).await.unwrap();
     let log_dir = dir.path().join("logs");
     std::fs::create_dir_all(&log_dir).unwrap();
-    let ctx = Ctx { conn: db.conn().clone(), log_dir, user: "ana".into(), lang: Lang::Pt, nssm: None, poll: Duration::from_millis(50) };
+    let ctx = Ctx { conn: db.conn().clone(), log_dir, user: "ana".into(), lang: Lang::Pt, nssm: None, poll: Duration::from_millis(50), rights: kyrios_core::local_access::Rights::full(true), remote: None };
     Env { db, dir, ctx }
 }
 

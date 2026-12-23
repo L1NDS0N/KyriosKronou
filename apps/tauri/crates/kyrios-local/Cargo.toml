@@ -1,0 +1,24 @@
+[package]
+name = "kyrios-local"
+description = "Canal local (named pipe) entre o serviço e quem o usa na mesma máquina: janela e CLI. Só transporte e identidade; as operações moram no kyrios-web."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kyrios-core = { path = "../kyrios-core" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+# As mesmas versões que o axum já traz.
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Threading"] }

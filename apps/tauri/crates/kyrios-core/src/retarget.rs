@@ -1,22 +1,16 @@
-//! Senha guardada não muda de destino pela web.
+//! Senha guardada não muda de destino por quem não tem acesso total.
 //!
-//! Na janela, "senha vazia = manter a atual" é conforto. Pela rede vira
-//! exfiltração: quem tem só `backups:write` trocaria o servidor do perfil pelo
+//! Na janela, "senha vazia = manter a atual" é conforto. Para uma conta com
+//! escopos (painel web, canal local) vira exfiltração: quem tem só `backups:write` trocaria o servidor do perfil pelo
 //! dele, deixaria a senha "mantida" e o próximo backup (ou o "testar conexão")
-//! entregaria a senha guardada a ele. Então, pela web, mudar servidor, porta,
+//! entregaria a senha guardada a ele. Então mudar servidor, porta,
 //! usuário, motor ou caminho de rede de algo que tem senha guardada exige
 //! digitar a senha de novo — quem a sabe não está roubando nada.
 
-use kyrios_core::backup::{BackupProfile, BackupProfileInput, Engine, TargetInput};
-use kyrios_core::backup::upload::UploadTarget;
-use kyrios_core::sync::dest::{Destination, EngineKind};
-
-use crate::error::ApiError;
-use axum::http::StatusCode;
-
-pub fn password_required() -> ApiError {
-    ApiError::web(StatusCode::BAD_REQUEST, "passwordRequired")
-}
+use crate::backup::upload::{TargetKind, UploadTarget};
+use crate::backup::{BackupProfile, BackupProfileInput, Engine, TargetInput};
+use crate::sync::dest::{Destination, EngineKind};
+use crate::sync::{SyncInput, SyncProfile};
 
 fn same_text(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
@@ -29,7 +23,7 @@ pub fn same_db_server(stored: &BackupProfile, engine: Engine, host: &str, port: 
 
 /// O destino de upload é o mesmo que o salvo com este id?
 pub fn same_target(stored: &UploadTarget, t: &TargetInput) -> bool {
-    stored.kind == t.kind && same_text(&stored.host, &t.host) && stored.port == t.port && stored.user.trim() == t.user.trim() && (t.kind != kyrios_core::backup::upload::TargetKind::Smb || same_text(&stored.path, &t.path))
+    stored.kind == t.kind && same_text(&stored.host, &t.host) && stored.port == t.port && stored.user.trim() == t.user.trim() && (t.kind != TargetKind::Smb || same_text(&stored.path, &t.path))
 }
 
 /// Pasta de rede tem o servidor no caminho; FTP/SFTP, no host.
@@ -41,19 +35,19 @@ pub fn same_dest(a: &Destination, b: &Destination) -> bool {
         && (!matches!(a.engine, EngineKind::Smb | EngineKind::Local) || same_text(&a.path, &b.path))
 }
 
-/// Edição de perfil de backup pela web.
-pub fn check_backup_update(stored: &BackupProfile, input: &BackupProfileInput) -> Result<(), ApiError> {
+/// Esta edição levaria uma senha guardada para outro destino?
+pub fn backup_needs_password(stored: &BackupProfile, input: &BackupProfileInput) -> bool {
     if input.password.is_none() && !stored.password.is_empty() && !same_db_server(stored, input.engine, &input.host, input.port, &input.user) {
-        return Err(password_required());
+        return true;
     }
-    for t in &input.targets {
-        let Some(id) = t.id.as_deref() else { continue };
-        let Some(old) = stored.targets.iter().find(|o| o.id == id) else { continue };
-        if t.password.is_none() && !old.password.is_empty() && !same_target(old, t) {
-            return Err(password_required());
-        }
-    }
-    Ok(())
+    input.targets.iter().any(|t| {
+        let old = t.id.as_deref().and_then(|id| stored.targets.iter().find(|o| o.id == id));
+        old.is_some_and(|old| t.password.is_none() && !old.password.is_empty() && !same_target(old, t))
+    })
+}
+
+pub fn sync_needs_password(stored: &SyncProfile, input: &SyncInput) -> bool {
+    input.password.is_none() && !stored.password.is_empty() && !same_dest(&stored.dest, &input.dest)
 }
 
 #[cfg(test)]
