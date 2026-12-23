@@ -87,15 +87,19 @@ pub fn install(exe: &Path) -> ControlResult<()> {
         }
     };
     svc.set_description(DESCRIPTION).map_err(err)?;
-    // Mesmo papel do `AppExit Default Restart` do NSSM: caiu, volta.
-    let restart = ServiceAction { action_type: ServiceActionType::Restart, delay: Duration::from_secs(5) };
+    // Mesmo papel do `AppExit Default Restart` do NSSM: caiu, volta. A última
+    // ação se repete: um defeito permanente tenta a cada minuto, não a cada 5 s.
+    let restart = |secs| ServiceAction { action_type: ServiceActionType::Restart, delay: Duration::from_secs(secs) };
     svc.update_failure_actions(ServiceFailureActions {
         reset_period: ServiceFailureResetPeriod::After(Duration::from_secs(86_400)),
         reboot_msg: None,
         command: None,
-        actions: Some(vec![restart.clone(), restart.clone(), restart]),
+        actions: Some(vec![restart(5), restart(30), restart(60)]),
     })
     .map_err(err)?;
+    // Sem isto o SCM só reinicia quem MORRE. O motor que falha ao abrir o banco
+    // se encerra em ordem, e o servidor ficava sem agendador até alguém notar.
+    svc.set_failure_actions_on_non_crash_failures(true).map_err(err)?;
     svc.start::<&OsStr>(&[]).map_err(err)
 }
 
@@ -130,7 +134,8 @@ pub fn stop() -> ControlResult<()> {
 
 // ── Lado do serviço: chamado pelo SCM ──
 
-type Body = fn(tokio::sync::oneshot::Receiver<()>);
+/// Devolve `false` se o motor falhou.
+type Body = fn(tokio::sync::oneshot::Receiver<()>) -> bool;
 static mut BODY: Option<Body> = None;
 
 define_windows_service!(ffi_service_main, service_main);
@@ -164,20 +169,20 @@ fn run_service() -> windows_service::Result<()> {
         _ => ServiceControlHandlerResult::NotImplemented,
     };
     let handle = service_control_handler::register(SERVICE_NAME, handler)?;
-    let report = |state, accept| WinStatus {
+    let report = |state, accept, exit_code| WinStatus {
         service_type: ServiceType::OWN_PROCESS,
         current_state: state,
         controls_accepted: accept,
-        exit_code: ServiceExitCode::Win32(0),
+        exit_code,
         checkpoint: 0,
         wait_hint: Duration::from_secs(10),
         process_id: None,
     };
-    handle.set_service_status(report(WinState::Running, ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN))?;
+    handle.set_service_status(report(WinState::Running, ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN, ServiceExitCode::NO_ERROR))?;
     #[allow(static_mut_refs)]
     let body = unsafe { BODY }.expect("dispatch() define o corpo antes");
-    body(stop_rx);
+    let exit_code = if body(stop_rx) { ServiceExitCode::NO_ERROR } else { ServiceExitCode::ServiceSpecific(1) };
     drop(done_tx);
-    handle.set_service_status(report(WinState::Stopped, ServiceControlAccept::empty()))?;
+    handle.set_service_status(report(WinState::Stopped, ServiceControlAccept::empty(), exit_code))?;
     Ok(())
 }

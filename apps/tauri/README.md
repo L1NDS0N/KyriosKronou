@@ -33,6 +33,7 @@ apps/tauri/
 │   ├── transfer.rs         exportar/importar tarefas, perfis de backup e histórico
 │   ├── memory/             limpeza de RAM: gatilho (puro), leitura e limpeza Win32
 │   └── paths.rs            %ProgramData%\KyriosChronos
+├── crates/kyrios-cli/      Linha de comando (`kyrios-chronos-service cli ...`) — sem Tauri
 ├── crates/kyrios-service/  Serviço Windows nativo (SCM, sem NSSM) + controle (status/install)
 ├── src-tauri/              Casca fina: estado, comandos e eventos
 ├── scripts/build-sidecar.mjs  põe o binário do serviço onde o bundle do Tauri o procura
@@ -80,6 +81,20 @@ Diferenças em relação ao Electron: não precisa de NSSM nem de `ELECTRON_RUN_
 binário é serviço nativo); o lease mora no banco e é decidido numa transação, em vez de um
 JSON lido e regravado sem trava (dois processos podiam se achar donos ao mesmo tempo);
 saída limpa solta o lease e o outro processo assume no tique seguinte, sem esperar 45 s.
+Se o motor falha (banco inacessível), o serviço termina com erro e o Windows o reinicia.
+
+**Quem acessa os dados** (`access.rs`): instalar o serviço tranca `%ProgramData%\KyriosChronos`
+para Administradores, SYSTEM e as contas liberadas; a de quem instalou entra sozinha. Com a
+herança padrão do Windows, o que o serviço criava a conta comum não gravava (nem a janela nem a
+CLI abriam o banco) e qualquer conta da máquina lia as senhas cifradas. Outra conta:
+
+```
+kyrios-chronos-service grant-access [SID]   # como administrador; sem SID, a própria conta
+```
+
+A janela que não consegue abrir os dados oferece isso pelo UAC. Liberar uma conta é deixá-la
+mudar o que o serviço executa como SYSTEM: só pessoas, nunca grupos. Sem serviço instalado a
+pasta fica como o Windows a criou.
 
 **Transações** (`db::transaction`): o processo inteiro compartilha uma conexão, e no SQLite a
 transação é da conexão — um `BEGIN` aberto engolia as escritas de outras tarefas (o flusher
@@ -182,6 +197,10 @@ mesmos cenários de teste (incluindo o incidente das 180+17 cópias sobrevivente
 - Recusas que evitam destruição: destino dentro da origem, origem dentro do destino (o espelho
   apagaria a origem), raiz de disco/compartilhamento como destino, e **espelho com origem
   vazia** (disco desmontado não pode esvaziar o destino).
+- Pasta ou arquivo da origem sem permissão de leitura não conta como apagado: o espelho não mexe
+  na cópia do destino e a execução sai parcial, com o caminho na lista de falhas.
+- Perfil FTP/SFTP importado do Electron entra com o espelho **desligado** (lá ele nunca apagou
+  nada; aqui apagaria do servidor na primeira execução), com aviso no Painel.
 - Cópia via arquivo temporário + renomear, conferindo tamanho; data da origem preservada.
 - Limpeza opcional do destino depois da cópia, com a política da tela de Retenção.
 - Agenda por cron e/ou "ao fim da tarefa" (só se ela deu certo, salvo opção contrária).
@@ -219,8 +238,8 @@ Updater do Tauri (`src-tauri/src/updater.rs`): o pacote só é aceito com assina
 válida. Feed fixo no repositório oficial
 (`releases/latest/download/latest.json`, ao lado do `latest.yml` do Electron, sem conflito).
 Guardas: build de desenvolvimento, `KYRIOS_SKIP_UPDATES=1`, build sem chave pública (o plugin
-nem é registrado — exigiria a chave e recusaria abrir o app) e trabalho em andamento neste
-processo (`scheduler::running_work`: tarefa, backup, sincronismo ou retenção).
+nem é registrado — exigiria a chave e recusaria abrir o app) e trabalho em andamento na janela **ou
+no serviço** (o instalador para o serviço no meio do backup), conferido de novo após o download.
 A janela confere 15 s depois de abrir; versão nova vira um aviso no topo; instalar pede
 confirmação, baixa com progresso e roda o NSIS em modo passivo.
 
@@ -295,7 +314,8 @@ Fase 2:
   volta a 100 %. Janela mínima de 5 min por fase reivindicada num `UPDATE` condicional na
   própria linha (GUI e serviço não disparam duas vezes na troca de lease). Compactação 7z
   (por arquivo ou num container fora da pasta, com manifesto) só com a pasta completa e com
-  trava por pasta; restaurar extrai de volta. Argumentos em lista, com `--` antes dos nomes.
+  trava por pasta; restaurar extrai ao lado do container e só então move o que falta, sem tocar
+  em arquivo que já está na pasta. Argumentos em lista, com `--` antes dos nomes.
   Dois bugs de perda de dados do Electron corrigidos e fixados contra o **7-Zip real**
   (`ciclo_real_com_7zip`, usa `KYRIOS_TEST_7Z` ou o do `PATH`): (1) a 2ª passada tirava do
   container (`d`) tudo o que não estava no disco — mas quem apagou o original foi o próprio
@@ -496,6 +516,11 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
   cada tique de 15 s), intervalo mínimo desde a última limpeza de qualquer gatilho (lido do
   histórico) e **histerese**: depois de disparar, só rearma abaixo de `limite − histerese` — uma
   limpeza que não baixa o uso não vira laço. Lógica pura em `memory/trigger.rs`, testada.
+- **Agendada: no mínimo 15 min entre limpezas.** A validação recusa cron que dispare mais perto
+  que isso em qualquer ponto do ano (varre um ano bissexto, minuto a minuto), e o agendador ainda
+  pula o disparo se a última limpeza, de qualquer gatilho, começou há menos de 15 min. Descartar a
+  standby obriga o Windows a reler do disco o que estava em cache; com cron a cada minuto, quem tem
+  `memory:write` no painel deixaria a máquina lenta.
 - Configuração em `app_meta.memory_cleanup`; histórico (gatilho, disponível antes/depois,
   duração, processos, erros) em `memory_history` (migração 11) e nas execuções ao vivo (`memory`).
 - Painel web: `/api/memory/*` com escopos `memory:view|write|run`, auditados.
@@ -503,6 +528,57 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
   limpeza das listas pediria um binário nativo extra só para isso.
 
 ⚠️ Chamadas Win32/NT compiladas (`cargo check --target x86_64-pc-windows-gnu`), não medidas num Windows real.
+
+## CLI
+
+[Issue #9](https://github.com/L1NDS0N/KyriosKronou/issues/9). Lógica no crate `kyrios-cli`
+(sem Tauri); o ponto de entrada é o binário do serviço, que já vai no instalador:
+
+```bash
+kyrios-chronos-service cli summary                      # resumo do painel
+kyrios-chronos-service cli tasks list --json            # tarefas (também backups, syncs, retention)
+kyrios-chronos-service cli history --kind backups --since 2026-12-01 --status error --csv -o falhas.csv
+kyrios-chronos-service cli logs --kind audit --follow   # JSON-lines de %ProgramData%\KyriosChronos\logs
+kyrios-chronos-service cli watch                        # execuções em andamento (watch <runId> = saída ao vivo)
+kyrios-chronos-service cli scheduler                    # dono do lease e pedidos pendentes
+kyrios-chronos-service cli tasks run "Backup diário" --follow
+kyrios-chronos-service cli syncs create --from-file perfil.json   # mesmo JSON da tela (`-` = stdin)
+kyrios-chronos-service cli backups disable Banco
+kyrios-chronos-service cli tasks delete <id> --yes
+```
+
+- Alvo por ID ou nome exato (sem diferenciar maiúsculas); nome repetido exige o ID.
+- `--json` em todo comando (erros também, na saída padrão: `{"error":{code,message,exit}}`);
+  `watch`/`logs --follow` saem em uma linha JSON por evento. `--lang pt-BR|en` (padrão:
+  `KYRIOS_LANG`/`LANG`, senão pt-BR). A ajuda (`--help`) está só em pt-BR.
+- **Executar agora não executa na CLI nem toma o lease**: grava um pedido em `run_requests`
+  (migração 12, `kyrios-core::requests`) que o dono do lease (serviço ou janela) consome no
+  tique seguinte (até 15 s), pelo mesmo `FireGuard` do cron — alvo já rodando lá vira `busy`,
+  nunca uma segunda cópia. Sem dono vivo a CLI recusa (código 4); pedido não consumido vence em
+  5 min. Pedido repetido para o mesmo alvo devolve o pendente. `--wait`/`--follow` acompanham
+  o pedido e a execução ao vivo.
+- Criar/editar/remover/ligar passam pela validação dos repositórios do núcleo. Toda mutação e
+  todo pedido vão para a auditoria com `via=cli`, `actor` (usuário do Windows, `DOMÍNIO\usuário`)
+  e resultado; nunca o corpo do JSON. Senha nunca sai (nem em `--json`); dos serviços NSSM sai só
+  `hasParameters`, não a linha de argumentos.
+- Os textos de erro do núcleo continuam em pt-BR; o `code` é o mesmo da janela.
+
+| Código | Significado |
+|---|---|
+| 0 | ok |
+| 1 | erro inesperado (banco, disco) |
+| 2 | uso inválido: argumento, JSON de entrada, validação (cron, campo obrigatório), nome ambíguo |
+| 3 | não encontrado |
+| 4 | recusado: sem agendador vivo, alvo em execução, `delete` sem `--yes`, regra do núcleo (destino dentro da origem…), NSSM ausente |
+| 5 | `run --wait`: terminou sem sucesso (erro, parcial, timeout) |
+| 6 | `run --wait`: tempo de espera esgotado (o pedido continua) |
+
+Da issue #9 **ficou de fora**: alterar serviços NSSM pela CLI (exige elevação; a janela faz
+pelo UAC), métricas do sistema (o painel web tem `/api/metrics`) e um executável próprio
+`kyrios-chronos.exe` (hoje é `kyrios-chronos-service cli`). A conta que usa a CLI precisa estar
+liberada na pasta de dados (veja "Quem acessa os dados"); sem isso todo comando sai com
+`error.dataAccess`. A troca de permissões não foi medida num Windows real: há um teste para
+rodar lá, em terminal de administrador (`cargo test -p kyrios-core tranca_a_arvore`).
 
 ## Paridade com o Electron
 
@@ -540,4 +616,5 @@ quisermos o painel multi-máquina, sincronizar só um banco/tabelas de "resumo" 
 - [x] Importar perfis e histórico de backup
 - [x] Importar perfis e histórico de retenção
 - [x] Importar perfis e histórico de sincronismo
+- [x] CLI ([issue #9](https://github.com/L1NDS0N/KyriosKronou/issues/9)): relatórios, exportação, `watch`, `logs --follow`, CRUD e "executar agora" pelo dono do lease — falta NSSM (mutação), métricas e medir no Windows
 - [x] Limpeza de RAM por tempo/consumo (pelo serviço; [issue #7](https://github.com/L1NDS0N/KyriosKronou/issues/7)) — falta medir num Windows real

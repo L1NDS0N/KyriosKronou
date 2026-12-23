@@ -10,6 +10,8 @@ use std::time::Duration;
 
 use tokio::process::Command;
 
+use crate::proctree::{decode, Tree};
+
 #[derive(Debug)]
 pub struct Output {
     /// `None` = morto pelo timeout ou por sinal.
@@ -57,14 +59,20 @@ async fn spawn_wait(program: &Path, args: &[String], timeout: Duration, env: &[(
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
+    Tree::prepare(&mut cmd);
     let child = cmd.spawn()?;
+    // No tempo limite (ou se quem espera for descartado) cai junto o que a
+    // ferramenta abriu: o `mysqldump.exe` do Chocolatey é um atalho que chama
+    // o verdadeiro.
+    let tree = Tree::attach(&child);
     match tokio::time::timeout(timeout, child.wait_with_output()).await {
         Ok(out) => {
             let out = out?;
+            tree.release();
             Ok(Output {
                 code: out.status.code(),
-                stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-                stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+                stdout: decode(&out.stdout),
+                stderr: decode(&out.stderr),
                 timed_out: false,
             })
         }

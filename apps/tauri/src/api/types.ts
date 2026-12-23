@@ -96,6 +96,8 @@ export interface ImportReport {
   syncsImported?: number;
   syncHistoryImported?: number;
   syncsDisabled?: string[];
+  syncsMirrorOff?: string[];
+  filesDamaged?: string[];
   backupsImported: number;
   backupHistoryImported: number;
   backupsNssm: string[];
@@ -404,6 +406,8 @@ export interface SyncPreview {
     totalSource: number;
     totalBytes: number;
     copyBytes: number;
+    /** Existem na origem, mas não puderam ser lidos. */
+    unreadable: string[];
   };
   retention: Verdict[];
   retentionBytes: number;
@@ -454,7 +458,7 @@ export interface CompressionOutcome {
   ok: boolean; mode: CompressionMode | null;
   /** Código i18n (`network.compression.*`) quando falhou. */
   reason: string | null; detail: string | null; file: string | null;
-  added: number; updated: number; bytesBefore: number; bytesAfter: number;
+  added: number; updated: number; kept: number; bytesBefore: number; bytesAfter: number;
 }
 export interface GithubActor { githubId: number; githubLogin: string; githubName: string; githubAvatar: string }
 export interface DeviceFlow { deviceCode: string; userCode: string; verificationUri: string; expiresIn: number; interval: number }

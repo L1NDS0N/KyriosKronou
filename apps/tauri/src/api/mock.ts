@@ -191,7 +191,7 @@ let netInstances: NetworkInstance[] = [
 let netHooks: Record<string, FolderHooks> = {
   'docs-fin': { preTaskId: '', preBlocks: false, postTaskId: '', compression: { mode: 'none', level: 5, archivePath: '', extensions: [], excludes: [], minSizeBytes: 0 } },
 };
-const okOutcome = (o: Partial<CompressionOutcome>): CompressionOutcome => ({ ok: true, mode: 'archive', reason: null, detail: null, file: null, added: 0, updated: 0, bytesBefore: 0, bytesAfter: 0, ...o });
+const okOutcome = (o: Partial<CompressionOutcome>): CompressionOutcome => ({ ok: true, mode: 'archive', reason: null, detail: null, file: null, added: 0, updated: 0, kept: 0, bytesBefore: 0, bytesAfter: 0, ...o });
 function mockSaveHooks(id: string, h: FolderHooks): FolderHooks {
   const folder = netFolders.find((f) => f.folder.id === id);
   if (!folder) throw netErr('network.folderNotFound');
@@ -369,6 +369,8 @@ function memoryValidate(c: MemoryConfig): MemoryConfig {
   if (c.hysteresisPercent < 1 || c.hysteresisPercent > 30) bad('memory.invalidHysteresis');
   if (c.sustainSecs < 0 || c.sustainSecs > 3600) bad('memory.invalidSustain');
   if (c.cooldownMinutes < 1 || c.cooldownMinutes > 1440) bad('memory.invalidCooldown');
+  // Prévia: só o campo de minutos; o núcleo varre o ano inteiro (memory::trigger).
+  if (c.trigger === 'schedule' && /^(\*|\*\/([1-9]|1[0-4]))\s/.test(c.cronExpression.trim())) bad('memory.scheduleTooFrequent');
   if (!(c.emptyWorkingSets || c.flushModified || c.purgeStandby || c.combinePages)) bad('memory.noAction');
   if (c.trigger === 'schedule' && !c.cronExpression.trim()) throw { code: 'error.invalidCron', message: '' };
   const seen = new Set<string>();
@@ -539,7 +541,7 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown> 
         const p = syncs.find((x) => x.id === id)!;
         return {
           plan: { copy: [{ rel: 'contratos/2025/acordo.pdf', reason: 'new', size: 2_097_152, mtimeMs: now }, { rel: 'planilha.xlsx', reason: 'changed', size: 524_288, mtimeMs: now }],
-            delete: p.mirror ? [{ rel: 'rascunho-antigo.docx', size: 40_960, mtimeMs: now - 9e8 }] : [], skipped: 1_830, totalSource: 1_832, totalBytes: 9_663_676_416, copyBytes: 2_621_440 },
+            delete: p.mirror ? [{ rel: 'rascunho-antigo.docx', size: 40_960, mtimeMs: now - 9e8 }] : [], skipped: 1_830, totalSource: 1_832, totalBytes: 9_663_676_416, copyBytes: 2_621_440, unreadable: ['contratos/restrito'] },
           retention: p.retention.enabled ? [{ rel: 'app-1.0.0.msi', folder: '', reason: 'count', detail: '>20', date: null, size: 104_857_600 }] : [],
           retentionBytes: p.retention.enabled ? 104_857_600 : 0,
         };

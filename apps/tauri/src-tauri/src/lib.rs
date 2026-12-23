@@ -10,6 +10,7 @@ mod memory;
 mod network;
 mod nssm;
 mod service;
+mod startup;
 mod transfer;
 mod tray;
 mod updater;
@@ -17,7 +18,7 @@ mod web;
 
 use std::sync::Arc;
 
-use kyrios_core::db::{Db, DbConfig};
+use kyrios_core::db::Db;
 use kyrios_core::lease::{Lease, Role};
 use kyrios_core::{legacy, paths};
 use kyrios_core::scheduler::Scheduler;
@@ -71,7 +72,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
-            let db = tauri::async_runtime::block_on(Db::open(&DbConfig::Local { path: paths::database_file() }))?;
+            let db = startup::open_database()?;
             let conn = db.conn().clone();
             // Primeira abertura depois de substituir o Electron: traz tarefas e
             // histórico. Falha aqui não impede o app de abrir; fica no log e o

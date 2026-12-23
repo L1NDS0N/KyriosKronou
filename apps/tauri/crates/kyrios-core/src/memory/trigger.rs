@@ -12,6 +12,34 @@ pub fn schedule_due(cfg: &MemoryConfig, minute: &DateTime<Local>) -> bool {
     cfg.enabled && cfg.trigger == TriggerMode::Schedule && CronSchedule::parse(&cfg.cron_expression).map(|c| c.matches(minute)).unwrap_or(false)
 }
 
+/// Menor distância, em minutos, entre dois disparos do cron (None: dispara uma
+/// vez ou nunca). Varre um ano bissexto inteiro em UTC, minuto a minuto, para
+/// pegar dia 29/02, viradas de hora, dia e ano; sem horário de verão no meio.
+pub fn shortest_gap_minutes(cron: &CronSchedule) -> Option<i64> {
+    use chrono::{Duration, TimeZone, Utc};
+    let start = Utc.with_ymd_and_hms(2027, 12, 31, 0, 0, 0).unwrap();
+    let end = Utc.with_ymd_and_hms(2029, 1, 2, 0, 0, 0).unwrap();
+    let (mut t, mut last, mut best): (_, Option<i64>, Option<i64>) = (start, None, None);
+    while t < end {
+        if cron.matches(&t) {
+            let m = t.timestamp() / 60;
+            if let Some(prev) = last {
+                best = Some(best.map_or(m - prev, |b: i64| b.min(m - prev)));
+            }
+            last = Some(m);
+        }
+        t += Duration::minutes(1);
+    }
+    best
+}
+
+/// Agendada só dispara se a última limpeza (de qualquer origem) começou há pelo
+/// menos o intervalo mínimo. A validação já recusa cron mais frequente; isto
+/// segura uma configuração gravada antes da regra e um "Limpar agora" recente.
+pub fn schedule_gap_ok(last_ms: Option<i64>, now_ms: i64) -> bool {
+    last_ms.is_none_or(|last| now_ms - last >= super::MIN_SCHEDULE_GAP_MINUTES * 60_000)
+}
+
 /// Estado do modo por consumo, vivo no agendador dono do lease. Recomeça
 /// armado quando o lease troca de processo: o pior caso é uma limpeza a mais,
 /// e o intervalo mínimo (lido do histórico) continua valendo.
@@ -149,6 +177,23 @@ mod tests {
         c.trigger = TriggerMode::Usage;
         c.enabled = false;
         assert!(!t.observe(&c, 20 * MIN, 99, None));
+    }
+
+    #[test]
+    fn agendada_respeita_quinze_minutos_desde_a_ultima() {
+        assert!(schedule_gap_ok(None, 0));
+        assert!(!schedule_gap_ok(Some(0), 14 * MIN + 59_000));
+        assert!(schedule_gap_ok(Some(0), 15 * MIN));
+    }
+
+    #[test]
+    fn menor_distancia_do_cron() {
+        let gap = |e: &str| shortest_gap_minutes(&CronSchedule::parse(e).unwrap());
+        assert_eq!(gap("*/30 * * * *"), Some(30));
+        assert_eq!(gap("50,55 * * * *"), Some(5));
+        assert_eq!(gap("0 23 * * *"), Some(1440));
+        // 29/02 só em ano bissexto: cai uma vez no ano varrido, sem par.
+        assert_eq!(gap("0 3 29 2 *"), None);
     }
 
     #[test]

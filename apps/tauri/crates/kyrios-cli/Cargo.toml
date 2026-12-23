@@ -1,0 +1,20 @@
+[package]
+name = "kyrios-cli"
+description = "Linha de comando do Kyrios Chronos sobre o kyrios-core. Não conhece Tauri; o ponto de entrada é `kyrios-chronos-service cli`."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kyrios-core = { path = "../kyrios-core" }
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+libsql = { version = "0.10", default-features = false, features = ["core"] }
+
+[dev-dependencies]
+tempfile = "3"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }

@@ -10,9 +10,16 @@ const SHOW = 50;
 export function SyncPreviewView({ preview: p }: { preview: SyncPreview }) {
   const { t } = useI18n();
   const { plan } = p;
-  if (plan.copy.length + plan.delete.length + p.retention.length === 0) return <Callout>{t('sync.previewNothing')}</Callout>;
+  const unreadable = plan.unreadable.length > 0 && (
+    <Callout tone="red">
+      <div>{t('sync.sourceUnreadable')}</div>
+      <ul className="list-item-meta plan-list">{plan.unreadable.slice(0, SHOW).map((rel) => <li key={rel}>{rel}</li>)}</ul>
+    </Callout>
+  );
+  if (plan.copy.length + plan.delete.length + p.retention.length === 0) return <>{unreadable}<Callout>{t('sync.previewNothing')}</Callout></>;
   return (
     <>
+      {unreadable}
       <Callout>
         <div>{t('sync.previewSummary', { copy: plan.copy.length, size: formatBytes(plan.copyBytes), skipped: plan.skipped, total: plan.totalSource })}</div>
         {plan.copy.length > 0 && (

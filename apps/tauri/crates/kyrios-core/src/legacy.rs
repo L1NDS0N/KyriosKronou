@@ -67,6 +67,12 @@ pub struct ImportReport {
     /// destino dentro da origem, cron inválido...): entram desativados.
     #[serde(default)]
     pub syncs_disabled: Vec<String>,
+    /// Espelho para FTP/SFTP: entram com ele desligado (ver `import_syncs`).
+    #[serde(default)]
+    pub syncs_mirror_off: Vec<String>,
+    /// Arquivos do Electron que não puderam ser lidos por inteiro.
+    #[serde(default)]
+    pub files_damaged: Vec<String>,
     /// Obsoleto: o vigia foi portado. Mantido para relatórios já gravados.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub syncs_watch: Vec<String>,
@@ -110,13 +116,46 @@ struct LegacyHistory {
     stderr: Option<String>,
 }
 
-fn read_array<T: for<'de> Deserialize<'de>>(path: &Path) -> Vec<T> {
-    // Arquivo ausente ou corrompido = nada a importar daquele tipo; um item
-    // ruim não derruba os outros.
-    let Ok(text) = std::fs::read_to_string(path) else { return vec![] };
-    let text = text.trim_start_matches('\u{feff}');
-    let Ok(serde_json::Value::Array(items)) = serde_json::from_str(text) else { return vec![] };
-    items.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect()
+/// Texto de um JSON do Electron. Ausente = `None`. Qualquer outro erro
+/// (arquivo aberto, permissão) sobe: o marcador não é gravado e a próxima
+/// abertura tenta de novo, em vez de dar os dados por inexistentes para sempre.
+fn read_text(path: &Path) -> Result<Option<String>> {
+    match std::fs::read(path) {
+        Ok(b) => Ok(Some(String::from_utf8_lossy(&b).trim_start_matches('\u{feff}').to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => {
+            tracing::error!(file = %path.display(), "arquivo do Electron ilegível: {e}");
+            Err(e.into())
+        }
+    }
+}
+
+/// Itens de um JSON do Electron. Um item ruim não derruba os outros, mas o
+/// arquivo entra em `damaged`: a tela avisa em vez de a tarefa sumir calada.
+fn read_array<T: for<'de> Deserialize<'de>>(path: &Path, damaged: &mut Vec<String>) -> Result<Vec<T>> {
+    let Some(text) = read_text(path)? else { return Ok(vec![]) };
+    // Vazio de verdade é o que o Electron deixa antes do primeiro cadastro.
+    if text.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    let items = match serde_json::from_str(&text) {
+        Ok(serde_json::Value::Array(items)) => items,
+        _ => vec![serde_json::Value::Null],
+    };
+    let total = items.len();
+    let out: Vec<T> = items.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect();
+    if out.len() < total {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        tracing::error!(file = %path.display(), read = out.len(), total, "arquivo do Electron danificado; importado só o que deu para ler");
+        damaged.push(name);
+    }
+    Ok(out)
+}
+
+/// Configurações gerais do Electron (`profiles/default.json`).
+pub fn electron_settings(config_dir: &Path) -> Result<serde_json::Value> {
+    let path = config_dir.join("profiles").join("default.json");
+    Ok(read_text(&path)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
 }
 
 fn parse_time(s: Option<&str>) -> DateTime<Utc> {
@@ -146,9 +185,16 @@ pub async fn report(conn: &Connection) -> Result<Option<ImportReport>> {
 pub async fn import_once(conn: &Connection, config_dir: &Path) -> Result<Option<ImportReport>> {
     // Marcador próprio: a tabela chegou depois, e bancos que já importaram o
     // resto também precisam trazer os dispositivos autorizados.
-    import_network_devices(conn, config_dir).await?;
-    import_network_instances(conn, config_dir).await?;
-    import_backup_tools(conn, config_dir).await?;
+    // Falha num deles não segura as tarefas e os backups: sem o marcador, ele
+    // tenta de novo na próxima abertura.
+    let extras = [
+        import_network_devices(conn, config_dir).await.err(),
+        import_network_instances(conn, config_dir).await.err(),
+        import_backup_tools(conn, config_dir).await.err(),
+    ];
+    for e in extras.into_iter().flatten() {
+        tracing::error!("importação das configurações do Electron: {e}");
+    }
     let tx = crate::db::transaction(conn).await?;
     {
         let mut rows = tx.query("SELECT 1 FROM app_meta WHERE key = ?1", params![MARKER]).await?;
@@ -161,7 +207,7 @@ pub async fn import_once(conn: &Connection, config_dir: &Path) -> Result<Option<
         ..Default::default()
     };
 
-    for t in read_array::<LegacyTask>(&config_dir.join("tasks.json")) {
+    for t in read_array::<LegacyTask>(&config_dir.join("tasks.json"), &mut rep.files_damaged)? {
         let (Some(name), Some(script)) = (t.name.filter(|n| !n.trim().is_empty()), t.script_path.filter(|p| !p.trim().is_empty())) else {
             continue;
         };
@@ -210,7 +256,7 @@ pub async fn import_once(conn: &Connection, config_dir: &Path) -> Result<Option<
         rep.tasks_imported += inserted as u32;
     }
 
-    let mut history = read_array::<LegacyHistory>(&config_dir.join("history.json"));
+    let mut history = read_array::<LegacyHistory>(&config_dir.join("history.json"), &mut rep.files_damaged)?;
     history.truncate(HISTORY_LIMIT); // o Electron guarda o mais recente primeiro
     for h in history {
         let e = HistoryEntry {
@@ -420,7 +466,7 @@ async fn import_retention(tx: &libsql::Transaction, config_dir: &Path, rep: &mut
     use crate::retention::policy::{compile, Policy};
     use crate::retention::repo::{RetentionProfile, RetentionRun};
 
-    for r in read_array::<LegacyRetentionProfile>(&config_dir.join("retention-profiles.json")) {
+    for r in read_array::<LegacyRetentionProfile>(&config_dir.join("retention-profiles.json"), &mut rep.files_damaged)? {
         let (Some(name), Some(folder)) = (r.name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()), r.folder_path.filter(|f| !f.trim().is_empty())) else {
             rep.pending_retention_profiles += 1;
             continue;
@@ -553,7 +599,7 @@ async fn import_syncs(tx: &libsql::Transaction, config_dir: &Path, rep: &mut Imp
     use crate::sync::{Destination, EngineKind, Mode, SyncProfile, SyncRun};
 
     let mut names = std::collections::HashMap::new();
-    for l in read_array::<LegacySync>(&config_dir.join("sync-profiles.json")) {
+    for l in read_array::<LegacySync>(&config_dir.join("sync-profiles.json"), &mut rep.files_damaged)? {
         let (Some(name), Some(source)) = (l.name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()), l.source_path.filter(|p| !p.trim().is_empty())) else {
             rep.pending_sync_profiles += 1;
             continue;
@@ -577,6 +623,14 @@ async fn import_syncs(tx: &libsql::Transaction, config_dir: &Path, rep: &mut Imp
             && check_paths(&source, &dest).is_ok()
             && (raw_cron.is_empty() || CronSchedule::parse(&raw_cron).is_ok())
             && (!retention.enabled || crate::retention::policy::compile(&retention).is_ok());
+        // O Electron listava o destino pelo disco local: para FTP/SFTP o
+        // espelho nunca apagou nada. Aqui ele funciona, e ligado apagaria na
+        // primeira execução tudo o que o servidor guardou esse tempo todo.
+        let mut mirror = l.mirror.unwrap_or(true);
+        if mirror && !engine.is_fs() {
+            rep.syncs_mirror_off.push(name.clone());
+            mirror = false;
+        }
         let mut enabled = l.enabled.unwrap_or(true);
         if !valid {
             rep.syncs_disabled.push(name.clone());
@@ -596,7 +650,7 @@ async fn import_syncs(tx: &libsql::Transaction, config_dir: &Path, rep: &mut Imp
             has_password: !password.is_empty(),
             password,
             mode: if l.mode.as_deref() == Some("full") { Mode::Full } else { Mode::Incremental },
-            mirror: l.mirror.unwrap_or(true),
+            mirror,
             excludes: l.excludes.into_iter().map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).collect(),
             retention,
             cron_expression: raw_cron,
@@ -620,7 +674,7 @@ async fn import_syncs(tx: &libsql::Transaction, config_dir: &Path, rep: &mut Imp
         names.insert(p.id.clone(), p.dest.label());
     }
 
-    for h in read_array::<LegacySyncHistory>(&config_dir.join("sync-history.json")).into_iter().take(crate::sync::repo::HISTORY_KEEP as usize) {
+    for h in read_array::<LegacySyncHistory>(&config_dir.join("sync-history.json"), &mut rep.files_damaged)?.into_iter().take(crate::sync::repo::HISTORY_KEEP as usize) {
         let profile_id = h.profile_id.unwrap_or_default();
         let status = legacy_retention_status(h.status.as_deref());
         let run = SyncRun {
@@ -659,7 +713,7 @@ async fn import_syncs(tx: &libsql::Transaction, config_dir: &Path, rep: &mut Imp
 async fn import_backups(tx: &libsql::Transaction, config_dir: &Path, rep: &mut ImportReport) -> Result<()> {
     use crate::backup::{BackupProfile, BackupRun, BackupStatus, Compression, DbResult, Engine, SqlServerFormat, ALL_DATABASES, DEFAULT_NAMING, DEFAULT_TIMEOUT_SECS as BK_TIMEOUT};
 
-    for b in read_array::<LegacyBackupProfile>(&config_dir.join("backup-profiles.json")) {
+    for b in read_array::<LegacyBackupProfile>(&config_dir.join("backup-profiles.json"), &mut rep.files_damaged)? {
         let Some(name) = b.name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) else {
             rep.pending_backup_profiles += 1;
             continue;
@@ -726,7 +780,7 @@ async fn import_backups(tx: &libsql::Transaction, config_dir: &Path, rep: &mut I
         rep.backups_imported += n as u32;
     }
 
-    for h in read_array::<LegacyBackupRun>(&config_dir.join("backup-history.json")) {
+    for h in read_array::<LegacyBackupRun>(&config_dir.join("backup-history.json"), &mut rep.files_damaged)? {
         let results: Vec<DbResult> = h
             .results
             .iter()
@@ -980,6 +1034,8 @@ mod tests {
         assert_eq!((p.retention.keep_days, p.retention.extensions.clone()), (10, Some(vec![".zip".to_string()])));
         let f = repo.get("s2").await.unwrap();
         assert_eq!((f.dest.engine, f.dest.port, f.dest.host.as_str()), (crate::sync::EngineKind::Ftp, Some(2121), "ftp.local"));
+        assert!(!f.mirror && f.enabled, "o espelho do Electron nunca apagou nada em FTP");
+        assert_eq!(rep.syncs_mirror_off, vec!["FTP"]);
         assert_eq!(crate::secrets::unprotect(&f.password).unwrap(), "Fé");
         assert!(!serde_json::to_string(&f).unwrap().contains("Fé"));
         assert!(!repo.get("s3").await.unwrap().enabled, "destino dentro da origem nunca roda");
@@ -995,6 +1051,21 @@ mod tests {
         let (a, b) = tokio::join!(import_once(db.conn(), &cfg), import_once(other.conn(), &cfg));
         assert_eq!([a.unwrap().is_some(), b.unwrap().is_some()].iter().filter(|x| **x).count(), 1);
         assert_eq!(TaskRepo(db.conn()).list().await.unwrap().len(), 3);
+    }
+
+    /// Arquivo ilegível agora não é arquivo inexistente: antes o marcador era
+    /// gravado e as tarefas nunca mais eram importadas.
+    #[tokio::test]
+    async fn arquivo_ilegivel_tenta_de_novo_e_danificado_e_avisado() {
+        let (dir, db) = setup(&[("tasks.json", TASKS), ("sync-profiles.json", "[{\"Id\":"), ("backup-history.json", "")]).await;
+        let cfg = dir.path().join("config");
+        // Uma pasta no lugar do arquivo: existe, mas não dá para ler.
+        std::fs::create_dir(cfg.join("history.json")).unwrap();
+        assert!(import_once(db.conn(), &cfg).await.is_err());
+        assert!(TaskRepo(db.conn()).list().await.unwrap().is_empty(), "nada pela metade");
+        std::fs::remove_dir(cfg.join("history.json")).unwrap();
+        let rep = import_once(db.conn(), &cfg).await.unwrap().unwrap();
+        assert_eq!((rep.tasks_imported, rep.files_damaged), (3, vec!["tasks.json".to_string(), "sync-profiles.json".into()]), "tasks.json tem um item inválido");
     }
 
     #[tokio::test]
@@ -1029,10 +1100,7 @@ pub async fn import_network_devices(conn: &Connection, config_dir: &Path) -> Res
     if tx.query("SELECT 1 FROM app_meta WHERE key = ?1", params![DEVICES_MARKER]).await?.next().await?.is_some() {
         return Ok(0);
     }
-    let settings: serde_json::Value = std::fs::read_to_string(config_dir.join("profiles").join("default.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
-        .unwrap_or_default();
+    let settings = electron_settings(config_dir)?;
     let list: Vec<LegacyDeviceAuth> = settings.get("SyncNetworkDevices").cloned().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
     let mut n = 0u32;
     for d in list {
@@ -1075,10 +1143,7 @@ pub async fn import_network_instances(conn: &Connection, config_dir: &Path) -> R
             return Ok(0);
         }
     }
-    let settings: serde_json::Value = std::fs::read_to_string(config_dir.join("profiles").join("default.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
-        .unwrap_or_default();
+    let settings = electron_settings(config_dir)?;
     let list = settings.get("SyncNetworkInstances").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
     let repo = InstanceRepo(conn);
     let mut n = 0u32;
@@ -1112,10 +1177,7 @@ pub async fn import_backup_tools(conn: &Connection, config_dir: &Path) -> Result
             return Ok(false);
         }
     }
-    let settings: serde_json::Value = std::fs::read_to_string(config_dir.join("profiles").join("default.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
-        .unwrap_or_default();
+    let settings = electron_settings(config_dir)?;
     let get = |k: &str| settings.get(k).and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
     let keep = |c: ToolConfig| tools::validate(&c).ok();
     let cfg = ToolConfig {

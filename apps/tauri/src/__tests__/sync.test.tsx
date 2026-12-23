@@ -30,7 +30,7 @@ describe('SyncPage (backend de prévia)', () => {
     const run = vi.spyOn(api.sync, 'runNow');
     const ids = (await api.sync.list()).map((p) => p.id);
     // Perfil com limpeza ligada, mas a prévia não condena nada: só copia.
-    vi.spyOn(api.sync, 'preview').mockResolvedValue({ plan: { copy: [], delete: [], skipped: 0, totalSource: 0, totalBytes: 0, copyBytes: 0 }, retention: [], retentionBytes: 0 });
+    vi.spyOn(api.sync, 'preview').mockResolvedValue({ plan: { copy: [], delete: [], skipped: 0, totalSource: 0, totalBytes: 0, copyBytes: 0, unreadable: [] }, retention: [], retentionBytes: 0 });
     fireEvent.click(screen.getAllByText('Sincronizar agora')[0]);
     await waitFor(() => expect(run).toHaveBeenCalledWith(ids[0]));
     expect(confirm).not.toHaveBeenCalled();
@@ -42,6 +42,7 @@ describe('SyncPage (backend de prévia)', () => {
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByText(/2 arquivos a copiar/)).toBeTruthy();
     expect(within(dialog).getByText('contratos/2025/acordo.pdf')).toBeTruthy();
+    expect(within(dialog).getByText('contratos/restrito')).toBeTruthy();
     expect(within(dialog).getByText(/1 arquivos seriam apagados no destino pelo espelho/)).toBeTruthy();
   });
 

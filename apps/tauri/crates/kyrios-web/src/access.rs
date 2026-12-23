@@ -143,10 +143,7 @@ pub async fn import_legacy(conn: &Connection, config_dir: &std::path::Path) -> R
     if conn.query("SELECT 1 FROM app_meta WHERE key = ?1", params![LEGACY_MARKER]).await?.next().await?.is_some() {
         return Ok(false);
     }
-    let settings: serde_json::Value = std::fs::read_to_string(config_dir.join("profiles").join("default.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
-        .unwrap_or_default();
+    let settings = kyrios_core::legacy::electron_settings(config_dir)?;
     let list = |v: Option<&serde_json::Value>| -> Vec<String> {
         match v {
             Some(serde_json::Value::Array(a)) => a.iter().filter_map(|x| x.as_str()).map(str::to_string).collect(),

@@ -45,6 +45,9 @@ pub enum Error {
     Validation(String),
     #[error("banco de dados: {0}")]
     Db(#[from] libsql::Error),
+    /// A conta não pode gravar no banco (ver `access`).
+    #[error("sem permissão para usar os dados em {0}. Um administrador libera com: kyrios-chronos-service grant-access")]
+    DataAccess(String),
     #[error("E/S: {0}")]
     Io(#[from] std::io::Error),
     #[error("JSON: {0}")]
@@ -70,6 +73,7 @@ impl Error {
             Error::Memory(_) => "error.memory",
             Error::Validation(_) => "error.validation",
             Error::Db(_) => "error.database",
+            Error::DataAccess(_) => "error.dataAccess",
             Error::Io(_) => "error.io",
             Error::Json(_) => "error.json",
         }

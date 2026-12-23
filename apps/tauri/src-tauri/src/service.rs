@@ -63,8 +63,23 @@ fn service_exe() -> Result<std::path::PathBuf, ServiceError> {
 #[tauri::command]
 pub async fn service_control(action: ServiceAction) -> Result<ServiceStatus, ServiceError> {
     let exe = service_exe()?;
-    run_elevated(&exe, action.arg()).await?;
+    // Instalar também tranca a pasta de dados: quem está nesta janela segue com
+    // acesso mesmo que o UAC tenha sido respondido por outra conta.
+    let arg = match (action, kyrios_core::access::current_user()) {
+        (ServiceAction::Install, Some(sid)) => format!("install {sid}"),
+        _ => action.arg().to_string(),
+    };
+    if !safe_arg(&arg) {
+        return Err(fail("service.controlFailed", "argumento recusado"));
+    }
+    run_elevated(&exe, &arg).await?;
     Ok(kyrios_service::status())
+}
+
+/// Libera esta conta na pasta de dados, pedindo o UAC.
+pub(crate) async fn grant_access() -> Result<(), ServiceError> {
+    let sid = kyrios_core::access::current_user().ok_or_else(|| fail("service.unsupported", "sem conta do Windows"))?;
+    elevate(&format!("grant-access {sid}")).await
 }
 
 /// Só palavras fixas e base64 entram no script do PowerShell: qualquer outro

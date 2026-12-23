@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use crate::retention::fs::Scan;
 use crate::retention::plan::FileEntry;
 
 /// Rede e FAT perdem fração de segundo; tamanho igual e diferença menor que
@@ -77,12 +78,17 @@ pub struct SyncPlan {
     pub total_source: usize,
     pub total_bytes: u64,
     pub copy_bytes: u64,
+    /// Existem na origem, mas não puderam ser lidos: nem copiados, nem
+    /// espelhados como se tivessem sumido.
+    pub unreadable: Vec<String>,
 }
 
 /// `source` e `dest` já listados. Excluídos são invisíveis dos dois lados:
 /// um arquivo ignorado na origem não pode ser punido com exclusão no destino.
-pub fn plan(source: Vec<FileEntry>, dest: Vec<FileEntry>, mode: Mode, mirror: bool, excludes: &[Regex]) -> SyncPlan {
-    let source: Vec<FileEntry> = source.into_iter().filter(|f| !is_excluded(&f.rel, excludes)).collect();
+pub fn plan(source: impl Into<Scan>, dest: Vec<FileEntry>, mode: Mode, mirror: bool, excludes: &[Regex]) -> SyncPlan {
+    let Scan { files, unreadable } = source.into();
+    let unreadable: Vec<String> = unreadable.into_iter().filter(|u| !is_excluded(u, excludes)).collect();
+    let source: Vec<FileEntry> = files.into_iter().filter(|f| !is_excluded(&f.rel, excludes)).collect();
     // No Windows `A.zip` e `a.zip` são o mesmo arquivo no destino.
     let key = |r: &str| if cfg!(windows) { r.to_lowercase() } else { r.to_string() };
     let dest_map: HashMap<String, &FileEntry> = dest.iter().map(|f| (key(&f.rel), f)).collect();
@@ -105,8 +111,19 @@ pub fn plan(source: Vec<FileEntry>, dest: Vec<FileEntry>, mode: Mode, mirror: bo
     }
     if mirror {
         let src: HashSet<String> = source.iter().map(|f| key(&f.rel)).collect();
-        out.delete = dest.into_iter().filter(|d| !src.contains(&key(&d.rel)) && !is_excluded(&d.rel, excludes)).collect();
+        // Sem permissão numa subpasta não quer dizer que ela foi apagada: o
+        // espelho destruiria no destino a única outra cópia.
+        let unknown: Vec<String> = unreadable.iter().map(|u| key(u)).collect();
+        let is_unknown = |k: &str| unknown.iter().any(|u| k == u || k.strip_prefix(u.as_str()).is_some_and(|r| r.starts_with('/')));
+        out.delete = dest
+            .into_iter()
+            .filter(|d| {
+                let k = key(&d.rel);
+                !src.contains(&k) && !is_unknown(&k) && !is_excluded(&d.rel, excludes)
+            })
+            .collect();
     }
+    out.unreadable = unreadable;
     out
 }
 
@@ -144,6 +161,15 @@ mod tests {
         assert_eq!((p.skipped, p.total_source, p.delete.len()), (2, 5, 0));
         assert_eq!(p.copy[0].reason, "new");
         assert_eq!(p.copy[1].reason, "changed");
+    }
+
+    #[test]
+    fn espelho_nao_apaga_o_que_a_origem_nao_deixou_ler() {
+        let src = Scan { files: vec![f("a.txt", 1, 0)], unreadable: vec!["fechada".into(), "preso.db".into(), "node_modules/x".into()] };
+        let dst = vec![f("a.txt", 1, 0), f("fechada/1.txt", 1, 0), f("fechada2/2.txt", 1, 0), f("preso.db", 1, 0), f("velho.txt", 1, 0)];
+        let p = plan(src, dst, Mode::Incremental, true, &compile_excludes(&["node_modules".into()]));
+        assert_eq!(p.delete.iter().map(|d| d.rel.as_str()).collect::<Vec<_>>(), vec!["fechada2/2.txt", "velho.txt"]);
+        assert_eq!(p.unreadable, vec!["fechada", "preso.db"], "o excluído não vira aviso");
     }
 
     #[test]
