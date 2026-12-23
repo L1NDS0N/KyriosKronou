@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use kyrios_core::lease::{self, Lease, Owner, Role};
 use kyrios_core::logs::{self, ExportFormat, LogEntry, LogKind};
 use kyrios_core::requests::{self, RequestStatus, RunRequest};
-use kyrios_core::runs::{self, LiveStatus, RunSummary};
+use kyrios_core::runs::{self, LiveStatus, RunKind, RunSummary};
 
 use crate::resources::{resolve, Kind};
 use crate::{audit, emit_export, exit, fmt_ms, fmt_time, CliError, CliResult, Ctx, LogKindArg, LogsArgs, Out, WatchArgs};
@@ -36,6 +36,21 @@ pub async fn scheduler_state(conn: &Connection) -> CliResult<SchedState> {
     let alive = owner.as_ref().is_some_and(|o| now - o.ts <= lease::STALE_MS && lease::is_pid_alive(o.pid));
     let pending = requests::list(conn, 200).await?.into_iter().filter(|r| r.status == RequestStatus::Pending && now - r.requested_at <= requests::TTL_MS).count();
     Ok(SchedState { owner, alive, heartbeat_age_ms: age, pending_requests: pending })
+}
+
+fn screen(k: RunKind) -> &'static str {
+    match k {
+        RunKind::Task => "tasks",
+        RunKind::Backup => "backups",
+        RunKind::Sync => "sync",
+        RunKind::Retention => "retention",
+        RunKind::Memory => "memory",
+    }
+}
+
+/// Execução de um tipo que a conta não vê fica fora das listas.
+fn sees(ctx: &Ctx, k: RunKind) -> bool {
+    ctx.can(screen(k), "view")
 }
 
 fn role_label(o: &Out<'_>, r: Role) -> String {
@@ -62,7 +77,8 @@ pub async fn scheduler(ctx: &Ctx, o: &mut Out<'_>) -> CliResult {
 }
 
 pub async fn requests(ctx: &Ctx, o: &mut Out<'_>, limit: u32) -> CliResult {
-    let list = requests::list(&ctx.conn, limit).await?;
+    ctx.need(o, "runs", "view")?;
+    let list: Vec<RunRequest> = requests::list(&ctx.conn, limit).await?.into_iter().filter(|r| sees(ctx, r.kind)).collect();
     if o.json {
         return o.value(serde_json::to_value(&list).unwrap_or(Value::Null));
     }
@@ -100,7 +116,8 @@ fn runs_table(o: &mut Out<'_>, list: &[RunSummary]) -> CliResult {
 }
 
 pub async fn runs(ctx: &Ctx, o: &mut Out<'_>) -> CliResult {
-    let list = runs::recent(&ctx.conn).await?;
+    ctx.need(o, "runs", "view")?;
+    let list: Vec<RunSummary> = runs::recent(&ctx.conn).await?.into_iter().filter(|r| sees(ctx, r.kind)).collect();
     if o.json {
         return o.value(serde_json::to_value(&list).unwrap_or(Value::Null));
     }
@@ -116,6 +133,7 @@ fn print_line(o: &mut Out<'_>, l: &runs::RunLine) -> CliResult {
 }
 
 pub async fn watch(ctx: &Ctx, o: &mut Out<'_>, a: WatchArgs) -> CliResult {
+    ctx.need(o, "runs", "view")?;
     let mut left = a.iterations;
     let mut tick = || match &mut left {
         Some(0) => false,
@@ -129,7 +147,7 @@ pub async fn watch(ctx: &Ctx, o: &mut Out<'_>, a: WatchArgs) -> CliResult {
         None => {
             // Painel no terminal, por consulta, como a barra da janela e o painel web.
             while tick() {
-                let list = runs::active(&ctx.conn).await?;
+                let list: Vec<RunSummary> = runs::active(&ctx.conn).await?.into_iter().filter(|r| sees(ctx, r.kind)).collect();
                 if o.json {
                     o.event(json!({ "at": Utc::now(), "runs": list }))?;
                 } else {
@@ -142,7 +160,7 @@ pub async fn watch(ctx: &Ctx, o: &mut Out<'_>, a: WatchArgs) -> CliResult {
                         runs_table(o, &list)?;
                     }
                 }
-                tokio::time::sleep(ctx.poll).await;
+                ctx.pause().await?;
             }
             Ok(())
         }
@@ -152,6 +170,7 @@ pub async fn watch(ctx: &Ctx, o: &mut Out<'_>, a: WatchArgs) -> CliResult {
                 let Some(d) = runs::detail(&ctx.conn, &id, seq).await? else {
                     return Err(CliError::new(exit::NOT_FOUND, "cli.runNotFound", o.t("err.runNotFound", &[&id])));
                 };
+                ctx.need(o, screen(d.summary.kind), "view")?;
                 for l in &d.lines {
                     print_line(o, l)?;
                 }
@@ -163,7 +182,7 @@ pub async fn watch(ctx: &Ctx, o: &mut Out<'_>, a: WatchArgs) -> CliResult {
                     }
                     return finished_summary(o, &d.summary);
                 }
-                tokio::time::sleep(ctx.poll).await;
+                ctx.pause().await?;
             }
             Ok(())
         }
@@ -210,6 +229,7 @@ fn print_log(o: &mut Out<'_>, e: &LogEntry) -> CliResult {
 }
 
 pub async fn logs(ctx: &Ctx, o: &mut Out<'_>, a: LogsArgs) -> CliResult {
+    ctx.need(o, "logs", "view")?;
     let kind = kind_of(a.kind);
     let today = Local::now().date_naive();
     let days = a.days.clamp(1, logs::KEEP_DAYS as u32);
@@ -218,7 +238,7 @@ pub async fn logs(ctx: &Ctx, o: &mut Out<'_>, a: LogsArgs) -> CliResult {
         if a.export.csv || (o.json && a.export.output.is_some()) {
             let fmt = if a.export.csv { ExportFormat::Csv } else { ExportFormat::Json };
             let body = logs::render(&entries, fmt)?;
-            return emit_export(o, &a.export, body + "\n");
+            return emit_export(ctx, o, &a.export, body + "\n");
         }
         if o.json {
             return o.value(serde_json::to_value(&entries).unwrap_or(Value::Null));
@@ -243,7 +263,7 @@ pub async fn logs(ctx: &Ctx, o: &mut Out<'_>, a: LogsArgs) -> CliResult {
             }
             *n -= 1;
         }
-        tokio::time::sleep(ctx.poll).await;
+        ctx.pause().await?;
         let now = Local::now().date_naive();
         if now != day {
             day = now;
@@ -283,7 +303,12 @@ fn read_complete_lines(path: &std::path::Path, offset: u64) -> (String, u64) {
 /// por fora — uma execução da CLI disputaria pasta, trava e histórico com um
 /// serviço que subisse no meio.
 pub async fn run_now(kind: Kind, ctx: &Ctx, o: &mut Out<'_>, target: &str, wait: bool, follow: bool, timeout: Duration) -> CliResult {
-    let item = resolve(&ctx.conn, kind, target, o).await?;
+    if follow {
+        // A saída da execução é leitura, não vem junto com o direito de rodar.
+        ctx.need(o, "runs", "view")?;
+        ctx.need(o, kind.screen(), "view")?;
+    }
+    let item = resolve(&ctx.conn, kind, target, o.lang).await?;
     let action = format!("cli.{}.run", kind.audit_name());
     let detail = json!({ "id": item.id, "name": item.name });
     let sched = scheduler_state(&ctx.conn).await?;
@@ -334,7 +359,7 @@ pub async fn run_now(kind: Kind, ctx: &Ctx, o: &mut Out<'_>, target: &str, wait:
         if Instant::now() >= deadline {
             return Err(CliError::new(exit::TIMEOUT, "cli.waitTimeout", o.t("err.waitTimeout", &[&req.id])).with_data(&r));
         }
-        tokio::time::sleep(ctx.poll).await;
+        ctx.pause().await?;
     };
     finish_request(o, &item.name, done)
 }

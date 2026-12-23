@@ -11,6 +11,7 @@ pub mod error;
 pub mod host;
 pub mod live;
 pub mod metrics;
+pub mod local;
 pub mod server;
 pub mod session;
 

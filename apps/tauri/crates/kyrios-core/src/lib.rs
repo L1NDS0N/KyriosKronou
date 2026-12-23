@@ -9,6 +9,7 @@ pub mod db;
 pub mod error;
 pub mod executor;
 pub mod lease;
+pub mod local_access;
 pub mod logs;
 pub mod memory;
 pub mod nssm;

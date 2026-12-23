@@ -3075,6 +3075,7 @@ dependencies = [
  "chrono",
  "clap",
  "kyrios-core",
+ "kyrios-local",
  "libsql",
  "serde",
  "serde_json",
@@ -3116,11 +3117,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "kyrios-local"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper 1.13.1",
+ "hyper-util",
+ "kyrios-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "kyrios-service"
 version = "0.1.0"
 dependencies = [
  "kyrios-cli",
  "kyrios-core",
+ "kyrios-local",
  "kyrios-web",
  "serde",
  "tokio",
@@ -3136,10 +3155,13 @@ dependencies = [
  "async-trait",
  "axum 0.8.9",
  "chrono",
+ "futures-util",
  "hex",
  "hmac 0.12.1",
  "http-body-util",
+ "kyrios-cli",
  "kyrios-core",
+ "kyrios-local",
  "libsql",
  "rand 0.8.8",
  "serde",

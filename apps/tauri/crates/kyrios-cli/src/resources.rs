@@ -14,10 +14,12 @@ use kyrios_core::backup::{BackupProfileInput, BackupProfileView};
 use kyrios_core::model::TaskInput;
 use kyrios_core::repo::{HistoryRepo, TaskRepo};
 use kyrios_core::retention::repo::{RetentionInput, RetentionRepo};
+use kyrios_core::retarget;
 use kyrios_core::runs::RunKind;
 use kyrios_core::sync::{SyncInput, SyncRepo};
 
-use crate::{audit, csv, emit_export, exit, fmt_time, parse_input, read_input, CliError, CliResult, Ctx, Export, Out};
+use crate::i18n::t;
+use crate::{audit, csv, emit_export, exit, fmt_time, parse_input, read_input, CliError, CliResult, Ctx, Export, Lang, Out};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -42,6 +44,15 @@ impl Kind {
             Kind::Backup => RunKind::Backup,
             Kind::Sync => RunKind::Sync,
             Kind::Retention => RunKind::Retention,
+        }
+    }
+    /// Tela do catálogo de escopos (`kyrios_core::perms`).
+    pub fn screen(self) -> &'static str {
+        match self {
+            Kind::Task => "tasks",
+            Kind::Backup => "backups",
+            Kind::Sync => "sync",
+            Kind::Retention => "retention",
         }
     }
     /// Nome na auditoria (`cli.task.run`...), estável.
@@ -105,7 +116,7 @@ pub async fn items(conn: &Connection, kind: Kind) -> CliResult<Vec<Item>> {
 }
 
 /// Por ID exato, senão por nome exato (sem diferenciar maiúsculas).
-pub async fn resolve(conn: &Connection, kind: Kind, target: &str, o: &Out<'_>) -> CliResult<Item> {
+pub async fn resolve(conn: &Connection, kind: Kind, target: &str, lang: Lang) -> CliResult<Item> {
     let mut all = items(conn, kind).await?;
     if let Some(i) = all.iter().position(|i| i.id == target) {
         return Ok(all.swap_remove(i));
@@ -114,8 +125,8 @@ pub async fn resolve(conn: &Connection, kind: Kind, target: &str, o: &Out<'_>) -
     let mut hits: Vec<Item> = all.into_iter().filter(|i| i.name.to_lowercase() == lower).collect();
     match hits.len() {
         1 => Ok(hits.pop().expect("um")),
-        0 => Err(CliError::new(exit::NOT_FOUND, "cli.notFound", o.t("err.notFound", &[&o.t(kind.label_key(), &[]), target]))),
-        _ => Err(CliError::new(exit::USAGE, "cli.ambiguous", o.t("err.ambiguous", &[target]))),
+        0 => Err(CliError::new(exit::NOT_FOUND, "cli.notFound", t(lang, "err.notFound", &[&t(lang, kind.label_key(), &[]), target]))),
+        _ => Err(CliError::new(exit::USAGE, "cli.ambiguous", t(lang, "err.ambiguous", &[target]))),
     }
 }
 
@@ -139,12 +150,12 @@ pub async fn list(kind: Kind, ctx: &Ctx, o: &mut Out<'_>, export: Export) -> Cli
             .iter()
             .map(|i| vec![i.id.clone(), i.name.clone(), i.enabled.to_string(), i.cron.clone(), i.last_run.map(|t| t.to_rfc3339()).unwrap_or_default(), i.last_status.clone().unwrap_or_default()])
             .collect();
-        return emit_export(o, &export, csv(&["id", "name", "enabled", "cronExpression", "lastRun", "lastStatus"], &rows));
+        return emit_export(ctx, o, &export, csv(&["id", "name", "enabled", "cronExpression", "lastRun", "lastStatus"], &rows));
     }
     if o.json {
         let v = crate::scrub(Value::Array(all.into_iter().map(|i| i.value).collect()));
         return match &export.output {
-            Some(_) => emit_export(o, &export, serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"),
+            Some(_) => emit_export(ctx, o, &export, serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"),
             None => o.value(v),
         };
     }
@@ -153,7 +164,7 @@ pub async fn list(kind: Kind, ctx: &Ctx, o: &mut Out<'_>, export: Export) -> Cli
 }
 
 pub async fn show(kind: Kind, ctx: &Ctx, o: &mut Out<'_>, target: &str) -> CliResult {
-    let item = resolve(&ctx.conn, kind, target, o).await?;
+    let item = resolve(&ctx.conn, kind, target, o.lang).await?;
     if o.json {
         return o.value(item.value);
     }
@@ -188,7 +199,7 @@ fn audited<T>(ctx: &Ctx, action: &str, detail: Value, r: kyrios_core::Result<T>)
 }
 
 async fn finish_with(kind: Kind, ctx: &Ctx, o: &mut Out<'_>, id: &str, msg_key: &str) -> CliResult {
-    let item = resolve(&ctx.conn, kind, id, o).await?;
+    let item = resolve(&ctx.conn, kind, id, o.lang).await?;
     if o.json {
         return o.value(item.value);
     }
@@ -197,17 +208,24 @@ async fn finish_with(kind: Kind, ctx: &Ctx, o: &mut Out<'_>, id: &str, msg_key: 
 }
 
 pub async fn set_enabled(kind: Kind, ctx: &Ctx, o: &mut Out<'_>, target: &str, enabled: bool) -> CliResult {
-    let item = resolve(&ctx.conn, kind, target, o).await?;
+    let item = resolve(&ctx.conn, kind, target, o.lang).await?;
     let action = format!("cli.{}.enabled", kind.audit_name());
     audited(ctx, &action, json!({ "id": item.id, "name": item.name, "enabled": enabled }), set_enabled_core(&ctx.conn, kind, &item.id, enabled).await)?;
     finish_with(kind, ctx, o, &item.id, if enabled { "done.enabled" } else { "done.disabled" }).await
 }
 
 /// Valida e grava pelo repositório do tipo; devolve (id, nome).
-async fn save(conn: &Connection, kind: Kind, id: Option<&str>, text: &str, o: &Out<'_>) -> CliResult<kyrios_core::Result<(String, String)>> {
+async fn save(ctx: &Ctx, kind: Kind, id: Option<&str>, text: &str, lang: Lang) -> CliResult<kyrios_core::Result<(String, String)>> {
+    let conn = &ctx.conn;
+    // Conta com escopos não leva a senha guardada para outro servidor
+    // (`kyrios_core::retarget`), igual ao painel web.
+    let retype = |needs: bool| match needs && !ctx.rights.is_full() {
+        true => Err(CliError::new(exit::REFUSED, "cli.passwordRequired", t(lang, "err.passwordRequired", &[]))),
+        false => Ok(()),
+    };
     Ok(match kind {
         Kind::Task => {
-            let input: TaskInput = parse_input(o.lang, text)?;
+            let input: TaskInput = parse_input(lang, text)?;
             let repo = TaskRepo(conn);
             match id {
                 Some(id) => repo.update(id, input).await,
@@ -216,25 +234,31 @@ async fn save(conn: &Connection, kind: Kind, id: Option<&str>, text: &str, o: &O
             .map(|t| (t.id, t.name))
         }
         Kind::Backup => {
-            let input: BackupProfileInput = parse_input(o.lang, text)?;
+            let input: BackupProfileInput = parse_input(lang, text)?;
             let repo = BackupRepo(conn);
             match id {
-                Some(id) => repo.update(id, input).await,
+                Some(id) => {
+                    retype(retarget::backup_needs_password(&repo.get(id).await?, &input))?;
+                    repo.update(id, input).await
+                }
                 None => repo.create(input).await,
             }
             .map(|p| (p.id, p.name))
         }
         Kind::Sync => {
-            let input: SyncInput = parse_input(o.lang, text)?;
+            let input: SyncInput = parse_input(lang, text)?;
             let repo = SyncRepo(conn);
             match id {
-                Some(id) => repo.update(id, input).await,
+                Some(id) => {
+                    retype(retarget::sync_needs_password(&repo.get(id).await?, &input))?;
+                    repo.update(id, input).await
+                }
                 None => repo.create(input).await,
             }
             .map(|p| (p.id, p.name))
         }
         Kind::Retention => {
-            let input: RetentionInput = parse_input(o.lang, text)?;
+            let input: RetentionInput = parse_input(lang, text)?;
             let repo = RetentionRepo(conn);
             match id {
                 Some(id) => repo.update(id, input).await,
@@ -251,24 +275,24 @@ fn input_name(text: &str) -> Value {
 }
 
 pub async fn create(kind: Kind, ctx: &Ctx, o: &mut Out<'_>, file: &Path) -> CliResult {
-    let text = read_input(o.lang, file)?;
+    let text = read_input(ctx, o.lang, file)?;
     let action = format!("cli.{}.create", kind.audit_name());
-    let r = save(&ctx.conn, kind, None, &text, o).await?;
+    let r = save(ctx, kind, None, &text, o.lang).await?;
     let (id, _) = audited(ctx, &action, json!({ "name": input_name(&text) }), r)?;
     finish_with(kind, ctx, o, &id, "done.created").await
 }
 
 pub async fn update(kind: Kind, ctx: &Ctx, o: &mut Out<'_>, target: &str, file: &Path) -> CliResult {
-    let item = resolve(&ctx.conn, kind, target, o).await?;
-    let text = read_input(o.lang, file)?;
+    let item = resolve(&ctx.conn, kind, target, o.lang).await?;
+    let text = read_input(ctx, o.lang, file)?;
     let action = format!("cli.{}.update", kind.audit_name());
-    let r = save(&ctx.conn, kind, Some(&item.id), &text, o).await?;
+    let r = save(ctx, kind, Some(&item.id), &text, o.lang).await?;
     audited(ctx, &action, json!({ "id": item.id, "name": input_name(&text) }), r)?;
     finish_with(kind, ctx, o, &item.id, "done.updated").await
 }
 
 pub async fn delete(kind: Kind, ctx: &Ctx, o: &mut Out<'_>, target: &str, yes: bool) -> CliResult {
-    let item = resolve(&ctx.conn, kind, target, o).await?;
+    let item = resolve(&ctx.conn, kind, target, o.lang).await?;
     if !yes {
         return Err(CliError::new(exit::REFUSED, "cli.deleteNeedsYes", o.t("err.deleteNeedsYes", &[])));
     }
@@ -291,6 +315,7 @@ pub async fn delete(kind: Kind, ctx: &Ctx, o: &mut Out<'_>, target: &str, yes: b
 /// pode levar senha do aplicativo; a saída diz só se existe.
 pub async fn services(ctx: &Ctx, o: &mut Out<'_>, name: Option<String>) -> CliResult {
     use kyrios_core::nssm::{validate_name, Nssm};
+    ctx.need(o, "services", "view")?;
     let path = ctx.nssm.clone().ok_or_else(|| CliError::new(exit::REFUSED, "services.nssmNotFound", o.t("err.nssmMissing", &[])))?;
     let nssm = Nssm { path };
     let list = match &name {

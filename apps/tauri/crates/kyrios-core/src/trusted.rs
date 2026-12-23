@@ -138,14 +138,14 @@ pub fn powershell() -> PathBuf {
 }
 
 #[cfg(not(windows))]
-fn read(_p: &Path) -> std::io::Result<Security> {
+pub(crate) fn read(_p: &Path) -> std::io::Result<Security> {
     // Fora do Windows não há processo elevado pelo UAC; nada roda por aqui
     // (o instalador e o NSSM recusam antes).
     Err(std::io::Error::other("unsupported"))
 }
 
 #[cfg(windows)]
-pub(crate) use win::sid_string;
+pub use win::sid_string;
 
 #[cfg(windows)]
 pub(crate) fn read(p: &Path) -> std::io::Result<Security> {
@@ -182,6 +182,10 @@ mod win {
         String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len))
     }
 
+    /// SID em texto (`S-1-5-...`).
+    ///
+    /// # Safety
+    /// `sid` precisa apontar para um SID válido.
     pub unsafe fn sid_string(sid: PSID) -> std::io::Result<String> {
         let mut out: *mut u16 = std::ptr::null_mut();
         if ConvertSidToStringSidW(sid, &mut out) == 0 {

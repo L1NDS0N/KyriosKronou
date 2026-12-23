@@ -1,8 +1,10 @@
 //! CLI do Kyrios Chronos (`kyrios-chronos-service cli ...`).
 //!
 //! Lógica toda aqui, sem Tauri e sem processo próprio: o binário do serviço
-//! só abre o banco e chama [`run`]. Os testes chamam [`run`] com um banco
-//! temporário e leem a saída.
+//! só decide onde rodar. Com o serviço de pé, o comando roda DENTRO dele, pelo
+//! canal local ([`remote`]): quem usa a CLI não precisa de acesso ao banco, e a
+//! auditoria leva a conta que o Windows informa. Sem serviço, abre o banco aqui.
+//! Os testes chamam [`run`] com um banco temporário e leem a saída.
 //!
 //! Regras que valem para todo comando:
 //! - a CLI **nunca executa** tarefa, backup, sincronismo ou retenção nem toma o
@@ -18,11 +20,14 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use kyrios_core::local_access::Rights;
 use libsql::Connection;
 use serde_json::{json, Value};
 
 pub mod i18n;
+mod access;
 mod live;
+pub mod remote;
 mod reports;
 mod resources;
 
@@ -39,8 +44,8 @@ pub mod exit {
     pub const USAGE: i32 = 2;
     /// Tarefa/perfil/execução inexistente.
     pub const NOT_FOUND: i32 = 3;
-    /// Recusado: sem agendador vivo, alvo já rodando, remoção sem `--yes`,
-    /// regra do núcleo (destino dentro da origem...).
+    /// Recusado: sem permissão, sem agendador vivo, alvo já rodando,
+    /// remoção sem `--yes`, regra do núcleo (destino dentro da origem...).
     pub const REFUSED: i32 = 4;
     /// `run --wait`: a execução terminou, mas sem sucesso (erro, parcial, timeout).
     pub const RUN_FAILED: i32 = 5;
@@ -103,18 +108,49 @@ pub struct Ctx {
     pub nssm: Option<PathBuf>,
     /// Intervalo de consulta de `watch`, `logs --follow` e `run --wait`.
     pub poll: Duration,
+    /// O que esta conta pode. Quem abriu o banco direto pode tudo.
+    pub rights: Rights,
+    /// Rodando dentro do serviço para outro processo.
+    pub remote: Option<remote::Caller>,
 }
 
 impl Ctx {
-    /// Usuário do processo pelas variáveis do sistema. É só o rótulo da
-    /// auditoria (como no `nssm_op` do serviço), não controle de acesso: quem
-    /// roda a CLI já tem acesso ao arquivo do banco.
+    /// Usuário do processo pelas variáveis do sistema. Só com o banco aberto
+    /// direto, e só como rótulo da auditoria: quem chegou aqui já tem o
+    /// arquivo. Pelo serviço, a conta vem do Windows.
     pub fn system_user(get: impl Fn(&str) -> Option<String>) -> String {
         let user = get("USERNAME").or_else(|| get("USER")).unwrap_or_else(|| "?".into());
         match get("USERDOMAIN").filter(|d| !d.is_empty()) {
             Some(d) if cfg!(windows) => format!("{d}\\{user}"),
             _ => user,
         }
+    }
+
+    pub(crate) fn can(&self, screen: &str, action: &str) -> bool {
+        self.rights.can(&format!("{screen}:{action}"))
+    }
+
+    /// Recusa por escopo também é rastro: alguém tentando o que não pode.
+    pub(crate) fn need(&self, o: &Out<'_>, screen: &str, action: &str) -> CliResult {
+        if self.can(screen, action) {
+            return Ok(());
+        }
+        let scope = format!("{screen}:{action}");
+        audit(self, "cli.forbidden", json!({ "scope": scope }), "denied");
+        Err(CliError::new(exit::REFUSED, "cli.forbidden", o.t("err.forbidden", &[&self.user, &scope])))
+    }
+
+    /// Espera entre consultas. Quem pediu foi embora? Para aqui: um `watch`
+    /// ou `logs --follow` sem ninguém lendo ficaria rodando no serviço.
+    pub(crate) async fn pause(&self) -> CliResult {
+        match &self.remote {
+            None => tokio::time::sleep(self.poll).await,
+            Some(c) => tokio::select! {
+                _ = tokio::time::sleep(self.poll) => {}
+                _ = c.gone() => return Err(CliError::new(exit::ERROR, "cli.disconnected", String::new())),
+            },
+        }
+        Ok(())
     }
 }
 
@@ -163,6 +199,27 @@ enum Cmd {
         #[arg(long, default_value_t = 20)]
         limit: u32,
     },
+    /// Contas do Windows que usam o serviço sem acesso à pasta de dados (administrador).
+    Access {
+        #[command(subcommand)]
+        action: access::Action,
+    },
+}
+
+impl Cmd {
+    /// Arquivos do comando, que são de quem o digitou: (entrada, saída).
+    fn files(&self) -> (Option<&std::path::Path>, Option<&std::path::Path>) {
+        match self {
+            Cmd::Tasks(r) | Cmd::Backups(r) | Cmd::Syncs(r) | Cmd::Retention(r) => match &r.action {
+                Action::Create { from_file } | Action::Update { from_file, .. } => (Some(from_file), None),
+                Action::List { export } => (None, export.output.as_deref()),
+                _ => (None, None),
+            },
+            Cmd::History(a) => (None, a.export.output.as_deref()),
+            Cmd::Logs(a) if !a.follow => (None, a.export.output.as_deref()),
+            _ => (None, None),
+        }
+    }
 }
 
 #[derive(Args, Debug)]
@@ -297,7 +354,7 @@ struct WatchArgs {
 
 /// Saída de um comando: humano ou JSON, no idioma do contexto.
 pub(crate) struct Out<'a> {
-    pub w: &'a mut dyn Write,
+    pub w: &'a mut (dyn Write + Send),
     pub json: bool,
     pub lang: Lang,
 }
@@ -365,49 +422,63 @@ pub(crate) fn audit(ctx: &Ctx, action: &str, detail: Value, result: &str) {
 
 /// Ponto de entrada: `args` sem o nome do programa nem o `cli`. Devolve o
 /// código de saída.
-pub async fn run<I, S>(args: I, ctx: &Ctx, out: &mut dyn Write, err: &mut dyn Write) -> i32
+pub async fn run<I, S>(args: I, ctx: &Ctx, out: &mut (dyn Write + Send), err: &mut (dyn Write + Send)) -> i32
 where
     I: IntoIterator<Item = S>,
     S: Into<String>,
 {
     let args: Vec<String> = args.into_iter().map(Into::into).collect();
-    let wants_json = args.iter().any(|a| a == "--json");
-    let cli = match Cli::try_parse_from(std::iter::once("kyrios-chronos-service cli".to_string()).chain(args)) {
+    let cli = match parse(&args, out, err) {
         Ok(c) => c,
+        Err(code) => return code,
+    };
+    let mut o = Out { w: out, json: cli.json, lang: cli.lang.unwrap_or(ctx.lang) };
+    match dispatch(cli.cmd, ctx, &mut o).await {
+        Ok(()) => exit::OK,
+        Err(e) => report(&mut o, err, e),
+    }
+}
+
+/// Ajuda e erro de uso saem daqui, já escritos; `Err` é o código de saída.
+fn parse(args: &[String], out: &mut (dyn Write + Send), err: &mut (dyn Write + Send)) -> Result<Cli, i32> {
+    let wants_json = args.iter().any(|a| a == "--json");
+    match Cli::try_parse_from(std::iter::once("kyrios-chronos-service cli").chain(args.iter().map(String::as_str))) {
+        Ok(c) => Ok(c),
         Err(e) => {
             use clap::error::ErrorKind;
             if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand) {
                 let _ = write!(out, "{}", e.render());
-                return if e.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand { exit::USAGE } else { exit::OK };
+                return Err(if e.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand { exit::USAGE } else { exit::OK });
             }
             if wants_json {
                 let _ = writeln!(out, "{}", json!({ "error": { "code": "cli.usage", "message": e.render().to_string() } }));
             } else {
                 let _ = write!(err, "{}", e.render());
             }
-            return exit::USAGE;
-        }
-    };
-    let lang = cli.lang.unwrap_or(ctx.lang);
-    let mut o = Out { w: out, json: cli.json, lang };
-    match dispatch(cli.cmd, ctx, &mut o).await {
-        Ok(()) => exit::OK,
-        Err(e) => {
-            if o.json {
-                let mut v = json!({ "error": { "code": e.code, "message": e.message, "exit": e.exit } });
-                if let Some(d) = e.data {
-                    v["data"] = d;
-                }
-                let _ = writeln!(o.w, "{v}");
-            } else {
-                let _ = writeln!(err, "{} ({}): {}", t(lang, "err.prefix", &[]), e.code, e.message);
-            }
-            e.exit
+            Err(exit::USAGE)
         }
     }
 }
 
+fn report(o: &mut Out<'_>, err: &mut (dyn Write + Send), e: CliError) -> i32 {
+    if o.json {
+        let mut v = json!({ "error": { "code": e.code, "message": e.message, "exit": e.exit } });
+        if let Some(d) = e.data {
+            v["data"] = d;
+        }
+        let _ = writeln!(o.w, "{v}");
+    } else {
+        let _ = writeln!(err, "{} ({}): {}", o.t("err.prefix", &[]), e.code, e.message);
+    }
+    e.exit
+}
+
 async fn dispatch(cmd: Cmd, ctx: &Ctx, o: &mut Out<'_>) -> CliResult {
+    // Conta que ninguém liberou não vê nem o estado do agendador.
+    if ctx.rights.scopes.is_empty() {
+        audit(ctx, "cli.forbidden", Value::Null, "denied");
+        return Err(CliError::new(exit::REFUSED, "cli.notAllowed", o.t("err.notAllowed", &[&ctx.user])));
+    }
     match cmd {
         Cmd::Summary => reports::summary(ctx, o).await,
         Cmd::Tasks(r) => resource(Kind::Task, r.action, ctx, o).await,
@@ -424,10 +495,18 @@ async fn dispatch(cmd: Cmd, ctx: &Ctx, o: &mut Out<'_>) -> CliResult {
         Cmd::Watch(a) => live::watch(ctx, o, a).await,
         Cmd::Scheduler => live::scheduler(ctx, o).await,
         Cmd::Requests { limit } => live::requests(ctx, o, limit).await,
+        Cmd::Access { action } => access::run(ctx, o, action).await,
     }
 }
 
 async fn resource(kind: Kind, action: Action, ctx: &Ctx, o: &mut Out<'_>) -> CliResult {
+    let scope = match &action {
+        Action::List { .. } | Action::Show { .. } => "view",
+        Action::Enable { .. } | Action::Disable { .. } | Action::Create { .. } | Action::Update { .. } => "write",
+        Action::Run { .. } => "run",
+        Action::Delete { .. } => "delete",
+    };
+    ctx.need(o, kind.screen(), scope)?;
     match action {
         Action::List { export } => resources::list(kind, ctx, o, export).await,
         Action::Show { target } => resources::show(kind, ctx, o, &target).await,
@@ -441,10 +520,15 @@ async fn resource(kind: Kind, action: Action, ctx: &Ctx, o: &mut Out<'_>) -> Cli
 }
 
 /// Texto, CSV ou JSON para a saída padrão ou para `--output`.
-pub(crate) fn emit_export(o: &mut Out<'_>, export: &Export, body: String) -> CliResult {
+pub(crate) fn emit_export(ctx: &Ctx, o: &mut Out<'_>, export: &Export, body: String) -> CliResult {
     match &export.output {
         Some(path) => {
-            std::fs::write(path, body)?;
+            match &ctx.remote {
+                // Quem grava é o processo de quem pediu: aqui seria o SYSTEM
+                // escrevendo no caminho que uma conta comum mandou.
+                Some(c) => c.save(body)?,
+                None => std::fs::write(path, body)?,
+            }
             if !o.json {
                 let msg = o.t("done.exported", &[&path.display().to_string()]);
                 o.line(&msg)?;
@@ -485,7 +569,15 @@ pub(crate) fn fmt_ms(ms: i64) -> String {
 }
 
 /// Lê o JSON de `--from-file` (`-` = entrada padrão).
-pub(crate) fn read_input(lang: Lang, path: &std::path::Path) -> CliResult<String> {
+pub(crate) fn read_input(ctx: &Ctx, lang: Lang, path: &std::path::Path) -> CliResult<String> {
+    match &ctx.remote {
+        // Mesma razão do `emit_export`: o serviço não abre caminho nenhum.
+        Some(c) => c.input(lang),
+        None => read_file(lang, path),
+    }
+}
+
+fn read_file(lang: Lang, path: &std::path::Path) -> CliResult<String> {
     let r = if path.as_os_str() == "-" {
         let mut s = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut s).map(|_| s)
@@ -499,8 +591,10 @@ pub(crate) fn parse_input<T: serde::de::DeserializeOwned>(lang: Lang, text: &str
     serde_json::from_str(text).map_err(|e| CliError::new(exit::USAGE, "cli.badJson", t(lang, "err.badJson", &[&e.to_string()])))
 }
 
-/// Abre o banco e a pasta de logs reais e roda. Usado pelo binário do serviço.
-pub fn main_with_args(args: Vec<String>) -> i32 {
+/// Usado pelo binário do serviço: pelo serviço, se ele atende; senão, com o
+/// banco e a pasta de logs reais. `on_direct` liga a auditoria em arquivo, que
+/// só faz sentido quando é este processo quem grava.
+pub fn main_with_args(args: Vec<String>, on_direct: impl FnOnce()) -> i32 {
     use kyrios_core::{db, logs, paths};
     let env = |k: &str| std::env::var(k).ok();
     let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
@@ -511,10 +605,20 @@ pub fn main_with_args(args: Vec<String>) -> i32 {
         }
     };
     rt.block_on(async move {
+        let client = kyrios_local::Client::new(kyrios_local::endpoint());
+        let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
+        if client.reachable().await {
+            return remote::run(&client, args, Lang::from_env(env), &mut out, &mut err).await;
+        }
+        on_direct();
         let db = match db::Db::open(&db::DbConfig::Local { path: paths::database_file() }).await {
             Ok(db) => db,
             Err(e) => {
-                let e = CliError::core(e);
+                // Conta que só usa a CLI pelo serviço: o que falta é ele.
+                let e = match e {
+                    kyrios_core::Error::DataAccess(_) => CliError::new(exit::ERROR, "service.offline", t(Lang::from_env(env), "err.serviceOffline", &[])),
+                    e => CliError::core(e),
+                };
                 eprintln!("{} ({}): {}", t(Lang::from_env(env), "err.prefix", &[]), e.code, e.message);
                 return e.exit;
             }
@@ -526,8 +630,9 @@ pub fn main_with_args(args: Vec<String>) -> i32 {
             lang: Lang::from_env(env),
             nssm: kyrios_core::nssm::find(),
             poll: Duration::from_secs(1),
+            rights: Rights::full(true),
+            remote: None,
         };
-        let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
         run(args, &ctx, &mut out, &mut err).await
     })
 }

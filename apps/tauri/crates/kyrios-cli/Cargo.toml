@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 kyrios-core = { path = "../kyrios-core" }
+kyrios-local = { path = "../kyrios-local" }
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true

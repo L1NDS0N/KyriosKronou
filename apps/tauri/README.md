@@ -34,6 +34,7 @@ apps/tauri/
 │   ├── memory/             limpeza de RAM: gatilho (puro), leitura e limpeza Win32
 │   └── paths.rs            %ProgramData%\KyriosChronos
 ├── crates/kyrios-cli/      Linha de comando (`kyrios-chronos-service cli ...`) — sem Tauri
+├── crates/kyrios-local/    Canal local (named pipe) entre o serviço e a CLI: transporte e conta do cliente
 ├── crates/kyrios-service/  Serviço Windows nativo (SCM, sem NSSM) + controle (status/install)
 ├── src-tauri/              Casca fina: estado, comandos e eventos
 ├── scripts/build-sidecar.mjs  põe o binário do serviço onde o bundle do Tauri o procura
@@ -95,6 +96,29 @@ kyrios-chronos-service grant-access [SID]   # como administrador; sem SID, a pr�
 A janela que não consegue abrir os dados oferece isso pelo UAC. Liberar uma conta é deixá-la
 mudar o que o serviço executa como SYSTEM: só pessoas, nunca grupos. Sem serviço instalado a
 pasta fica como o Windows a criou.
+
+**Usar o serviço sem acesso à pasta** (`kyrios-local`, `kyrios-web/src/local.rs`,
+[issue #14](https://github.com/L1NDS0N/KyriosKronou/issues/14)): com o serviço de pé, a CLI roda
+dentro dele, pelo named pipe `\\.\pipe\KyriosChronos` (HTTP, sem porta de rede). Quem é a conta
+o Windows diz ao serviço (`ImpersonateNamedPipeClient`), nunca o cliente, e o que ela pode vem de:
+
+- administrador em terminal elevado: tudo, inclusive decidir sobre as outras contas;
+- conta liberada na pasta de dados: tudo menos isso;
+- conta liberada por `cli access grant`: só os escopos dados, do mesmo catálogo do painel web;
+- qualquer outra: recusada (`cli.notAllowed`).
+
+```
+kyrios-chronos-service cli access grant DOMÍNIO\ana                          # só leitura (*:view)
+kyrios-chronos-service cli access grant DOMÍNIO\ana --scopes tasks,logs:view
+kyrios-chronos-service cli access list
+kyrios-chronos-service cli access revoke DOMÍNIO\ana
+```
+
+`*:write` equivale a ser administrador da máquina: escolhe o que o SYSTEM executa. O serviço não
+abre caminho mandado pelo cliente: `--from-file` é lido e `--output` é gravado por quem digitou.
+O cliente só fala com um pipe cujo dono é SYSTEM ou Administradores, porque com o serviço parado
+qualquer conta poderia criar um com o mesmo nome. **Falta a janela**, que ainda abre o banco e por
+isso ainda precisa da conta liberada na pasta.
 
 **Transações** (`db::transaction`): o processo inteiro compartilha uma conexão, e no SQLite a
 transação é da conexão — um `BEGIN` aberto engolia as escritas de outras tarefas (o flusher
@@ -547,6 +571,8 @@ kyrios-chronos-service cli backups disable Banco
 kyrios-chronos-service cli tasks delete <id> --yes
 ```
 
+- Com o serviço de pé, roda dentro dele, com a conta que o Windows informa (veja "Usar o serviço
+  sem acesso à pasta"); sem serviço, abre o banco direto, e a conta precisa estar liberada na pasta.
 - Alvo por ID ou nome exato (sem diferenciar maiúsculas); nome repetido exige o ID.
 - `--json` em todo comando (erros também, na saída padrão: `{"error":{code,message,exit}}`);
   `watch`/`logs --follow` saem em uma linha JSON por evento. `--lang pt-BR|en` (padrão:
@@ -569,16 +595,17 @@ kyrios-chronos-service cli tasks delete <id> --yes
 | 1 | erro inesperado (banco, disco) |
 | 2 | uso inválido: argumento, JSON de entrada, validação (cron, campo obrigatório), nome ambíguo |
 | 3 | não encontrado |
-| 4 | recusado: sem agendador vivo, alvo em execução, `delete` sem `--yes`, regra do núcleo (destino dentro da origem…), NSSM ausente |
+| 4 | recusado: sem agendador vivo, alvo em execução, `delete` sem `--yes`, regra do núcleo (destino dentro da origem…), NSSM ausente, conta sem permissão |
 | 5 | `run --wait`: terminou sem sucesso (erro, parcial, timeout) |
 | 6 | `run --wait`: tempo de espera esgotado (o pedido continua) |
 
 Da issue #9 **ficou de fora**: alterar serviços NSSM pela CLI (exige elevação; a janela faz
 pelo UAC), métricas do sistema (o painel web tem `/api/metrics`) e um executável próprio
-`kyrios-chronos.exe` (hoje é `kyrios-chronos-service cli`). A conta que usa a CLI precisa estar
-liberada na pasta de dados (veja "Quem acessa os dados"); sem isso todo comando sai com
-`error.dataAccess`. A troca de permissões não foi medida num Windows real: há um teste para
-rodar lá, em terminal de administrador (`cargo test -p kyrios-core tranca_a_arvore`).
+`kyrios-chronos.exe` (hoje é `kyrios-chronos-service cli`).
+
+⚠️ A troca de permissões e o canal local não foram medidos num Windows real (o canal passou no
+Wine, que não tem sessão 0 nem outra conta). Há testes para rodar lá, em terminal de
+administrador: `cargo test -p kyrios-core tranca_a_arvore` e `cargo test -p kyrios-local`.
 
 ## Paridade com o Electron
 

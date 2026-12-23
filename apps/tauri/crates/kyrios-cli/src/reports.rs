@@ -17,6 +17,9 @@ fn local_midnight(d: NaiveDate) -> DateTime<Utc> {
 }
 
 pub async fn summary(ctx: &Ctx, o: &mut Out<'_>) -> CliResult {
+    for screen in ["history", "backups", "sync", "retention"] {
+        ctx.need(o, screen, "view")?;
+    }
     let conn = &ctx.conn;
     let stats = repo::dashboard_stats(conn, local_midnight(Local::now().date_naive())).await?;
     let count = |v: &[crate::resources::Item]| (v.len(), v.iter().filter(|i| i.enabled).count());
@@ -90,9 +93,31 @@ fn parse_when(o: &Out<'_>, s: &str, end: bool) -> CliResult<DateTime<Utc>> {
     }
 }
 
+/// Tipos pedidos (sem `--kind`, os que a conta vê). Pedir um que ela não vê
+/// é recusado; omiti-lo calado pareceria "sem execuções".
+fn visible(ctx: &Ctx, o: &Out<'_>, kinds: &[HistKind]) -> CliResult<Vec<HistKind>> {
+    let screen = |k: HistKind| match k {
+        HistKind::Tasks => "history",
+        HistKind::Backups => "backups",
+        HistKind::Syncs => "sync",
+        HistKind::Retention => "retention",
+    };
+    if kinds.is_empty() {
+        let all: Vec<HistKind> = [HistKind::Tasks, HistKind::Backups, HistKind::Syncs, HistKind::Retention].into_iter().filter(|k| ctx.can(screen(*k), "view")).collect();
+        if all.is_empty() {
+            ctx.need(o, "history", "view")?;
+        }
+        return Ok(all);
+    }
+    for k in kinds {
+        ctx.need(o, screen(*k), "view")?;
+    }
+    Ok(kinds.to_vec())
+}
+
 async fn collect(ctx: &Ctx, kinds: &[HistKind]) -> CliResult<Vec<HistoryRow>> {
     let conn = &ctx.conn;
-    let want = |k| kinds.is_empty() || kinds.contains(&k);
+    let want = |k| kinds.contains(&k);
     let mut rows = vec![];
     if want(HistKind::Tasks) {
         for h in HistoryRepo(conn).recent(kyrios_core::scheduler::HISTORY_KEEP, None).await? {
@@ -142,18 +167,18 @@ pub(crate) fn filter(rows: Vec<HistoryRow>, since: Option<DateTime<Utc>>, until:
 pub async fn history(ctx: &Ctx, o: &mut Out<'_>, a: HistoryArgs) -> CliResult {
     let since = a.since.as_deref().map(|s| parse_when(o, s, false)).transpose()?;
     let until = a.until.as_deref().map(|s| parse_when(o, s, true)).transpose()?;
-    let rows = filter(collect(ctx, &a.kinds).await?, since, until, a.status.as_deref(), a.target.as_deref(), a.limit);
+    let rows = filter(collect(ctx, &visible(ctx, o, &a.kinds)?).await?, since, until, a.status.as_deref(), a.target.as_deref(), a.limit);
     if a.export.csv {
         let cells: Vec<Vec<String>> = rows
             .iter()
             .map(|r| vec![r.kind.into(), r.run_id.clone(), r.target_id.clone(), r.target_name.clone(), r.started_at.to_rfc3339(), r.duration_ms.to_string(), r.status.clone(), r.detail.clone()])
             .collect();
-        return emit_export(o, &a.export, csv(&["kind", "runId", "targetId", "targetName", "startedAt", "durationMs", "status", "detail"], &cells));
+        return emit_export(ctx, o, &a.export, csv(&["kind", "runId", "targetId", "targetName", "startedAt", "durationMs", "status", "detail"], &cells));
     }
     if o.json {
         let v = serde_json::to_value(&rows).map_err(|e| CliError::new(exit::ERROR, "error.json", e.to_string()))?;
         return match &a.export.output {
-            Some(_) => emit_export(o, &a.export, serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"),
+            Some(_) => emit_export(ctx, o, &a.export, serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"),
             None => o.value(v),
         };
     }
