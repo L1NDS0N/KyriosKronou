@@ -5,10 +5,13 @@
 //! bloqueio de conta por excesso de logins em alguns servidores).
 
 use std::path::{Component, Path, PathBuf};
-use std::time::{Duration, UNIX_EPOCH};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncRead, AsyncWriteExt, ReadBuf};
 
 use crate::backup::upload::{self, ftp, remote_dir, remote_join, sftp, smb, Learned, TargetKind, UploadTarget};
 use crate::retention::plan::FileEntry;
@@ -112,6 +115,40 @@ pub enum Session {
 }
 
 const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Origem do envio que marca quando foi lida pela última vez.
+struct Watched<R> {
+    inner: R,
+    seen: Arc<Mutex<Instant>>,
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for Watched<R> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        *self.seen.lock().unwrap() = Instant::now();
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+/// Limite de um envio: tempo PARADO, não tempo total. Um arquivo grande leva
+/// o que precisar; conexão morta (sem ler a origem por `stall`) desiste.
+async fn sending<T, F>(local: &Path, stall: Duration, send: impl FnOnce(Watched<tokio::fs::File>) -> F) -> Result<T, String>
+where
+    F: std::future::Future<Output = Result<T, String>>,
+{
+    let seen = Arc::new(Mutex::new(Instant::now()));
+    let src = Watched { inner: tokio::fs::File::open(local).await.map_err(e)?, seen: seen.clone() };
+    let work = send(src);
+    tokio::pin!(work);
+    loop {
+        let left = stall.saturating_sub(seen.lock().unwrap().elapsed());
+        if left.is_zero() {
+            return Err(format!("timeout after {}s", stall.as_secs()));
+        }
+        if let Ok(r) = tokio::time::timeout(left, &mut work).await {
+            return r;
+        }
+    }
+}
 
 async fn timed<T>(what: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
     tokio::time::timeout(TIMEOUT, what).await.map_err(|_| format!("timeout after {}s", TIMEOUT.as_secs()))?
@@ -242,19 +279,22 @@ impl Session {
                     }
                     let mtime = UNIX_EPOCH + Duration::from_millis(mtime_ms.max(0) as u64);
                     let _ = std::fs::File::options().write(true).open(&part).and_then(|f| f.set_modified(mtime));
-                    // `rename` no Windows falha se o destino existe.
-                    let _ = std::fs::remove_file(&target);
-                    std::fs::rename(&part, &target).map_err(e)
+                    // O `rename` da std substitui também no Windows. Apagar
+                    // antes deixaria o destino sem cópia nenhuma se a troca
+                    // falhasse (arquivo aberto, rede caindo).
+                    std::fs::rename(&part, &target).map_err(|err| {
+                        let _ = std::fs::remove_file(&part);
+                        e(err)
+                    })
                 })
                 .await
                 .map_err(e)?
             }
-            Session::Ftp { ftp, base } => timed(async {
+            Session::Ftp { ftp, base } => sending(local, TIMEOUT, |mut src| async move {
                 let full = remote_join(base, &rel);
                 let (dir, name) = full.rsplit_once('/').map(|(d, n)| (d.to_string(), n.to_string())).unwrap_or((String::new(), full.clone()));
                 ftp::enter_dir(ftp, &dir).await?;
                 let part = format!("{name}.part");
-                let mut src = tokio::fs::File::open(local).await.map_err(e)?;
                 let sent = ftp.put_file(&part, &mut src).await.map_err(e)?;
                 let size = tokio::fs::metadata(local).await.map_err(e)?.len();
                 if ftp.size(&part).await.map(|s| s as u64).unwrap_or(sent) != size {
@@ -268,13 +308,12 @@ impl Session {
                 Ok(())
             })
             .await,
-            Session::Sftp { sftp, base, .. } => {
+            Session::Sftp { sftp, base, .. } => sending(local, TIMEOUT, |mut src| async move {
                 let full = remote_join(base, &rel);
                 let dir = full.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
                 let part = format!("{full}.part");
                 sftp::ensure_dir(sftp, &dir).await?;
                 let mut dst = sftp.create(part.as_str()).await.map_err(e)?;
-                let mut src = tokio::fs::File::open(local).await.map_err(e)?;
                 tokio::io::copy(&mut src, &mut dst).await.map_err(e)?;
                 dst.shutdown().await.map_err(e)?;
                 let size = tokio::fs::metadata(local).await.map_err(e)?.len();
@@ -289,7 +328,8 @@ impl Session {
                 (attrs.mtime, attrs.atime) = (Some(secs), Some(secs));
                 let _ = sftp.set_metadata(full.as_str(), attrs).await;
                 Ok(())
-            }
+            })
+            .await,
         }
     }
 
@@ -392,6 +432,7 @@ pub async fn test(d: &Destination, password: &str) -> Result<(String, Learned), 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncReadExt;
 
     #[test]
     fn relativo_seguro() {
@@ -416,6 +457,30 @@ mod tests {
             assert_eq!(check_fs_root(r"\\srv\share\x\..").unwrap_err(), "sync.destIsRoot");
         }
         assert!(check_fs_root(&abs("/tmp/x")).is_ok());
+    }
+
+    /// O limite era 60 s para o arquivo inteiro: enviar algo grande por FTP
+    /// falhava sempre. Agora só desiste quem fica parado.
+    #[tokio::test]
+    async fn envio_longo_termina_e_envio_parado_desiste() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("a.bin");
+        std::fs::write(&file, vec![7u8; 60]).unwrap();
+        let stall = Duration::from_millis(300);
+        let sent = sending(&file, stall, |mut src| async move {
+            let (mut total, mut buf) = (0, [0u8; 10]);
+            loop {
+                let n = src.read(&mut buf).await.map_err(e)?;
+                if n == 0 {
+                    return Ok(total);
+                }
+                total += n;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        });
+        assert_eq!(sent.await, Ok(60), "600 ms de envio com limite de 300 ms parado");
+        let stuck: Result<(), String> = sending(&file, stall, |_src| std::future::pending()).await;
+        assert!(stuck.unwrap_err().starts_with("timeout"));
     }
 
     #[tokio::test]

@@ -56,6 +56,9 @@ impl Db {
         let db = match config {
             DbConfig::Local { path } => {
                 ensure_parent(path)?;
+                if crate::access::denied(path) {
+                    return Err(crate::Error::DataAccess(path.display().to_string()));
+                }
                 Builder::new_local(path).build().await?
             }
             DbConfig::Memory => {
@@ -70,9 +73,11 @@ impl Db {
             }
         };
         let conn = db.connect()?;
+        // Antes do WAL e das migrações: sem o `busy_timeout`, GUI e serviço
+        // abrindo juntos davam SQLITE_BUSY na hora em vez de esperar a vez.
+        setup(&conn).await;
         // WAL: GUI e serviço leem enquanto o outro grava.
         let _ = conn.query("PRAGMA journal_mode=WAL", ()).await?;
-        setup(&conn).await;
         migrate(&conn).await?;
         let tx = register(&db, &conn).await?;
         Ok(Self { db, conn, _tx: tx, _temp: temp })
@@ -438,19 +443,29 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     "#,
 ];
 
-/// Roda em `Db::open`, antes de a conexão ser compartilhada: a transação
-/// direta na conexão comum não disputa com ninguém aqui.
-pub(crate) async fn migrate(conn: &Connection) -> Result<()> {
+async fn user_version(conn: &Connection) -> Result<usize> {
     let mut rows = conn.query("PRAGMA user_version", ()).await?;
-    let current: i64 = match rows.next().await? {
-        Some(row) => row.get(0)?,
+    Ok(match rows.next().await? {
+        Some(row) => row.get::<i64>(0)?.max(0) as usize,
         None => 0,
-    };
-    drop(rows);
-    for (i, sql) in MIGRATIONS.iter().enumerate().skip(current as usize) {
-        let tx = conn.transaction().await?;
-        tx.execute_batch(sql).await?;
-        tx.execute_batch(&format!("PRAGMA user_version = {}", i + 1)).await?;
+    })
+}
+
+/// Roda em `Db::open`, antes de a conexão ser compartilhada: a transação
+/// direta na conexão comum não disputa com ninguém deste processo.
+///
+/// Outro PROCESSO disputa: depois de uma atualização o instalador sobe o
+/// serviço e a pessoa abre a janela. A versão é relida dentro da transação
+/// `IMMEDIATE`; lida só antes, os dois aplicavam a mesma migração e o segundo
+/// morria em "table already exists" (no serviço, sem agendador até alguém ver).
+pub(crate) async fn migrate(conn: &Connection) -> Result<()> {
+    while user_version(conn).await? < MIGRATIONS.len() {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).await?;
+        let current = user_version(&tx).await?;
+        if let Some(sql) = MIGRATIONS.get(current) {
+            tx.execute_batch(sql).await?;
+            tx.execute_batch(&format!("PRAGMA user_version = {}", current + 1)).await?;
+        }
         tx.commit().await?;
     }
     Ok(())
@@ -496,6 +511,29 @@ mod tests {
         tx.commit().await.unwrap();
         assert!(lease.await.unwrap().unwrap());
         assert_eq!(count(db.conn(), "a").await, 1);
+    }
+
+    /// Janela e serviço abrindo juntos um banco por migrar (depois de uma
+    /// atualização). Conexões independentes, como em dois processos.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn migracao_simultanea_nao_aplica_duas_vezes() {
+        for _ in 0..10 {
+            let d = tempfile::tempdir().unwrap();
+            let path = d.path().join("k.db");
+            let open = || {
+                let path = path.clone();
+                tokio::spawn(async move {
+                    let db = Builder::new_local(path).build().await.unwrap();
+                    let conn = db.connect().unwrap();
+                    setup(&conn).await;
+                    migrate(&conn).await.map(|_| ())
+                })
+            };
+            let all = [open(), open(), open(), open()];
+            for h in all {
+                h.await.unwrap().unwrap();
+            }
+        }
     }
 
     #[tokio::test]

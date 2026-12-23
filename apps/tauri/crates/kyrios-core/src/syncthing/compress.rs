@@ -21,7 +21,9 @@ use serde::{Deserialize, Serialize};
 use crate::process;
 
 pub const DEFAULT_LEVEL: u8 = 5;
-const TIMEOUT: Duration = Duration::from_secs(600);
+/// Folgado de propósito: a cada arquivo o 7-Zip reescreve o container, e um
+/// container de dezenas de GB passava dos 10 min de antes e nunca terminava.
+const TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
 /// O manifest é o que permite reverter: sem ele o container não diz de onde
 /// veio cada entrada, nem qual apagar quando a origem some.
 pub const MANIFEST_SUFFIX: &str = ".kyrios-manifest.json";
@@ -148,13 +150,24 @@ pub fn walk(root: &Path, p: &Policy) -> Vec<Entry> {
             if meta.is_dir() {
                 stack.push(full);
             } else if meta.is_file() && !own_artifact(&rel, p) && ext_ok(&rel, p) && meta.len() >= p.min_size_bytes {
-                let mtime_ms = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
-                out.push(Entry { full, rel, size: meta.len(), mtime_ms });
+                out.push(Entry { full, rel, size: meta.len(), mtime_ms: mtime_ms(&meta) });
             }
         }
     }
     out.sort_by(|a, b| a.rel.cmp(&b.rel));
     out
+}
+
+impl Entry {
+    /// O arquivo ainda é o que foi listado? Compactar demora, e apagar um
+    /// original gravado nesse meio-tempo levaria a versão nova junto.
+    fn unchanged(&self) -> bool {
+        std::fs::symlink_metadata(&self.full).is_ok_and(|m| m.is_file() && m.len() == self.size && mtime_ms(&m) == self.mtime_ms)
+    }
+}
+
+fn mtime_ms(m: &std::fs::Metadata) -> i64 {
+    m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -199,6 +212,8 @@ pub struct Outcome {
     pub file: Option<String>,
     pub added: u32,
     pub updated: u32,
+    /// Restauração: já existiam na pasta e ficaram como estavam.
+    pub kept: u32,
     pub bytes_before: u64,
     pub bytes_after: u64,
 }
@@ -260,8 +275,7 @@ impl Compressor {
             let target = PathBuf::from(format!("{}.7z", f.full.display()));
             if let Ok(m) = std::fs::metadata(&target) {
                 // Container mais novo que a origem já é o compactado.
-                let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
-                if t >= f.mtime_ms {
+                if mtime_ms(&m) >= f.mtime_ms {
                     continue;
                 }
                 r.updated += 1;
@@ -279,6 +293,13 @@ impl Compressor {
             if size == 0 {
                 let _ = std::fs::remove_file(&target);
                 return r.fail("network.compression.failed", "empty container", Some(&f.rel));
+            }
+            if !f.unchanged() {
+                // Mudou enquanto comprimia: o original fica, e o container
+                // recebe a data antiga para o próximo ciclo atualizá-lo.
+                let old = std::time::UNIX_EPOCH + Duration::from_millis((f.mtime_ms - 1).max(0) as u64);
+                let _ = std::fs::File::options().write(true).open(&target).and_then(|t| t.set_modified(old));
+                continue;
             }
             r.bytes_before += f.size;
             r.bytes_after += size;
@@ -322,7 +343,9 @@ impl Compressor {
             m.entries.insert(f.rel.clone(), ManifestEntry { mtime: f.mtime_ms, size: f.size });
             // Manifest gravado a cada arquivo: uma queda deixa no máximo um
             // arquivo para trás, que só é recolocado (inofensivo).
-            if let Err(e) = write_manifest(&archive, &m).and_then(|_| std::fs::remove_file(&f.full)) {
+            // Se o original mudou enquanto comprimia, fica: a data nova é
+            // maior que a do manifest e o próximo ciclo atualiza a entrada.
+            if let Err(e) = write_manifest(&archive, &m).and_then(|_| if f.unchanged() { std::fs::remove_file(&f.full) } else { Ok(()) }) {
                 return r.fail("network.compression.failed", e.to_string(), Some(&f.rel));
             }
         }
@@ -358,14 +381,73 @@ impl Compressor {
         if !archive.is_file() {
             return base.fail("network.compression.archiveMissing", archive.display().to_string(), None);
         }
-        if let Err(e) = std::fs::create_dir_all(folder) {
+        // Extrair direto na pasta sobrescrevia a versão mais nova que
+        // estivesse lá, e uma extração interrompida deixava arquivo pela
+        // metade — que o próximo ciclo arquivaria por cima da cópia boa.
+        // Por isso: extrai ao lado do container (fora da pasta sincronizada)
+        // e só então move, inteiro, o que ainda não existe.
+        let staging = Staging(archive.with_file_name(format!(".kyrios-restore-{}", uuid::Uuid::new_v4())));
+        if let Err(e) = std::fs::create_dir(&staging.0) {
             return base.fail("network.compression.failed", e.to_string(), None);
         }
-        if let Err(e) = self.seven(vec!["x".into(), "-y".into(), "-bd".into(), format!("-o{}", folder.display()), "--".into(), archive.display().to_string()]).await {
+        if let Err(e) = self.seven(vec!["x".into(), "-y".into(), "-bd".into(), format!("-o{}", staging.0.display()), "--".into(), archive.display().to_string()]).await {
             return base.fail("network.compression.failed", e, None);
         }
-        Outcome { ok: true, added: read_manifest(&archive).entries.len() as u32, ..base }
+        let dest = folder.to_path_buf();
+        // `staging` vai junto e é apagado no fim, com erro ou não.
+        match tokio::task::spawn_blocking(move || place(&staging.0, &dest)).await {
+            Ok(Ok((added, kept))) => Outcome { ok: true, added, kept, ..base },
+            Ok(Err((rel, e))) => base.fail("network.compression.failed", e.to_string(), Some(&rel)),
+            Err(e) => base.fail("network.compression.failed", e.to_string(), None),
+        }
     }
+}
+
+/// Pasta da extração; some no `Drop`.
+struct Staging(PathBuf);
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Leva os arquivos extraídos para a pasta sem tocar nos que já estão lá.
+/// Devolve (restaurados, mantidos).
+fn place(from: &Path, folder: &Path) -> std::result::Result<(u32, u32), (String, std::io::Error)> {
+    let (mut added, mut kept) = (0, 0);
+    let all = Policy { mode: Mode::Archive, ..Default::default() };
+    for f in walk(from, &all) {
+        let target = folder.join(&f.rel);
+        if std::fs::symlink_metadata(&target).is_ok() {
+            kept += 1;
+            continue;
+        }
+        move_file(&f, &target).map_err(|e| (f.rel.clone(), e))?;
+        added += 1;
+    }
+    Ok((added, kept))
+}
+
+/// Renomeia; em outro volume, copia para um `.part` e só então dá o nome.
+fn move_file(f: &Entry, target: &Path) -> std::io::Result<()> {
+    if let Some(d) = target.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    if std::fs::rename(&f.full, target).is_ok() {
+        return Ok(());
+    }
+    let part = PathBuf::from(format!("{}.part", target.display()));
+    let copied = std::fs::copy(&f.full, &part).and_then(|_| {
+        // A data é o que diz ao próximo ciclo que este arquivo já está no
+        // container.
+        let t = std::fs::metadata(&f.full)?.modified()?;
+        std::fs::File::options().write(true).open(&part)?.set_modified(t)?;
+        std::fs::rename(&part, target)
+    });
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    copied
 }
 
 #[cfg(test)]
@@ -487,6 +569,29 @@ mod tests {
         assert!(args.lines().next().unwrap().contains("-y -- "), "{args}");
     }
 
+    /// Alguém grava no arquivo enquanto o 7-Zip trabalha: a versão nova só
+    /// existe no original, que era apagado do mesmo jeito.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn original_alterado_durante_a_compactacao_fica() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let bin = d.path().join("7z");
+        std::fs::write(&bin, "#!/bin/sh\nfor last; do :; done\ncat \"$last\" > \"$7\"\necho versao nova >> \"$last\"\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let c = Compressor { seven_zip: Some(bin) };
+        for mode in [Mode::PerFile, Mode::Archive] {
+            let folder = d.path().join(format!("{mode:?}"));
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("a.txt"), "dados").unwrap();
+            let policy = Policy { archive_path: d.path().join("c.7z").display().to_string(), ..pol(mode) };
+            let o = c.compress(&folder, &policy).await;
+            assert!(o.ok, "{o:?}");
+            assert!(std::fs::read_to_string(folder.join("a.txt")).unwrap().contains("versao nova"), "{mode:?}");
+            assert_eq!(c.compress(&folder, &policy).await.updated, 1, "{mode:?}: o ciclo seguinte pega a versão nova");
+        }
+    }
+
     /// No Electron o filtro de extensão valia para pasta também (que não tem
     /// extensão): com extensões configuradas nenhuma subpasta era percorrida.
     #[test]
@@ -544,5 +649,19 @@ mod tests {
         assert_eq!(std::fs::read_to_string(back.join("tres.txt")).unwrap(), "três");
         assert_eq!(std::fs::read_to_string(back.join("dois.txt")).unwrap(), "dois, versão nova");
         assert!(back.join("sub/um.txt").exists() && back.join("-sdel").exists());
+
+        // Restaurar por cima não desfaz a versão mais nova que está na pasta,
+        // e não deixa resto ao lado do container.
+        std::fs::write(back.join("dois.txt"), "editado depois").unwrap();
+        std::fs::remove_file(back.join("tres.txt")).unwrap();
+        let o = c.restore(&back, &policy).await;
+        assert_eq!((o.ok, o.added, o.kept), (true, 1, 3), "{o:?}");
+        assert_eq!(std::fs::read_to_string(back.join("dois.txt")).unwrap(), "editado depois");
+        assert_eq!(std::fs::read_dir(archive.parent().unwrap()).unwrap().count(), 2, "só o container e o manifest");
+        // O que voltou tem a data do manifest: não é arquivado de novo.
+        std::fs::remove_file(back.join("dois.txt")).unwrap();
+        let o = c.compress(&back, &policy).await;
+        assert_eq!((o.ok, o.added, o.updated), (true, 0, 0), "{o:?}");
+        assert!(back.join("tres.txt").exists());
     }
 }

@@ -7,23 +7,67 @@ use serde::{Deserialize, Serialize};
 
 use super::plan::{FileEntry, Plan};
 
+/// Resultado da varredura. `unreadable` são os caminhos relativos (pasta ou
+/// arquivo) que existem mas não puderam ser lidos: quem decide exclusão a
+/// partir de uma AUSÊNCIA (espelho) precisa saber que ali não se sabe.
+#[derive(Debug, Default)]
+pub struct Scan {
+    pub files: Vec<FileEntry>,
+    pub unreadable: Vec<String>,
+}
+
+impl From<Vec<FileEntry>> for Scan {
+    fn from(files: Vec<FileEntry>) -> Self {
+        Scan { files, unreadable: vec![] }
+    }
+}
+
+/// Só os arquivos. Serve à retenção, que apaga apenas o que enxerga.
+pub fn scan(root: &Path) -> std::io::Result<Vec<FileEntry>> {
+    scan_all(root).map(|s| s.files)
+}
+
 /// Lista os arquivos da pasta, recursivo. Link simbólico e junction são
 /// pulados: no Windows o `symlink_metadata` da std trata junction como link
 /// (reparse point "name surrogate"), e seguir um apontando para fora levaria
 /// a retenção a apagar o que não é dela.
-pub fn scan(root: &Path) -> std::io::Result<Vec<FileEntry>> {
-    let mut out = Vec::new();
+pub fn scan_all(root: &Path) -> std::io::Result<Scan> {
+    let rel_of = |p: &Path| p.strip_prefix(root).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+    // Sumiu entre listar e ler: não existe mais, e isso é resposta certa.
+    let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    let mut out = Scan::default();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(_) if dir == root => return Err(std::io::Error::other(format!("{}: unreadable", root.display()))),
             // Subpasta sem permissão: segue com o resto, como o Electron.
-            if dir == root {
-                return Err(std::io::Error::other(format!("{}: unreadable", root.display())));
+            Err(e) => {
+                if !gone(&e) {
+                    out.unreadable.push(rel_of(&dir));
+                }
+                continue;
             }
-            continue;
         };
-        for e in entries.flatten() {
-            let Ok(md) = std::fs::symlink_metadata(e.path()) else { continue };
+        for e in entries {
+            let Ok(e) = e else {
+                // A listagem parou no meio (rede, disco): na raiz não sobra
+                // nada confiável; numa subpasta, ela inteira é desconhecida.
+                if dir == root {
+                    return Err(std::io::Error::other(format!("{}: unreadable", root.display())));
+                }
+                out.unreadable.push(rel_of(&dir));
+                break;
+            };
+            let md = match std::fs::symlink_metadata(e.path()) {
+                Ok(m) => m,
+                Err(err) => {
+                    if !gone(&err) {
+                        out.unreadable.push(rel_of(&e.path()));
+                    }
+                    continue;
+                }
+            };
             let ft = md.file_type();
             if ft.is_symlink() {
                 continue;
@@ -31,13 +75,13 @@ pub fn scan(root: &Path) -> std::io::Result<Vec<FileEntry>> {
             if ft.is_dir() {
                 stack.push(e.path());
             } else if ft.is_file() {
-                let rel = e.path().strip_prefix(root).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default();
                 let mtime_ms = md.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
-                out.push(FileEntry { rel, size: md.len(), mtime_ms });
+                out.files.push(FileEntry { rel: rel_of(&e.path()), size: md.len(), mtime_ms });
             }
         }
     }
-    out.sort_by(|a, b| a.rel.cmp(&b.rel));
+    out.files.sort_by(|a, b| a.rel.cmp(&b.rel));
+    out.unreadable.sort();
     Ok(out)
 }
 

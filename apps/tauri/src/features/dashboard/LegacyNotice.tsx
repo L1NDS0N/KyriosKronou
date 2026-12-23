@@ -11,7 +11,8 @@ export function LegacyNotice() {
   const { data: r } = useAsync(() => api.legacy.report());
   if (!r) return null;
   const pending = r.pendingSyncProfiles + r.pendingRetentionProfiles;
-  if (r.tasksImported + r.historyImported + r.backupsImported + (r.retentionImported ?? 0) + (r.syncsImported ?? 0) + pending === 0) return null;
+  const damaged = r.filesDamaged ?? [];
+  if (damaged.length + r.tasksImported + r.historyImported + r.backupsImported + (r.retentionImported ?? 0) + (r.syncsImported ?? 0) + pending === 0) return null;
   return (
     <Card title={t('legacy.title')} icon={History}>
       {(r.tasksImported > 0 || r.historyImported > 0) && <Callout>{t('legacy.imported', { tasks: r.tasksImported, history: r.historyImported })}</Callout>}
@@ -25,6 +26,8 @@ export function LegacyNotice() {
       {(r.retentionDisabled ?? []).length > 0 && <Callout tone="red">{t('legacy.retentionDisabled', { names: (r.retentionDisabled ?? []).join(', ') })}</Callout>}
       {(r.syncsImported ?? 0) > 0 && <Callout>{t('legacy.syncs', { n: r.syncsImported ?? 0, history: r.syncHistoryImported ?? 0 })}</Callout>}
       {(r.syncsDisabled ?? []).length > 0 && <Callout tone="red">{t('legacy.syncsDisabled', { names: (r.syncsDisabled ?? []).join(', ') })}</Callout>}
+      {(r.syncsMirrorOff ?? []).length > 0 && <Callout tone="red">{t('legacy.syncsMirrorOff', { names: (r.syncsMirrorOff ?? []).join(', ') })}</Callout>}
+      {damaged.length > 0 && <Callout tone="red">{t('legacy.filesDamaged', { names: damaged.join(', ') })}</Callout>}
       {r.backupsWithUploads.length > 0 && <Callout>{t('legacy.uploads', { names: r.backupsWithUploads.join(', ') })}</Callout>}
       {r.backupsNssm.length > 0 && <Callout>{t('legacy.backupsNssm', { names: r.backupsNssm.join(', ') })}</Callout>}
       {r.tasksNssm.length > 0 && <Callout>{t('legacy.nssm', { names: r.tasksNssm.join(', ') })}</Callout>}

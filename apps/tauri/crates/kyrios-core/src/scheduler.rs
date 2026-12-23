@@ -28,17 +28,44 @@ use crate::Result;
 /// Quantas execuções o histórico guarda.
 pub const HISTORY_KEEP: u32 = 5000;
 
-/// Tarefas que devem rodar no minuto de `now`. Expressão inválida no banco é
+/// Até quantos minutos de atraso do próprio laço são recuperados. Mais que
+/// isto é máquina suspensa ou relógio acertado, não um tique lento.
+const CATCH_UP_MINUTES: i64 = 10;
+
+/// Minutos do cron a conferir neste tique: os que passaram desde o último, não
+/// só o atual. O tique espera o banco (até 5 s por consulta ocupada) e podia
+/// pular um minuto inteiro — e o backup das 3h com ele.
+///
+/// Relógio que voltou alguns minutos (acerto de hora) não repete o que já foi
+/// conferido. A conta é por instante: a volta do horário de verão não entra aqui.
+pub fn minutes_to_check(last: Option<DateTime<Local>>, now: DateTime<Local>) -> Vec<DateTime<Local>> {
+    let Some(last) = last else { return vec![now] };
+    let gap = (now - last).num_minutes();
+    match gap {
+        0 => vec![now],
+        1..=CATCH_UP_MINUTES => (0..gap).rev().map(|i| now - chrono::Duration::minutes(i)).collect(),
+        g if (-CATCH_UP_MINUTES..0).contains(&g) => vec![],
+        g => {
+            tracing::warn!(minutes = g, "agendador ficou parado (máquina suspensa ou relógio alterado): o que venceu nesse intervalo não rodou");
+            vec![now]
+        }
+    }
+}
+
+fn fires(cron: &str, minutes: &[DateTime<Local>]) -> bool {
+    CronSchedule::parse(cron).map(|c| minutes.iter().any(|m| c.matches(m))).unwrap_or(false)
+}
+
+/// Tarefas que devem rodar em algum dos `minutes`. Expressão inválida no banco é
 /// ignorada (a validação de entrada impede, mas o banco pode ter sido editado).
-pub fn due_tasks<'a>(tasks: &'a [Task], now: &DateTime<Local>) -> Vec<&'a Task> {
+pub fn due_tasks<'a>(tasks: &'a [Task], minutes: &[DateTime<Local>]) -> Vec<&'a Task> {
     tasks
         .iter()
         .filter(|t| t.enabled)
-        .filter(|t| CronSchedule::parse(&t.cron_expression).map(|c| c.matches(now)).unwrap_or(false))
+        .filter(|t| fires(&t.cron_expression, minutes))
         .collect()
 }
 
-/// Roda uma tarefa e grava o resultado.
 /// Quantas execuções (tarefa, backup, sincronismo, retenção) estão em curso
 /// NESTE processo. A atualização recusa instalar com algo rodando: o
 /// instalador fecha o app e deixaria um backup ou cópia pela metade.
@@ -70,6 +97,7 @@ impl Drop for WorkGuard {
     }
 }
 
+/// Roda uma tarefa e grava o resultado.
 pub async fn run_and_record(conn: &Connection, task: &Task, observer: &dyn RunObserver) -> Result<HistoryEntry> {
     let _work = WorkGuard::new();
     let live = runs::start(conn, RunKind::Task, &task.id, &task.name).await;
@@ -129,28 +157,28 @@ pub async fn run_backup_and_record(conn: &Connection, profile: &BackupProfile, t
     Ok(run)
 }
 
-pub fn due_backups<'a>(profiles: &'a [BackupProfile], now: &DateTime<Local>) -> Vec<&'a BackupProfile> {
+pub fn due_backups<'a>(profiles: &'a [BackupProfile], minutes: &[DateTime<Local>]) -> Vec<&'a BackupProfile> {
     profiles
         .iter()
         .filter(|p| p.enabled)
-        .filter(|p| CronSchedule::parse(&p.cron_expression).map(|c| c.matches(now)).unwrap_or(false))
+        .filter(|p| fires(&p.cron_expression, minutes))
         .collect()
 }
 
-pub fn due_retention<'a>(profiles: &'a [RetentionProfile], now: &DateTime<Local>) -> Vec<&'a RetentionProfile> {
+pub fn due_retention<'a>(profiles: &'a [RetentionProfile], minutes: &[DateTime<Local>]) -> Vec<&'a RetentionProfile> {
     profiles
         .iter()
         .filter(|p| p.enabled)
-        .filter(|p| CronSchedule::parse(&p.cron_expression).map(|c| c.matches(now)).unwrap_or(false))
+        .filter(|p| fires(&p.cron_expression, minutes))
         .collect()
 }
 
 /// Sem cron = só por tarefa ou manual.
-pub fn due_syncs<'a>(profiles: &'a [SyncProfile], now: &DateTime<Local>) -> Vec<&'a SyncProfile> {
+pub fn due_syncs<'a>(profiles: &'a [SyncProfile], minutes: &[DateTime<Local>]) -> Vec<&'a SyncProfile> {
     profiles
         .iter()
         .filter(|p| p.enabled && !p.cron_expression.is_empty())
-        .filter(|p| CronSchedule::parse(&p.cron_expression).map(|c| c.matches(now)).unwrap_or(false))
+        .filter(|p| fires(&p.cron_expression, minutes))
         .collect()
 }
 
@@ -201,6 +229,20 @@ impl FireGuard {
     }
 }
 
+/// Vez de um alvo no [`FireGuard`]. Devolvida no `Drop`: se a execução der
+/// pânico, o alvo não fica "rodando" até o serviço reiniciar (o `finish` no
+/// fim da tarefa nunca era chamado, e o backup não disparava mais).
+struct Turn {
+    guard: Arc<Mutex<FireGuard>>,
+    key: String,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.guard.lock().unwrap_or_else(|e| e.into_inner()).finish(&self.key);
+    }
+}
+
 /// Executa o alvo de um pedido como o "executar agora" da janela e devolve
 /// (status, mensagem) para o pedido.
 async fn run_requested<H: SchedulerHooks>(conn: &Connection, req: &crate::requests::RunRequest, hooks: &H) -> Result<(String, String)> {
@@ -248,6 +290,8 @@ pub struct Scheduler<H: SchedulerHooks + 'static> {
     /// Estado do gatilho por consumo da limpeza de RAM (histerese).
     memory_usage: crate::memory::trigger::UsageTrigger,
     memory_cleaner: Arc<dyn crate::memory::sys::Cleaner>,
+    /// Último minuto conferido como dono (ver [`minutes_to_check`]).
+    last_minute: Option<DateTime<Local>>,
 }
 
 impl<H: SchedulerHooks + 'static> Scheduler<H> {
@@ -262,6 +306,7 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
             network_hooks: Default::default(),
             memory_usage: Default::default(),
             memory_cleaner: Arc::new(crate::memory::sys::SystemCleaner),
+            last_minute: None,
         }
     }
 
@@ -282,23 +327,62 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
             self.hooks.on_ownership_change(owns, owner.as_ref());
         }
         if !owns {
+            self.last_minute = None;
             if let Some(w) = &mut self.watchers {
                 w.stop_all();
             }
             return Ok(false);
         }
         let now = Local::now().with_second(0).and_then(|t| t.with_nanosecond(0)).expect("minuto válido");
-        // Antes do cron: o pedido manual não espera o que venceu neste minuto.
-        if let Err(e) = self.requests_tick().await {
-            tracing::warn!("pedidos de execução: {e}");
-        }
-        let tasks = TaskRepo(&self.conn).list().await?;
-        for task in due_tasks(&tasks, &now).into_iter().cloned() {
-            if !self.guard.lock().unwrap().try_start(&task.id, now) {
-                continue;
+        let minutes = minutes_to_check(self.last_minute, now);
+        self.last_minute = Some(self.last_minute.map_or(now, |l| if minutes.is_empty() { l } else { now }));
+        // Cada tipo por si: um perfil ilegível no banco não pode calar os
+        // outros. Com um `?` só, uma linha estragada de backup parava também a
+        // retenção e o sincronismo, a cada tique, para sempre.
+        let note = |what: &str, r: Result<()>| {
+            if let Err(e) = r {
+                tracing::error!("agendador, {what}: {e}");
             }
-            let (conn, hooks, guard) = (self.conn.clone(), self.hooks.clone(), self.guard.clone());
+        };
+        // Antes do cron: o pedido manual não espera o que venceu neste minuto.
+        note("pedidos de execução", self.requests_tick().await);
+        note("tarefas", self.tasks_tick(&minutes, now).await);
+        note("backups", self.backups_tick(&minutes, now).await);
+        note("retenção", self.retention_tick(&minutes, now).await);
+        // Limpeza de RAM: só o serviço. Na GUI de um usuário comum faltaria
+        // o privilégio das listas standby/modificada e a execução sairia
+        // pela metade; o pedido manual espera o serviço (ou vence).
+        if self.role == Role::Service {
+            note("limpeza de RAM", self.memory_tick(&now).await);
+        }
+        note("sincronismos", self.syncs_tick(&minutes, now).await);
+        note("rede", self.spawn_network_hooks().await);
+        Ok(true)
+    }
+
+    /// Vez do alvo neste minuto, ou `None` se já rodou, está rodando aqui ou
+    /// está com o outro processo (a troca de lease entre janela e serviço não
+    /// espera o que a janela começou).
+    async fn turn(&self, kind: RunKind, target_id: &str, key: String, minute: DateTime<Local>) -> Option<Turn> {
+        if !self.guard.lock().unwrap().try_start(&key, minute) {
+            return None;
+        }
+        let turn = Turn { guard: self.guard.clone(), key };
+        // Banco ocupado aqui não pode custar o backup: na dúvida, roda.
+        if runs::elsewhere(&self.conn, kind, target_id, Some(minute.timestamp_millis())).await.unwrap_or(false) {
+            tracing::info!(kind = kind.as_str(), target = %target_id, "já executado pelo outro processo; não repete");
+            return None;
+        }
+        Some(turn)
+    }
+
+    async fn tasks_tick(&self, minutes: &[DateTime<Local>], now: DateTime<Local>) -> Result<()> {
+        let tasks = TaskRepo(&self.conn).list().await?;
+        for task in due_tasks(&tasks, minutes).into_iter().cloned() {
+            let Some(turn) = self.turn(RunKind::Task, &task.id, task.id.clone(), now).await else { continue };
+            let (conn, hooks) = (self.conn.clone(), self.hooks.clone());
             tokio::spawn(async move {
+                let _turn = turn;
                 match run_and_record(&conn, &task, hooks.as_ref()).await {
                     Ok(entry) => {
                         hooks.on_finished(&entry);
@@ -306,46 +390,43 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
                     }
                     Err(e) => tracing::error!("falha ao registrar {}: {e}", task.name),
                 }
-                guard.lock().unwrap().finish(&task.id);
             });
         }
-        for profile in due_backups(&BackupRepo(&self.conn).list().await?, &now).into_iter().cloned() {
-            let key = format!("backup:{}", profile.id);
-            if !self.guard.lock().unwrap().try_start(&key, now) {
-                continue;
-            }
-            let (conn, hooks, guard) = (self.conn.clone(), self.hooks.clone(), self.guard.clone());
+        Ok(())
+    }
+
+    async fn backups_tick(&self, minutes: &[DateTime<Local>], now: DateTime<Local>) -> Result<()> {
+        for profile in due_backups(&BackupRepo(&self.conn).list().await?, minutes).into_iter().cloned() {
+            let Some(turn) = self.turn(RunKind::Backup, &profile.id, format!("backup:{}", profile.id), now).await else { continue };
+            let (conn, hooks) = (self.conn.clone(), self.hooks.clone());
             tokio::spawn(async move {
+                let _turn = turn;
                 let tools = crate::backup::tools::load(&conn).await.unwrap_or_default().paths();
                 match run_backup_and_record(&conn, &profile, &tools, hooks.as_ref()).await {
                     Ok(run) => hooks.on_backup_finished(&run),
                     Err(e) => tracing::error!("falha ao registrar backup {}: {e}", profile.name),
                 }
-                guard.lock().unwrap().finish(&key);
             });
         }
-        for profile in due_retention(&RetentionRepo(&self.conn).list().await?, &now).into_iter().cloned() {
-            let key = format!("retention:{}", profile.id);
-            if !self.guard.lock().unwrap().try_start(&key, now) {
-                continue;
-            }
-            let (conn, hooks, guard) = (self.conn.clone(), self.hooks.clone(), self.guard.clone());
+        Ok(())
+    }
+
+    async fn retention_tick(&self, minutes: &[DateTime<Local>], now: DateTime<Local>) -> Result<()> {
+        for profile in due_retention(&RetentionRepo(&self.conn).list().await?, minutes).into_iter().cloned() {
+            let Some(turn) = self.turn(RunKind::Retention, &profile.id, format!("retention:{}", profile.id), now).await else { continue };
+            let (conn, hooks) = (self.conn.clone(), self.hooks.clone());
             tokio::spawn(async move {
+                let _turn = turn;
                 match retention_repo::run_and_record(&conn, &profile).await {
                     Ok(run) => hooks.on_retention_finished(&run),
                     Err(e) => tracing::error!("falha ao registrar retenção {}: {e}", profile.name),
                 }
-                guard.lock().unwrap().finish(&key);
             });
         }
-        // Limpeza de RAM: só o serviço. Na GUI de um usuário comum faltaria
-        // o privilégio das listas standby/modificada e a execução sairia
-        // pela metade; o pedido manual espera o serviço (ou vence).
-        if self.role == Role::Service {
-            if let Err(e) = self.memory_tick(&now).await {
-                tracing::warn!("limpeza de RAM: {e}");
-            }
-        }
+        Ok(())
+    }
+
+    async fn syncs_tick(&mut self, minutes: &[DateTime<Local>], now: DateTime<Local>) -> Result<()> {
         let syncs = SyncRepo(&self.conn).list().await?;
         if self.watchers.is_none() {
             self.watchers = Some(self.spawn_watch_dispatcher());
@@ -353,22 +434,18 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
         if let Some(w) = &mut self.watchers {
             w.reconcile(&syncs, true);
         }
-        for profile in due_syncs(&syncs, &now).into_iter().cloned() {
-            let key = format!("sync:{}", profile.id);
-            if !self.guard.lock().unwrap().try_start(&key, now) {
-                continue;
-            }
-            let (conn, hooks, guard) = (self.conn.clone(), self.hooks.clone(), self.guard.clone());
+        for profile in due_syncs(&syncs, minutes).into_iter().cloned() {
+            let Some(turn) = self.turn(RunKind::Sync, &profile.id, format!("sync:{}", profile.id), now).await else { continue };
+            let (conn, hooks) = (self.conn.clone(), self.hooks.clone());
             tokio::spawn(async move {
+                let _turn = turn;
                 match crate::sync::run::run_and_record(&conn, &profile, "schedule", hooks.as_ref()).await {
                     Ok(run) => hooks.on_sync_finished(&run),
                     Err(e) => tracing::error!("falha ao registrar sincronismo {}: {e}", profile.name),
                 }
-                guard.lock().unwrap().finish(&key);
             });
         }
-        self.spawn_network_hooks().await?;
-        Ok(true)
+        Ok(())
     }
 
     /// "Executar agora" pedido pela CLI (`requests.rs`). Passa pelo mesmo
@@ -387,13 +464,16 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
                     continue;
                 }
             };
-            if !self.guard.lock().unwrap().try_start_now(&key) {
+            let started = self.guard.lock().unwrap().try_start_now(&key);
+            let turn = started.then(|| Turn { guard: self.guard.clone(), key });
+            if turn.is_none() || runs::elsewhere(&self.conn, req.kind, &req.target_id, None).await? {
                 requests::finish(&self.conn, &req.id, RequestStatus::Busy, None, "").await?;
                 continue;
             }
             tracing::info!(kind = req.kind.as_str(), target = %req.target_id, by = %req.requested_by, "execução pedida");
-            let (conn, hooks, guard) = (self.conn.clone(), self.hooks.clone(), self.guard.clone());
+            let (conn, hooks) = (self.conn.clone(), self.hooks.clone());
             tokio::spawn(async move {
+                let _turn = turn;
                 let outcome = run_requested(&conn, &req, hooks.as_ref()).await;
                 let r = match outcome {
                     Ok((status, message)) => requests::finish(&conn, &req.id, RequestStatus::Done, Some(&status), &message).await,
@@ -405,7 +485,6 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
                 if let Err(e) = r {
                     tracing::error!("não fechou o pedido {}: {e}", req.id);
                 }
-                guard.lock().unwrap().finish(&key);
             });
         }
         Ok(())
@@ -436,12 +515,13 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
             None
         };
         let Some(trigger) = fire else { return Ok(()) };
-        let (conn, guard, cleaner) = (self.conn.clone(), self.guard.clone(), self.memory_cleaner.clone());
+        let (conn, cleaner) = (self.conn.clone(), self.memory_cleaner.clone());
+        let turn = Turn { guard: self.guard.clone(), key: KEY.into() };
         tokio::spawn(async move {
+            let _turn = turn;
             if let Err(e) = memory::run_and_record(&conn, &cfg, trigger, cleaner).await {
                 tracing::error!("falha ao registrar limpeza de RAM: {e}");
             }
-            guard.lock().unwrap().finish(KEY);
         });
         Ok(())
     }
@@ -458,8 +538,10 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
         if !self.guard.lock().unwrap().try_start_now(&key) {
             return Ok(());
         }
-        let (conn, hooks, guard, bridge) = (self.conn.clone(), self.hooks.clone(), self.guard.clone(), self.network_hooks.clone());
+        let (conn, hooks, bridge) = (self.conn.clone(), self.hooks.clone(), self.network_hooks.clone());
+        let turn = Turn { guard: self.guard.clone(), key };
         tokio::spawn(async move {
+            let _turn = turn;
             if let Some((client, _)) = Daemon::new(crate::syncthing::home()).find_running().await {
                 let run = |task: Task| {
                     let (conn, hooks) = (conn.clone(), hooks.clone());
@@ -482,7 +564,6 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
                     tracing::warn!("verificação do sincronismo da rede falhou: {e}");
                 }
             }
-            guard.lock().unwrap().finish(&key);
         });
         Ok(())
     }
@@ -497,8 +578,10 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
             if !guard.lock().unwrap().try_start_now(&key) {
                 return false;
             }
-            let (conn, hooks, guard, id) = (conn.clone(), hooks.clone(), guard.clone(), id.to_string());
+            let turn = Turn { guard: guard.clone(), key };
+            let (conn, hooks, id) = (conn.clone(), hooks.clone(), id.to_string());
             tokio::spawn(async move {
+                let _turn = turn;
                 // Relê o perfil: pode ter sido desligado ou editado desde o aviso.
                 match SyncRepo(&conn).get(&id).await {
                     Ok(p) if p.enabled && p.watch_enabled => match crate::sync::run::run_and_record(&conn, &p, "watch", hooks.as_ref()).await {
@@ -507,7 +590,6 @@ impl<H: SchedulerHooks + 'static> Scheduler<H> {
                     },
                     _ => {}
                 }
-                guard.lock().unwrap().finish(&key);
             });
             true
         }));
@@ -591,7 +673,7 @@ mod tests {
     fn so_habilitadas_e_que_casam() {
         let tasks = vec![t("0 3 * * *", true), t("0 3 * * *", false), t("0 4 * * *", true), t("lixo", true)];
         let now = Local.with_ymd_and_hms(2026, 12, 10, 3, 0, 0).unwrap();
-        let due = due_tasks(&tasks, &now);
+        let due = due_tasks(&tasks, &[now]);
         assert_eq!(due.len(), 1);
         assert!(due[0].enabled);
     }
@@ -669,7 +751,7 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         let done = done.expect("pedido terminou");
-        assert_eq!((done.status, done.run_status.as_deref(), done.taken_by.as_deref()), (RequestStatus::Done, Some("success"), Some("gui")));
+        assert_eq!((done.status, done.run_status.as_deref(), done.taken_by.as_deref()), (RequestStatus::Done, Some("success"), Some(format!("gui:{}", std::process::id()).as_str())));
         assert!(dst.join("a.txt").exists());
         // Alvo já rodando no dono: o pedido vira `busy`, sem segunda cópia.
         owner.guard.lock().unwrap().try_start_now(&format!("sync:{}", p.id));
@@ -787,4 +869,88 @@ mod tests {
         assert_eq!(d.steps[0].label, "runs.step.script|/bin/echo");
     }
 
+    #[test]
+    fn tique_atrasado_recupera_o_minuto_e_relogio_que_volta_nao_repete() {
+        let at = |h, m| Local.with_ymd_and_hms(2026, 12, 10, h, m, 0).unwrap();
+        assert_eq!(minutes_to_check(None, at(3, 0)), [at(3, 0)], "ao subir, só o minuto atual");
+        assert_eq!(minutes_to_check(Some(at(3, 0)), at(3, 0)), [at(3, 0)]);
+        assert_eq!(minutes_to_check(Some(at(2, 59)), at(3, 1)), [at(3, 0), at(3, 1)], "o das 3h não se perde");
+        assert!(minutes_to_check(Some(at(3, 1)), at(3, 0)).is_empty(), "relógio voltou: já conferido");
+        assert_eq!(minutes_to_check(Some(at(2, 0)), at(8, 0)), [at(8, 0)], "máquina suspensa: não dispara tudo de uma vez");
+        let tasks = vec![t("0 3 * * *", true)];
+        assert_eq!(due_tasks(&tasks, &minutes_to_check(Some(at(2, 59)), at(3, 1))).len(), 1);
+    }
+
+    /// Uma linha estragada de um tipo parava todos os que vinham depois.
+    #[tokio::test]
+    async fn perfil_ilegivel_nao_cala_os_outros_tipos() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&DbConfig::Local { path: dir.path().join("k.db") }).await.unwrap();
+        db.conn().execute("INSERT INTO backup_profiles (id, name, cron_expression, data) VALUES ('x', 'x', '* * * * *', '{estragado')", ()).await.unwrap();
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("a.txt"), b"oi").unwrap();
+        let input: crate::sync::SyncInput = serde_json::from_value(serde_json::json!({
+            "name": "S", "sourcePath": src.display().to_string(), "dest": {"engine": "local", "path": dst.display().to_string()}, "cronExpression": "* * * * *"
+        })).unwrap();
+        SyncRepo(db.conn()).create(input).await.unwrap();
+        let mut s = Scheduler::new(db.conn().clone(), Role::Service, Arc::new(Quiet));
+        assert!(s.tick().await.unwrap());
+        for _ in 0..200 {
+            if dst.join("a.txt").exists() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("o sincronismo não rodou");
+    }
+
+    /// A janela disparou o backup das 3h e o serviço tomou o lease no mesmo
+    /// minuto (ou com o backup ainda rodando): sem isto, dois dumps ao mesmo tempo.
+    #[tokio::test]
+    async fn execucao_do_outro_processo_vivo_nao_e_repetida() {
+        let db = Db::open(&DbConfig::Memory).await.unwrap();
+        let c = db.conn();
+        let minute = Utc::now().timestamp_millis() - 5_000;
+        let mut other = crate::testutil::live_process();
+        let put = |id: &'static str, pid: u32, status: &'static str| {
+            let c = c.clone();
+            async move {
+                let now = Utc::now().timestamp_millis();
+                c.execute("DELETE FROM live_runs", ()).await.unwrap();
+                c.execute(
+                    "INSERT INTO live_runs (id, kind, target_id, name, status, started_at, ended_at, updated_at, pid) VALUES (?1, 'backup', 'b', 'B', ?2, ?3, NULLIF(?4, 0), ?3, ?5)",
+                    libsql::params![id, status, now, if status == "running" { 0 } else { now }, pid as i64],
+                )
+                .await
+                .unwrap();
+            }
+        };
+        let blocked = || runs::elsewhere(c, RunKind::Backup, "b", Some(minute));
+        put("1", other.id(), "running").await;
+        assert!(blocked().await.unwrap(), "o outro ainda está rodando");
+        assert!(!runs::elsewhere(c, RunKind::Task, "b", Some(minute)).await.unwrap(), "outro tipo não conta");
+        put("2", other.id(), "success").await;
+        assert!(blocked().await.unwrap(), "já terminou neste minuto");
+        assert!(!runs::elsewhere(c, RunKind::Backup, "b", None).await.unwrap(), "pedido manual só olha o que está rodando");
+        put("3", std::process::id(), "running").await;
+        assert!(!blocked().await.unwrap(), "o deste processo é com o FireGuard");
+        put("4", u32::MAX - 7, "running").await;
+        assert!(!blocked().await.unwrap(), "processo morto no meio: roda de novo");
+        other.kill().unwrap();
+        other.wait().unwrap();
+    }
+
+    #[tokio::test]
+    async fn panico_na_execucao_devolve_a_vez() {
+        let guard: Arc<Mutex<FireGuard>> = Default::default();
+        assert!(guard.lock().unwrap().try_start_now("k"));
+        let turn = Turn { guard: guard.clone(), key: "k".into() };
+        let r = tokio::spawn(async move {
+            let _turn = turn;
+            panic!("no meio");
+        })
+        .await;
+        assert!(r.is_err() && !guard.lock().unwrap().is_running("k"));
+    }
 }

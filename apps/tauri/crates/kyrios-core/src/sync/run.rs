@@ -10,7 +10,7 @@ use super::dest::Session;
 use super::planner::{self, compile_excludes, SyncPlan};
 use super::repo::{check_paths, SyncProfile, SyncRepo, SyncRun};
 use crate::model::{HistoryEntry, RunStatus};
-use crate::retention::fs::{scan, validate_folder, Failure};
+use crate::retention::fs::{scan_all, validate_folder, Failure, Scan};
 use crate::retention::plan::{plan_deletion, Verdict};
 use crate::retention::policy::{compile, Policy};
 use crate::retention::repo::{try_lock, unlock};
@@ -35,9 +35,9 @@ pub struct SyncPreview {
     pub retention_bytes: u64,
 }
 
-async fn scan_source(path: &str) -> Result<Vec<crate::retention::plan::FileEntry>> {
+async fn scan_source(path: &str) -> Result<Scan> {
     let root = validate_folder(path).map_err(|c| Error::Sync(c.replace("retention.folder", "sync.source")))?;
-    tokio::task::spawn_blocking(move || scan(&root)).await.map_err(|e| Error::Sync(e.to_string()))?.map_err(Error::Io)
+    tokio::task::spawn_blocking(move || scan_all(&root)).await.map_err(|e| Error::Sync(e.to_string()))?.map_err(Error::Io)
 }
 
 fn password(p: &SyncProfile) -> Result<String> {
@@ -97,6 +97,9 @@ async fn execute(p: &SyncProfile, run: &mut SyncRun, obs: &dyn SyncObserver) -> 
     let outcome = async {
         let plan = make_plan(p, &mut s).await?;
         (run.skipped, run.total_source) = (plan.skipped, plan.total_source);
+        for u in &plan.unreadable {
+            fail(run, u, "sync.sourceUnreadable".into());
+        }
         let total = plan.copy.len() + plan.delete.len();
         let root = std::path::PathBuf::from(&p.source_path);
         for (i, c) in plan.copy.iter().enumerate() {
@@ -293,6 +296,31 @@ mod tests {
         let r = run_and_record(&c, &p, "manual", &NoObserver).await.unwrap();
         assert_eq!((r.status.as_str(), r.error.as_deref()), ("error", Some("sync.mirrorEmptySource")));
         assert!(dst.path().join("precioso.txt").exists());
+    }
+
+    /// Pasta sem permissão na origem: antes contava como apagada, e o espelho
+    /// levava embora a cópia dela no destino, com status de sucesso.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn espelho_com_subpasta_ilegivel_preserva_a_copia_e_avisa() {
+        use std::os::unix::fs::PermissionsExt;
+        let db = Db::open(&DbConfig::Memory).await.unwrap();
+        let c = db.conn().clone();
+        let (src, dst) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        w(&src.path().join("a.txt"), "1");
+        w(&src.path().join("fechada/x.txt"), "1");
+        w(&dst.path().join("fechada/x.txt"), "1");
+        let closed = src.path().join("fechada");
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read_dir(&closed).is_ok() {
+            return; // root lê tudo; o planejador tem o teste puro
+        }
+        let p = SyncRepo(&c).create(input(&src.path().display().to_string(), &dst.path().display().to_string(), true)).await.unwrap();
+        let r = run_and_record(&c, &p, "manual", &NoObserver).await.unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!((r.status.as_str(), r.copied, r.deleted), ("partial", 1, 0));
+        assert_eq!((r.failed[0].rel.as_str(), r.failed[0].message.as_str()), ("fechada", "sync.sourceUnreadable"));
+        assert!(dst.path().join("fechada/x.txt").exists());
     }
 
     #[tokio::test]

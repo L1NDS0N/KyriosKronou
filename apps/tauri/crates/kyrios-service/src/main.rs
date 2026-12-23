@@ -4,7 +4,8 @@
 //! o Windows encerra a sessão dele, mas o serviço continua executando as tarefas.
 //! Assume o lease no papel `Service`, o que deixa qualquer GUI aberta passiva.
 //!
-//!   kyrios-chronos-service install     registra no SCM e inicia (admin)
+//!   kyrios-chronos-service install [SID]   registra no SCM, libera a conta na pasta de dados e inicia (admin)
+//!   kyrios-chronos-service grant-access [SID]   libera uma conta na pasta de dados (admin)
 //!   kyrios-chronos-service uninstall   para e remove (admin)
 //!   kyrios-chronos-service start|stop|status
 //!   kyrios-chronos-service console     mesmo motor em primeiro plano (Ctrl+C para)
@@ -118,6 +119,22 @@ fn nssm_op(arg: String) -> Result<(), Box<dyn std::error::Error>> {
     r.map_err(Into::into)
 }
 
+/// Tranca a pasta de dados e libera uma conta (a deste processo, sem SID).
+fn grant_access(sid: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+    use kyrios_core::access;
+    // SYSTEM (instalação por ferramenta de implantação) não é conta de pessoa:
+    // só tranca, e mantém quem já estava liberado.
+    let user = sid.or_else(|| access::current_user().filter(|s| access::is_account_sid(s)));
+    let r = access::lock_data_dir(user.as_deref())?;
+    for (path, why) in &r.failed {
+        tracing::warn!(path = %path.display(), why, "permissão não alterada");
+    }
+    let who = std::env::var("USERNAME").unwrap_or_default();
+    tracing::info!(target: "audit", actor = %who, users = ?r.users, changed = r.changed, failed = r.failed.len(), "acesso à pasta de dados definido");
+    println!("{}", r.users.join("\n"));
+    Ok(())
+}
+
 fn main() {
     let cmd = std::env::args().nth(1).unwrap_or_default();
     // A CLI escreve na saída padrão e devolve o próprio código de saída;
@@ -139,17 +156,32 @@ fn main() {
         "run" => {
             init_file_log();
             kyrios_service::dispatch(|stop| {
-                if let Err(e) = runtime().block_on(engine(async {
+                let r = runtime().block_on(engine(async {
                     let _ = stop.await;
-                })) {
+                }));
+                if let Err(e) = &r {
                     tracing::error!("motor falhou: {e}");
                 }
+                r.is_ok()
             })
             .map_err(Into::into)
         }
-        "install" => std::env::current_exe()
-            .map_err(Into::into)
-            .and_then(|exe| kyrios_service::install(&exe).map_err(Into::into)),
+        // A janela passa o SID de quem clicou: com o UAC respondido por outra
+        // conta, a deste processo é a do administrador, não a da janela.
+        "install" => {
+            init_file_log();
+            // Antes de iniciar o serviço: o que ele criar já nasce com a
+            // permissão certa. Falha aqui não impede instalar; a janela avisa
+            // se depois não conseguir abrir o banco.
+            if let Err(e) = grant_access(std::env::args().nth(2)) {
+                tracing::error!("permissões da pasta de dados: {e}");
+            }
+            std::env::current_exe().map_err(Into::into).and_then(|exe| kyrios_service::install(&exe).map_err(Into::into))
+        }
+        "grant-access" => {
+            init_file_log();
+            grant_access(std::env::args().nth(2))
+        }
         "uninstall" => kyrios_service::uninstall().map_err(Into::into),
         "start" => kyrios_service::start().map_err(Into::into),
         "stop" => kyrios_service::stop().map_err(Into::into),
@@ -185,7 +217,7 @@ fn main() {
             Ok(())
         }
         _ => {
-            eprintln!("uso: kyrios-chronos-service <install|uninstall|start|stop|status|console|cli>");
+            eprintln!("uso: kyrios-chronos-service <install|grant-access|uninstall|start|stop|status|console|cli>");
             std::process::exit(2);
         }
     };
