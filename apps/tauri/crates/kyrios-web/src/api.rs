@@ -29,7 +29,7 @@ use serde_json::{json, Value};
 
 use crate::error::{ApiError, ApiResult};
 use crate::live;
-use crate::retarget;
+use kyrios_core::retarget;
 use crate::server::{User, WebState};
 
 /// Quem executa pelo painel não tem janela para avisar: o resultado vai para
@@ -319,9 +319,9 @@ async fn backup_update(State(st): State<WebState>, user: User, Path(id): Path<St
     user.need("backups:write")?;
     let repo = BackupRepo(st.conn());
     let stored = repo.get(&id).await?;
-    if let Err(e) = retarget::check_backup_update(&stored, &input) {
+    if retarget::backup_needs_password(&stored, &input) {
         user.audit("web.backup.update", json!({ "id": id, "error": "web.passwordRequired" }), "denied");
-        return Err(e);
+        return Err(ApiError::password_required());
     }
     audited(&user, "web.backup.update", json!({ "id": id, "name": input.name.clone() }), repo.update(&id, input).await.map(BackupProfileView::from))
 }
@@ -382,7 +382,7 @@ async fn connection(st: &WebState, c: ConnectionInput) -> ApiResult<backup::Conn
         (None, Some(id)) => {
             let stored = BackupRepo(st.conn()).get(&id).await?;
             if !stored.password.is_empty() && !retarget::same_db_server(&stored, c.engine, &c.host, c.port, &c.user) {
-                return Err(retarget::password_required());
+                return Err(ApiError::password_required());
             }
             kyrios_core::secrets::unprotect(&stored.password)?
         }
@@ -441,7 +441,7 @@ async fn backup_test_target(State(st): State<WebState>, user: User, Json(b): Jso
         (Some(p), _) => p.clone(),
         (None, Some(t)) => {
             if !t.password.is_empty() && !retarget::same_target(t, &target) {
-                return Err(retarget::password_required());
+                return Err(ApiError::password_required());
             }
             kyrios_core::secrets::unprotect(&t.password)?
         }
@@ -583,9 +583,9 @@ async fn sync_update(State(st): State<WebState>, user: User, Path(id): Path<Stri
     user.need("sync:write")?;
     let repo = SyncRepo(st.conn());
     let stored = repo.get(&id).await?;
-    if input.password.is_none() && !stored.password.is_empty() && !retarget::same_dest(&stored.dest, &input.dest) {
+    if retarget::sync_needs_password(&stored, &input) {
         user.audit("web.sync.update", json!({ "id": id, "error": "web.passwordRequired" }), "denied");
-        return Err(retarget::password_required());
+        return Err(ApiError::password_required());
     }
     audited(&user, "web.sync.update", json!({ "id": id, "name": input.name.clone() }), repo.update(&id, input).await)
 }
@@ -632,7 +632,7 @@ async fn sync_test_destination(State(st): State<WebState>, user: User, Json(b): 
         (None, Some(id)) => {
             let stored = SyncRepo(st.conn()).get(&id).await?;
             if !stored.password.is_empty() && !retarget::same_dest(&stored.dest, &b.dest) {
-                return Err(retarget::password_required());
+                return Err(ApiError::password_required());
             }
             kyrios_core::secrets::unprotect(&stored.password)?
         }
