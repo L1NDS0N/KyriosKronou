@@ -90,10 +90,6 @@ function Shot($name) {
   $bmp = [Drawing.Bitmap]::new($b.Width, $b.Height)
   [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
   $bmp.Save("$Shots\$name.png")
-  # TEMP: tela no log
-  $small = [Drawing.Bitmap]::new($bmp, 720, [int](720 * $b.Height / $b.Width)); $ms = [IO.MemoryStream]::new()
-  $small.Save($ms, [Drawing.Imaging.ImageFormat]::Jpeg)
-  Write-Host "TELA $name $([Convert]::ToBase64String($ms.ToArray()))"
 }
 function Ui { $o = & node $Cdp @args 2>&1 | Out-String; [pscustomobject]@{ Ok = $LASTEXITCODE -eq 0; Text = $o.Trim() } }
 function Window-Vars($port) { @{ WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port --lang=en-US" } }
@@ -278,19 +274,23 @@ Scenario 'Janela pelo serviço (--via-service)' {
 }
 
 Scenario 'Limpeza de RAM pelo serviço' {
-  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = (Window-Vars 9334).Values | Select-Object -First 1
-  $null = Start-Process $Gui '--via-service' -RedirectStandardOutput "$Work\ram.out" -RedirectStandardError "$Work\ram.err"
+  # Não como administrador: elevado, o WebView2 ignora a porta de depuração.
+  $w = Start-As kyrbia "`"$Gui`" --via-service" (Window-Vars 9334)
   $r = Ui 9334 wait 'Network' 60
-  Check 'administrador: vê tudo' $r.Ok "$($r.Text)`n$(Get-Content -Raw "$Work\ram.out", "$Work\ram.err")"
+  Check 'liberada na pasta: vê tudo' $r.Ok "$($r.Text)`n$(Get-Content -Raw $w.Out -ErrorAction SilentlyContinue)"
+  # A combinação de páginas vem desligada; ligada, a medida cobre as quatro ações.
+  $req = 'window.__TAURI_INTERNALS__.invoke("service_request", { method: "{0}", path: "/api/memory/{1}", body: {2} })'
+  $cfg = (Ui 9334 eval $req.Replace('{0}', 'GET').Replace('{1}', 'config').Replace('{2}', 'null')).Text | ConvertFrom-Json
+  $cfg.combinePages = $true
+  $r = Ui 9334 eval $req.Replace('{0}', 'PUT').Replace('{1}', 'config').Replace('{2}', ($cfg | ConvertTo-Json -Compress))
+  Check 'salva a configuração' $r.Ok $r.Text
   $null = Ui 9334 click 'RAM'
   Check 'tela aberta' ((Ui 9334 wait 'Clean now' 20).Ok)
   $null = Ui 9334 click 'Clean now'
-  Start-Sleep 40
-  $r = (Ui 9334 text).Text; Write-Host $r
+  $done = Until { $script:h = (Ui 9334 eval $req.Replace('{0}', 'GET').Replace('{1}', 'history?limit=1').Replace('{2}', 'null')).Text; $script:h -match '"status"' } 60
+  Write-Host "        $script:h"
   Shot 'ram'
-  $log = Get-ChildItem "$Data\logs" -File | Get-Content -Encoding utf8 | Select-String -Pattern 'memory|mem.ria' | Select-Object -Last 8
-  Write-Host ($log -join "`n")
-  Check 'o serviço registrou a limpeza' ([bool]$log)
+  Check 'o serviço limpa, sem privilégio faltando' ($done -and $script:h -match '"status":"success"' -and $script:h -match '"errors":\[\]') $script:h
   Close-Windows
 }
 

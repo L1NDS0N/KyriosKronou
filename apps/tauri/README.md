@@ -132,7 +132,7 @@ nada muda: ela abre o banco e precisa da conta liberada na pasta. Com ela:
   um segundo agendador; "Iniciar com o Windows" guarda o modo;
 - a preferência "fechar para a bandeja" e o log dela ficam no perfil do usuário.
 
-Vira o padrão, com a pasta só para Administradores e SYSTEM, depois de medida num Windows real.
+Vira o padrão, com a pasta só para Administradores e SYSTEM, depois de usada numa máquina de verdade.
 
 **Transações** (`db::transaction`): o processo inteiro compartilha uma conexão, e no SQLite a
 transação é da conexão — um `BEGIN` aberto engolia as escritas de outras tarefas (o flusher
@@ -617,9 +617,10 @@ Da issue #9 **ficou de fora**: alterar serviços NSSM pela CLI (exige elevação
 pelo UAC), métricas do sistema (o painel web tem `/api/metrics`) e um executável próprio
 `kyrios-chronos.exe` (hoje é `kyrios-chronos-service cli`).
 
-⚠️ A troca de permissões e o canal local não foram medidos num Windows real (o canal passou no
-Wine, que não tem sessão 0 nem outra conta). Há testes para rodar lá, em terminal de
-administrador: `cargo test -p kyrios-core tranca_a_arvore` e `cargo test -p kyrios-local`.
+A troca de permissões, o serviço na sessão 0, o canal local com outra conta, a janela nos dois modos
+e o instalador (novo, por cima, no lugar do Electron) são medidos num Windows real pelo job manual
+`instalacao` de `.github/workflows/tauri.yml` (`scripts/windows-e2e.ps1`). O roteiro cria contas e
+apaga a pasta de dados: só rode em máquina descartável. O runner não cobre UAC nem reinício da máquina.
 
 ## Paridade com o Electron
 

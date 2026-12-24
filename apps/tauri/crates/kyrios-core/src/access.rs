@@ -353,7 +353,10 @@ mod tests {
         std::fs::write(root.join("logs/a.jsonl"), b"x").unwrap();
         // A pasta temporária herda a conta de quem testa; `C:\ProgramData`,
         // não. Sem cortar a herança ela conta como já liberada.
-        let _ = std::process::Command::new("icacls").arg(&root).args(["/inheritance:r", "/grant", "*S-1-5-32-544:(OI)(CI)F"]).output();
+        let o = std::process::Command::new("icacls").arg(&root).args(["/inheritance:r", "/remove:g", &format!("*{me}"), "/grant", "*S-1-5-32-544:(OI)(CI)F"]).output().unwrap();
+        assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        let before = crate::trusted::read(&root).unwrap();
+        assert!(granted(&before).is_empty(), "{before:?}");
         let r = match lock(&root, Some(ANA)) {
             Ok(r) => r,
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return, // sem elevação
