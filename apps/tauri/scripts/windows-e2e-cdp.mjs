@@ -34,7 +34,8 @@ const evaluate = (expression) => new Promise((ok, no) => {
   ws.send(JSON.stringify({ id: me, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
 });
 
-const TEXT = 'document.body.innerText';
+// Logo ao abrir, a página ainda não tem corpo.
+const TEXT = 'document.body?.innerText ?? ""';
 let code = 0;
 if (op === 'text') console.log(await evaluate(TEXT));
 else if (op === 'eval') console.log(JSON.stringify(await evaluate(arg)));
