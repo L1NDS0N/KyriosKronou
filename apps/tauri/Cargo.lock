@@ -3052,8 +3052,10 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "kyrios-core",
+ "kyrios-local",
  "kyrios-service",
  "kyrios-web",
+ "libsql",
  "serde",
  "serde_json",
  "tauri",

@@ -9,7 +9,7 @@ export const en: Messages = {
   },
   common: {
     refresh: 'Refresh', save: 'Save', cancel: 'Cancel', delete: 'Delete', edit: 'Edit', create: 'Create',
-    search: 'Search…', enabled: 'Active', disabled: 'Disabled', loading: 'Loading…', confirmDelete: 'Delete “{name}”? This cannot be undone.',
+    search: 'Search…', enabled: 'Active', disabled: 'Disabled', loading: 'Loading…', retry: 'Try again', confirmDelete: 'Delete “{name}”? This cannot be undone.',
   },
   dashboard: {
     totalTasks: 'Total Tasks', active: 'Active', successToday: 'Successes Today', errorsToday: 'Errors Today', recentHistory: 'Recent History',
@@ -45,6 +45,12 @@ export const en: Messages = {
     controlFailed: 'The service did not respond to the command. Check logs\\service.log in the data folder.',
     binaryMissing: 'The service executable was not found next to the app.',
     unsupported: 'The service only exists on Windows.',
+    offline: 'The service is not answering.', connectionLost: 'The connection to the service was lost. Check the result before retrying.',
+    forbidden: 'Your Windows account is not allowed to do this.', notAllowed: 'Your Windows account is not allowed to use the service.',
+    blockedTitle: 'No access to the service', notAllowedHint: 'An administrator can allow it in an elevated terminal:',
+    offlineTitle: 'The service is not answering', offlineBody: 'This window only shows and configures what the service runs. While it is stopped, nothing runs.',
+    offlineNotInstalled: 'This window was opened to use the service, but it is not installed. Open Kyrios Chronos from the regular shortcut.',
+    viaHint: 'Window through the service, with this Windows account',
   },
   legacy: {
     title: 'From the previous version',

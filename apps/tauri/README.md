@@ -34,7 +34,7 @@ apps/tauri/
 │   ├── memory/             limpeza de RAM: gatilho (puro), leitura e limpeza Win32
 │   └── paths.rs            %ProgramData%\KyriosChronos
 ├── crates/kyrios-cli/      Linha de comando (`kyrios-chronos-service cli ...`) — sem Tauri
-├── crates/kyrios-local/    Canal local (named pipe) entre o serviço e a CLI: transporte e conta do cliente
+├── crates/kyrios-local/    Canal local (named pipe) entre o serviço, a janela e a CLI: transporte e conta do cliente
 ├── crates/kyrios-service/  Serviço Windows nativo (SCM, sem NSSM) + controle (status/install)
 ├── src-tauri/              Casca fina: estado, comandos e eventos
 ├── scripts/build-sidecar.mjs  põe o binário do serviço onde o bundle do Tauri o procura
@@ -43,7 +43,7 @@ apps/tauri/
     ├── components/ui/      Button, Card, StatCard, Badge, Field, Modal, Toggle, DataTable…
     ├── components/layout/  AppShell, Titlebar, Sidebar, Background
     ├── app/routes.ts       menu + telas num lugar só
-    ├── api/                client.ts (única chamada a invoke), types.ts, mock.ts
+    ├── api/                client.ts (única porta), desktop.ts e web.ts (transportes), types.ts, mock.ts
     ├── i18n/               pt-BR (referência) + en tipado a partir dele
     └── features/           dashboard, tasks, history, …
 ```
@@ -117,8 +117,22 @@ kyrios-chronos-service cli access revoke DOMÍNIO\ana
 `*:write` equivale a ser administrador da máquina: escolhe o que o SYSTEM executa. O serviço não
 abre caminho mandado pelo cliente: `--from-file` é lido e `--output` é gravado por quem digitou.
 O cliente só fala com um pipe cujo dono é SYSTEM ou Administradores, porque com o serviço parado
-qualquer conta poderia criar um com o mesmo nome. **Falta a janela**, que ainda abre o banco e por
-isso ainda precisa da conta liberada na pasta.
+qualquer conta poderia criar um com o mesmo nome.
+
+**A janela pelo serviço** é opcional por enquanto: `KyriosChronos.exe --via-service`. Sem a opção,
+nada muda: ela abre o banco e precisa da conta liberada na pasta. Com ela:
+
+- as telas usam as rotas do painel web pelo canal local, com a conta do Windows no lugar do login
+  (`kyrios-web/src/local.rs`), mais as que só existem na máquina (`window.rs`: ferramentas de
+  backup, acesso web, scripts, importar e exportar). O mapa está em `src/api/desktop.ts`;
+- a conta vê só as telas dos escopos dela; ferramentas de backup e acesso web pedem acesso total;
+- arquivo é sempre da janela, com a conta dela: diálogo, exportar (logs vão para Downloads),
+  Explorer. O serviço só lê script da pasta de scripts;
+- a janela não agenda nem hospeda o painel. Com o serviço parado ela avisa e espera, e não vira
+  um segundo agendador; "Iniciar com o Windows" guarda o modo;
+- a preferência "fechar para a bandeja" e o log dela ficam no perfil do usuário.
+
+Vira o padrão, com a pasta só para Administradores e SYSTEM, depois de medida num Windows real.
 
 **Transações** (`db::transaction`): o processo inteiro compartilha uma conexão, e no SQLite a
 transação é da conexão — um `BEGIN` aberto engolia as escritas de outras tarefas (o flusher

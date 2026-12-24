@@ -17,12 +17,14 @@ turso-sync = ["kyrios-core/turso-sync"]
 
 [dependencies]
 kyrios-core = { path = "../crates/kyrios-core" }
+kyrios-local = { path = "../crates/kyrios-local" }
 kyrios-service = { path = "../crates/kyrios-service" }
 kyrios-web = { path = "../crates/kyrios-web" }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
+libsql = { version = "0.10", default-features = false, features = ["core"] }
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber = "0.3"

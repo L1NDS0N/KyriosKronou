@@ -6,7 +6,6 @@
 
 use std::time::Duration;
 
-use kyrios_core::backup::artifacts;
 use kyrios_core::backup::repo::{BackupRepo, HistoryStats};
 use kyrios_core::pathsuggest::{self, PathOptions, SuggestResult, Validation};
 use kyrios_core::runs::{self, RunDetail, RunSummary};
@@ -16,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::backend::{find_backup, request, AppResult, Backend};
 use crate::AppState;
 
 fn files_err(code: &str) -> Error {
@@ -142,23 +142,21 @@ pub struct Revealed {
 /// Recebe o perfil e o NOME do arquivo, nunca um caminho: o caminho é
 /// refeito da pasta do perfil (`backup::artifacts`).
 #[tauri::command]
-pub async fn reveal_backup_artifact(state: State<'_, AppState>, profile_id: String, name: String) -> Result<Revealed> {
-    let profile = BackupRepo(state.db.conn()).get(profile_id.trim()).await.map_err(|_| files_err("artifact.profileMissing"))?;
-    let a = artifacts::find_artifact(&profile, &name).map_err(files_err)?;
-    tauri_plugin_opener::reveal_item_in_dir(&a.file_path).map_err(|_| files_err("artifact.openFailed"))?;
-    tracing::info!(target: "audit", profile = %profile.id, file = %a.file_name, "arquivo de backup mostrado no Explorer");
-    Ok(Revealed { file_name: Some(a.file_name), folder: a.folder.display().to_string() })
+pub async fn reveal_backup_artifact(app: AppHandle, profile_id: String, name: String) -> AppResult<Revealed> {
+    let f = find_backup(&app, &profile_id, Some(&name)).await?;
+    tauri_plugin_opener::reveal_item_in_dir(&f.path).map_err(|_| files_err("artifact.openFailed"))?;
+    tracing::info!(target: "audit", profile = %profile_id, file = %name, "arquivo de backup mostrado no Explorer");
+    Ok(Revealed { file_name: f.file_name, folder: f.folder })
 }
 
 #[tauri::command]
-pub async fn open_backup_folder(state: State<'_, AppState>, profile_id: String) -> Result<Revealed> {
-    let profile = BackupRepo(state.db.conn()).get(profile_id.trim()).await.map_err(|_| files_err("artifact.profileMissing"))?;
-    let folder = artifacts::resolve_folder(&profile).map_err(files_err)?;
+pub async fn open_backup_folder(app: AppHandle, profile_id: String) -> AppResult<Revealed> {
+    let f = find_backup(&app, &profile_id, None).await?;
     // A pasta é aberta como pasta: `open_path` numa pasta chama o Explorer,
-    // nunca executa nada (é diretório, conferido acima).
-    tauri_plugin_opener::open_path(&folder, None::<&str>).map_err(|_| files_err("artifact.openFailed"))?;
-    tracing::info!(target: "audit", profile = %profile.id, "pasta de backup aberta");
-    Ok(Revealed { file_name: None, folder: folder.display().to_string() })
+    // nunca executa nada (é diretório, conferido por quem a achou).
+    tauri_plugin_opener::open_path(&f.path, None::<&str>).map_err(|_| files_err("artifact.openFailed"))?;
+    tracing::info!(target: "audit", profile = %profile_id, "pasta de backup aberta");
+    Ok(Revealed { file_name: None, folder: f.folder })
 }
 
 #[tauri::command]
@@ -175,9 +173,18 @@ pub fn get_scripts_dir() -> Result<String> {
     Ok(dir.display().to_string())
 }
 
+/// No modo serviço, a pasta de scripts é dele; script de outro lugar é lido
+/// aqui, com a conta de quem está na janela.
 #[tauri::command]
-pub async fn read_script_file(path: String) -> Result<ScriptFile> {
-    tokio::task::spawn_blocking(move || scripts::read(&path)).await.map_err(|e| Error::Io(std::io::Error::other(e)))?
+pub async fn read_script_file(app: AppHandle, path: String) -> AppResult<serde_json::Value> {
+    if let Backend::Service(c) = crate::backend::of(&app) {
+        match request(&c, "POST", "/local/scripts/read", Some(&serde_json::json!({ "path": path }))).await {
+            Err(e) if e.message == "script.elsewhere" => {}
+            r => return r,
+        }
+    }
+    let f: ScriptFile = tokio::task::spawn_blocking(move || scripts::read(&path)).await.map_err(|e| Error::Io(std::io::Error::other(e)))??;
+    Ok(serde_json::to_value(f).map_err(Error::from)?)
 }
 
 /// Grava na pasta de scripts com o nome montado no backend; devolve o caminho.

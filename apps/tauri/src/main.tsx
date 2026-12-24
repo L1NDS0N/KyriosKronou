@@ -1,7 +1,8 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import { isWeb } from './api/client';
+import { isTauri, isWeb } from './api/client';
+import { DesktopRoot } from './features/desktop/DesktopRoot';
 import { WebRoot } from './features/web/WebRoot';
 import { I18nProvider } from './i18n';
 import { installRendererErrorLog } from './lib/rendererErrors';
@@ -17,7 +18,7 @@ installRendererErrorLog();
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <I18nProvider>
-      {isWeb ? <WebRoot /> : <App />}
+      {isWeb ? <WebRoot /> : isTauri ? <DesktopRoot /> : <App />}
     </I18nProvider>
   </StrictMode>,
 );

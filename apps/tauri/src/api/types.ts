@@ -635,3 +635,12 @@ export interface MemoryStatus {
   pending: MemoryRunRequest | null;
   lastRun: MemoryRun | null;
 }
+
+export type WindowBackend = 'direct' | 'service';
+/** Conta do Windows, dita pelo serviço. */
+export interface ServiceAccount {
+  name: string;
+  /** Pode tudo, inclusive ferramentas de backup e acesso web. */
+  full: boolean;
+  scopes: string[];
+}
