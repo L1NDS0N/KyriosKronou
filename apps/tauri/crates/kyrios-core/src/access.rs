@@ -351,6 +351,9 @@ mod tests {
         let root = d.path().join("KyriosChronos");
         std::fs::create_dir_all(root.join("logs")).unwrap();
         std::fs::write(root.join("logs/a.jsonl"), b"x").unwrap();
+        // A pasta temporária herda a conta de quem testa; `C:\ProgramData`,
+        // não. Sem cortar a herança ela conta como já liberada.
+        let _ = std::process::Command::new("icacls").arg(&root).args(["/inheritance:r", "/grant", "*S-1-5-32-544:(OI)(CI)F"]).output();
         let r = match lock(&root, Some(ANA)) {
             Ok(r) => r,
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return, // sem elevação
