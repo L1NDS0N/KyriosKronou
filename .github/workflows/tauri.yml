@@ -5,9 +5,19 @@ name: Tauri
 # Só manual, como o build.yml, para poupar a cota do Actions (#6).
 on:
   workflow_dispatch:
+    inputs:
+      alvo:
+        description: 'testes = suíte; instalacao = instala no runner e mede serviço, permissões, CLI e janela'
+        required: true
+        default: testes
+        type: choice
+        options: [testes, instalacao]
+
+permissions:
+  contents: read
 
 concurrency:
-  group: tauri-${{ github.ref }}
+  group: tauri-${{ github.ref }}-${{ inputs.alvo }}
   cancel-in-progress: true
 
 defaults:
@@ -16,6 +26,7 @@ defaults:
 
 jobs:
   check:
+    if: inputs.alvo == 'testes'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -35,3 +46,33 @@ jobs:
       # O build.rs do Tauri exige o sidecar no lugar antes de compilar.
       - run: node scripts/build-sidecar.mjs
       - run: cargo test --workspace
+
+  # Num Windows de verdade: sessão 0, ACL, named pipe com outra conta, WebView2.
+  instalacao:
+    if: inputs.alvo == 'instalacao'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/tauri/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/tauri
+      - run: npm ci
+      - run: npx tauri build
+      - name: Instalar e medir
+        shell: pwsh
+        run: ./scripts/windows-e2e.ps1 -Setup (Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: telas
+          path: C:/kyrios-e2e/telas
+          retention-days: 7
