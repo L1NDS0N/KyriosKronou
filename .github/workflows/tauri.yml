@@ -65,6 +65,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/tauri
+          # Compilar leva 15 min; uma medição que falha não pode jogar isso fora.
+          cache-on-failure: true
       - run: npm ci
       - run: npx tauri build
       - name: Instalar e medir

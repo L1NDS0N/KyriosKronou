@@ -31,6 +31,7 @@ function Check([string]$what, [bool]$ok, $detail = '') {
 # Um cenário que estoura conta como falha e não esconde os seguintes.
 function Scenario([string]$name, [scriptblock]$body) {
   Section $name
+  if ((SvcState) -eq 'Stopped') { Start-Svc }
   try { & $body } catch { Check "$name (erro)" $false "$_ $($_.ScriptStackTrace)" }
 }
 function Until([scriptblock]$cond, [int]$secs = 30) {
@@ -39,7 +40,8 @@ function Until([scriptblock]$cond, [int]$secs = 30) {
 }
 
 # ── Quem roda ──
-function Cli { $o = & $Svc cli @args 2>&1 | Out-String; [pscustomobject]@{ Code = $LASTEXITCODE; Text = $o.Trim() } }
+# (`cli` já é apelido de Clear-Item, e apelido vence função.)
+function Kyr { $o = & $Svc cli @args 2>&1 | Out-String; [pscustomobject]@{ Code = $LASTEXITCODE; Text = $o.Trim() } }
 $Me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $Cred = @{}
 function New-Account($name) {
@@ -56,7 +58,8 @@ function Start-As($name, [string]$line, [hashtable]$vars = @{}) {
   $cmd = "$Work\pub\$id.cmd"
   $set = ($vars.GetEnumerator() | ForEach-Object { "set `"$($_.Key)=$($_.Value)`"" }) -join "`r`n"
   "@echo off`r`nchcp 65001 >nul`r`n$set`r`n$line > `"$Work\pub\$id.out`" 2>&1`r`nexit /b %ERRORLEVEL%`r`n" | Set-Content -Encoding ascii $cmd
-  $p = Start-Process cmd.exe "/c `"$cmd`"" -Credential $Cred[$name] -LoadUserProfile -WorkingDirectory "$Work\pub" -WindowStyle Hidden -PassThru
+  # Ambiente da própria conta: herdado, o %LOCALAPPDATA% seria o de quem chama.
+  $p = Start-Process cmd.exe "/c `"$cmd`"" -Credential $Cred[$name] -LoadUserProfile -UseNewEnvironment -WorkingDirectory "$Work\pub" -WindowStyle Hidden -PassThru
   [pscustomobject]@{ P = $p; Out = "$Work\pub\$id.out" }
 }
 function As($name, [string]$line) {
@@ -87,6 +90,10 @@ function Shot($name) {
   $bmp = [Drawing.Bitmap]::new($b.Width, $b.Height)
   [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
   $bmp.Save("$Shots\$name.png")
+  # TEMP: tela no log
+  $small = [Drawing.Bitmap]::new($bmp, 720, [int](720 * $b.Height / $b.Width)); $ms = [IO.MemoryStream]::new()
+  $small.Save($ms, [Drawing.Imaging.ImageFormat]::Jpeg)
+  Write-Host "TELA $name $([Convert]::ToBase64String($ms.ToArray()))"
 }
 function Ui { $o = & node $Cdp @args 2>&1 | Out-String; [pscustomobject]@{ Ok = $LASTEXITCODE -eq 0; Text = $o.Trim() } }
 function Window-Vars($port) { @{ WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port --lang=en-US" } }
@@ -104,7 +111,9 @@ Scenario 'Instalador: máquina limpa' {
   Check 'instala em silêncio' ((Run-Setup) -eq 0)
   Check 'janela e serviço em Program Files' ((Test-Path $Gui) -and (Test-Path $Svc))
   Check 'quem não usava serviço continua sem' ((SvcState) -eq '')
-  Check 'conta comum não altera os executáveis' ((As kyrana "echo x >> `"$Svc`"").Code -ne 0)
+  $h = (Get-FileHash $Svc).Hash
+  $null = As kyrana "copy /y %SystemRoot%\System32\whoami.exe `"$Svc`""
+  Check 'conta comum não altera os executáveis' ((Get-FileHash $Svc).Hash -eq $h)
 }
 
 Scenario 'Permissões: pasta criada antes por uma conta comum' {
@@ -128,8 +137,8 @@ Scenario 'Permissões: pasta criada antes por uma conta comum' {
 Scenario 'Serviço na sessão 0' {
   $p = Get-CimInstance Win32_Process -Filter "ProcessId=$(SvcPid)"
   Check 'sessão 0' ($p.SessionId -eq 0) $p.SessionId
-  Check 'conta SYSTEM' ((Invoke-CimMethod $p GetOwnerSid).Sid -eq 'S-1-5-18')
-  $s = (Cli scheduler --json).Text | ConvertFrom-Json
+  Check 'conta SYSTEM' ((Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid).Sid -eq 'S-1-5-18')
+  $s = (Kyr scheduler --json).Text | ConvertFrom-Json
   Check 'é ele quem agenda' ($s.alive -and $s.owner.role -eq 'service') $s
 }
 
@@ -137,7 +146,7 @@ Scenario 'CLI pelo serviço, com outra conta' {
   $r = CliAs kyrana 'tasks list --json'
   Check 'não liberada: recusada' (($r.Code -eq 4) -and $r.Text -match 'cli\.notAllowed') "$($r.Code) $($r.Text)"
   Check 'nem lê o banco' ((As kyrana "copy /b `"$Data\kyrios.db`" nul").Code -ne 0)
-  $r = Cli access grant kyrana --scopes 'tasks,runs:view' --json
+  $r = Kyr access grant kyrana --scopes 'tasks,runs:view' --json
   Check 'administrador libera' ($r.Code -eq 0) $r.Text
   $bat = "$Work\pub\quem.bat"; "@whoami`r`n@echo sessao %SESSIONNAME%" | Set-Content -Encoding ascii $bat
   $r = CliAs kyrana "tasks create --from-file `"$(Task-File quem $bat '0 3 1 1 *')`" --json"
@@ -151,7 +160,7 @@ Scenario 'CLI pelo serviço, com outra conta' {
   Check 'fora do escopo: recusada' (($r.Code -eq 4) -and $r.Text -match 'cli\.forbidden') "$($r.Code) $($r.Text)"
   $r = CliAs kyrana 'access grant kyrana --scopes * --json'
   Check 'não se promove' (($r.Code -eq 4) -and $r.Text -match 'cli\.adminOnly') "$($r.Code) $($r.Text)"
-  $a = (Cli logs --kind audit --json --limit 200).Text
+  $a = (Kyr logs --kind audit --json --limit 200).Text
   Check 'auditoria com a conta que o Windows viu' ($a -match 'kyrana') ($a.Substring(0, [Math]::Min(600, $a.Length)))
 }
 
@@ -166,25 +175,25 @@ Scenario 'Named pipe' {
   Stop-Svc
   $r = Start-As kyrana "$ps `"$new; `$w = `$p.WaitForConnectionAsync(); if (`$w.Wait(40000)) { `$b = New-Object byte[] 64; try { 'bytes=' + `$p.Read(`$b,0,64) } catch { 'bytes=0' } }; Start-Sleep 5`""
   Check 'com o serviço parado, a conta comum ocupa o nome' (Until { Pipe-Ready } 20)
-  $c = Cli tasks list --json
+  $c = Kyr tasks list --json
   Start-Sleep 7
   $got = Get-Content -Raw $r.Out -ErrorAction SilentlyContinue
   Write-Host "        cliente: $($c.Code) $($c.Text.Substring(0, [Math]::Min(200, $c.Text.Length)))"
   Check 'o cliente não fala com o pipe dela' ($got -match 'bytes=0' -or -not $got) $got
   $r.P.Kill($true)
   Start-Svc
-  Check 'o serviço volta a atender' ((Cli tasks list --json).Code -eq 0)
+  Check 'o serviço volta a atender' ((Kyr tasks list --json).Code -eq 0)
 }
 
 Scenario 'Agendamento e limite de tempo' {
   $ok = "$Work\pub\ok.bat"; '@echo ok' | Set-Content -Encoding ascii $ok
-  Check 'cria tarefa de minuto em minuto' ((Cli tasks create --from-file (Task-File minuto $ok '* * * * *') --json).Code -eq 0)
-  Check 'o serviço a executa sozinho' (Until { $h = (Cli history --target minuto --json).Text; $h -match '"success"' } 150)
-  $null = Cli tasks disable minuto
+  Check 'cria tarefa de minuto em minuto' ((Kyr tasks create --from-file (Task-File minuto $ok '* * * * *') --json).Code -eq 0)
+  Check 'o serviço a executa sozinho' (Until { $h = (Kyr history --target minuto --json).Text; $h -match '"success"' } 150)
+  $null = Kyr tasks disable minuto
   $dir = "$Work\pub\pasta (x86) e espaco"; New-Item -ItemType Directory -Force $dir | Out-Null
   "@echo off`r`nping -n 300 127.0.0.1 >nul" | Set-Content -Encoding ascii "$dir\lento.bat"
-  Check 'cria tarefa em pasta com parênteses' ((Cli tasks create --from-file (Task-File lento "$dir\lento.bat" '0 3 1 1 *' @{ timeoutSecs = 5 }) --json).Code -eq 0)
-  $r = Cli tasks run lento --wait --json
+  Check 'cria tarefa em pasta com parênteses' ((Kyr tasks create --from-file (Task-File lento "$dir\lento.bat" '0 3 1 1 *' @{ timeoutSecs = 5 }) --json).Code -eq 0)
+  $r = Kyr tasks run lento --wait --json
   Check 'o limite encerra a execução' ($r.Text -match 'timeout' -and $r.Code -eq 5) "$($r.Code) $($r.Text)"
   Start-Sleep 2
   Check 'e o programa que ela abriu' (-not (Get-Process ping -ErrorAction SilentlyContinue))
@@ -194,7 +203,7 @@ Scenario 'Serviço que cai volta sozinho' {
   $old = SvcPid
   Stop-Process -Id $old -Force
   Check 'o Windows o reinicia' (Until { $p = SvcPid; $p -ne 0 -and $p -ne $old -and (Pipe-Ready) } 60)
-  Check 'e a CLI atende' (Until { (Cli tasks list --json).Code -eq 0 } 20)
+  Check 'e a CLI atende' (Until { (Kyr tasks list --json).Code -eq 0 } 20)
 }
 
 Scenario 'Conta liberada na pasta (grant-access)' {
@@ -221,9 +230,10 @@ Scenario 'Conta liberada na pasta (grant-access)' {
 }
 
 Scenario 'Janela no modo direto' {
+  Write-Host "        $((As kyrbia 'echo %USERPROFILE% %LOCALAPPDATA%').Text)"
   $w = Start-As kyrbia "`"$Gui`"" (Window-Vars 9331)
   $r = Ui 9331 wait 'Dashboard' 60
-  Check 'conta liberada: abre' $r.Ok $r.Text
+  Check 'conta liberada: abre' $r.Ok "$($r.Text)`n$(Get-Content -Raw $w.Out -ErrorAction SilentlyContinue)"
   $r = Ui 9331 text; Write-Host $r.Text
   Shot 'direto-liberada'
   Close-Windows
@@ -237,12 +247,12 @@ Scenario 'Janela no modo direto' {
 }
 
 Scenario 'Janela pelo serviço (--via-service)' {
-  $null = Cli access revoke kyrana
+  $null = Kyr access revoke kyrana
   $w = Start-As kyrana "`"$Gui`" --via-service" (Window-Vars 9333)
   $r = Ui 9333 wait 'No access to the service' 60
-  Check 'não liberada: diz por quê' $r.Ok $r.Text
+  Check 'não liberada: diz por quê' $r.Ok "$($r.Text)`n$(Get-Content -Raw $w.Out -ErrorAction SilentlyContinue)"
   Shot 'servico-sem-acesso'
-  $null = Cli access grant kyrana --scopes 'tasks,runs:view'
+  $null = Kyr access grant kyrana --scopes 'tasks,runs:view'
   $r = Ui 9333 click 'Try again'
   Check 'liberada: entra sem reabrir' ((Ui 9333 wait 'Tasks' 20).Ok) $r.Text
   $nav = (Ui 9333 eval '[...document.querySelectorAll("nav button, aside button")].map((b) => b.innerText.trim())').Text
@@ -254,7 +264,7 @@ Scenario 'Janela pelo serviço (--via-service)' {
   $r = Ui 9333 click 'Run now'
   Check 'executa pela tela' $r.Ok $r.Text
   Start-Sleep 6; Shot 'servico-tarefas'
-  $a = (Cli logs --kind audit --json --limit 200).Text
+  $a = (Kyr logs --kind audit --json --limit 200).Text
   Check 'auditoria window.* com a conta' ($a -match 'window\.task\.run') ($a.Substring(0, [Math]::Min(600, $a.Length)))
   Stop-Svc
   $r = Ui 9333 wait 'The service is not answering' 30
@@ -262,14 +272,16 @@ Scenario 'Janela pelo serviço (--via-service)' {
   Shot 'servico-parado'
   Start-Svc
   Check 'serviço de volta: o aviso some' (Until { (Ui 9333 text).Text -notmatch 'The service is not answering' } 30)
-  Check 'a janela não virou agendadora' (((Cli scheduler --json).Text | ConvertFrom-Json).owner.role -eq 'service')
+  Check 'a janela não virou agendadora' (((Kyr scheduler --json).Text | ConvertFrom-Json).owner.role -eq 'service')
   Check 'log dela fica no perfil da conta' (Test-Path "C:\Users\kyrana*\AppData\Local\KyriosChronos\logs")
   Close-Windows
 }
 
 Scenario 'Limpeza de RAM pelo serviço' {
-  $w = Start-Process cmd.exe "/c set WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 --lang=en-US&& `"$Gui`" --via-service" -WindowStyle Hidden -PassThru
-  Check 'administrador: vê tudo' ((Ui 9334 wait 'Network' 60).Ok)
+  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = (Window-Vars 9334).Values | Select-Object -First 1
+  $null = Start-Process $Gui '--via-service' -RedirectStandardOutput "$Work\ram.out" -RedirectStandardError "$Work\ram.err"
+  $r = Ui 9334 wait 'Network' 60
+  Check 'administrador: vê tudo' $r.Ok "$($r.Text)`n$(Get-Content -Raw "$Work\ram.out", "$Work\ram.err")"
   $null = Ui 9334 click 'RAM'
   Check 'tela aberta' ((Ui 9334 wait 'Clean now' 20).Ok)
   $null = Ui 9334 click 'Clean now'
@@ -286,7 +298,7 @@ Scenario 'Atualizar por cima, com o serviço instalado' {
   $old = SvcPid
   Check 'instalador' ((Run-Setup) -eq 0)
   Check 'o serviço foi recriado e está de pé' (Until { (SvcState) -eq 'Running' -and (SvcPid) -ne $old -and (Pipe-Ready) } 60) (SvcState)
-  Check 'tarefas continuam' ((Cli tasks list --json).Text -match 'quem')
+  Check 'tarefas continuam' ((Kyr tasks list --json).Text -match 'quem')
   Check 'liberadas na pasta continuam' ((Sids $Data) -contains (Sid kyrbia)) "$(Sids $Data)"
   Check 'liberadas no serviço continuam' ((CliAs kyrana 'tasks list --json').Code -eq 0)
 }
@@ -314,7 +326,7 @@ Scenario 'Substituir o app Electron' {
   Check 'pasta e registro do Electron saíram' (-not (Test-Path $old) -and -not (Test-Path $k))
   Check 'serviço novo no lugar do antigo' (Until { (SvcState) -eq 'Running' -and (Pipe-Ready) } 60) (SvcState)
   Check 'aponta para o executável novo' ((Get-CimInstance Win32_Service -Filter "Name='KyriosChronos'").PathName -match 'kyrios-chronos-service')
-  Check 'tarefa importada' ((Cli tasks list --json).Text -match 'Do Electron')
+  Check 'tarefa importada' ((Kyr tasks list --json).Text -match 'Do Electron')
   Check 'JSON antigo intacto' (Test-Path "$Data\config\tasks.json")
 }
 
