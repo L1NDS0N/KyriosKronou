@@ -45,7 +45,7 @@ jobs:
       - run: npm run build
       # O build.rs do Tauri exige o sidecar no lugar antes de compilar.
       - run: node scripts/build-sidecar.mjs
-      - run: cargo test --workspace
+      - run: cargo test --workspace --no-fail-fast
 
   # Num Windows de verdade: sessão 0, ACL, named pipe com outra conta, WebView2.
   instalacao:

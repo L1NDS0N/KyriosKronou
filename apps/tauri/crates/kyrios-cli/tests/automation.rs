@@ -187,7 +187,8 @@ async fn runs_e_watch_seguem_a_execucao() {
 
     let r = cli(&e.ctx, &["watch", &run_id, "--json", "--iterations", "3"]).await;
     let events: Vec<serde_json::Value> = r.out.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-    assert!(events.iter().any(|v| v["text"] == "ola-cli"), "{}", r.out);
+    // O `echo` do cmd guarda o espaço antes do `&`.
+    assert!(events.iter().any(|v| v["text"].as_str().is_some_and(|t| t.trim() == "ola-cli")), "{}", r.out);
     assert_eq!(events.last().unwrap()["summary"]["status"], "success");
     assert_eq!(cli(&e.ctx, &["watch", "nao-existe"]).await.code, exit::NOT_FOUND);
 
