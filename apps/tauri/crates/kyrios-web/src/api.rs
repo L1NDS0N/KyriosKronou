@@ -41,7 +41,7 @@ impl kyrios_core::sync::run::SyncObserver for WebHooks {}
 impl SchedulerHooks for WebHooks {}
 
 /// Audita e converte. O detalhe é só identificação (id, nome), nunca o corpo.
-fn audited<T: serde::Serialize>(user: &User, action: &str, detail: Value, r: kyrios_core::Result<T>) -> ApiResult<Json<Value>> {
+pub(crate) fn audited<T: serde::Serialize>(user: &User, action: &str, detail: Value, r: kyrios_core::Result<T>) -> ApiResult<Json<Value>> {
     match r {
         Ok(v) => {
             user.audit(action, detail, "success");
@@ -54,7 +54,7 @@ fn audited<T: serde::Serialize>(user: &User, action: &str, detail: Value, r: kyr
     }
 }
 
-fn ok<T: serde::Serialize>(r: kyrios_core::Result<T>) -> ApiResult<Json<Value>> {
+pub(crate) fn ok<T: serde::Serialize>(r: kyrios_core::Result<T>) -> ApiResult<Json<Value>> {
     Ok(Json(serde_json::to_value(r?).map_err(crate::error::internal)?))
 }
 
@@ -290,6 +290,11 @@ async fn backup_history(State(st): State<WebState>, user: User, Query(q): Query<
 /// configurou o caminho à mão).
 async fn backup_tools(State(st): State<WebState>, user: User) -> ApiResult<Json<Value>> {
     user.need("backups:view")?;
+    tools_view(&st).await
+}
+
+/// O que o serviço acha com a configuração atual.
+pub(crate) async fn tools_view(st: &WebState) -> ApiResult<Json<Value>> {
     let c = backup::tools::load(st.conn()).await?.paths();
     let s = |p: Option<std::path::PathBuf>| p.map(|p| p.display().to_string());
     Ok(Json(json!({
@@ -319,7 +324,7 @@ async fn backup_update(State(st): State<WebState>, user: User, Path(id): Path<St
     user.need("backups:write")?;
     let repo = BackupRepo(st.conn());
     let stored = repo.get(&id).await?;
-    if retarget::backup_needs_password(&stored, &input) {
+    if !user.full && retarget::backup_needs_password(&stored, &input) {
         user.audit("web.backup.update", json!({ "id": id, "error": "web.passwordRequired" }), "denied");
         return Err(ApiError::password_required());
     }
@@ -376,12 +381,12 @@ fn yes() -> bool {
 
 /// Senha do formulário, ou a guardada — esta só para o MESMO servidor do
 /// perfil (senão "testar conexão" entregaria a senha a um host qualquer).
-async fn connection(st: &WebState, c: ConnectionInput) -> ApiResult<backup::Connection> {
+async fn connection(st: &WebState, user: &User, c: ConnectionInput) -> ApiResult<backup::Connection> {
     let password = match (c.password, c.profile_id) {
         (Some(p), _) => p,
         (None, Some(id)) => {
             let stored = BackupRepo(st.conn()).get(&id).await?;
-            if !stored.password.is_empty() && !retarget::same_db_server(&stored, c.engine, &c.host, c.port, &c.user) {
+            if !user.full && !stored.password.is_empty() && !retarget::same_db_server(&stored, c.engine, &c.host, c.port, &c.user) {
                 return Err(ApiError::password_required());
             }
             kyrios_core::secrets::unprotect(&stored.password)?
@@ -400,7 +405,7 @@ fn conn_err(msg: String) -> kyrios_core::Error {
 async fn backup_test_connection(State(st): State<WebState>, user: User, Json(b): Json<ConnBody>) -> ApiResult<Json<Value>> {
     user.need("backups:write")?;
     let host = b.conn.host.clone();
-    let c = connection(&st, b.conn).await?;
+    let c = connection(&st, &user, b.conn).await?;
     let r = match c.engine {
         Engine::Mysql => match backup::mysql::find_mysql_client(None) {
             Some(client) => backup::mysql::test_connection(&client, &c).await.map_err(conn_err),
@@ -413,7 +418,7 @@ async fn backup_test_connection(State(st): State<WebState>, user: User, Json(b):
 
 async fn backup_databases(State(st): State<WebState>, user: User, Json(b): Json<ConnBody>) -> ApiResult<Json<Value>> {
     user.need("backups:write")?;
-    let c = connection(&st, b.conn).await?;
+    let c = connection(&st, &user, b.conn).await?;
     ok(match c.engine {
         Engine::Mysql => match backup::mysql::find_mysql_client(None) {
             Some(client) => backup::mysql::list_databases(&client, &c).await.map_err(conn_err),
@@ -440,7 +445,7 @@ async fn backup_test_target(State(st): State<WebState>, user: User, Json(b): Jso
     let password = match (&target.password, &stored) {
         (Some(p), _) => p.clone(),
         (None, Some(t)) => {
-            if !t.password.is_empty() && !retarget::same_target(t, &target) {
+            if !user.full && !t.password.is_empty() && !retarget::same_target(t, &target) {
                 return Err(ApiError::password_required());
             }
             kyrios_core::secrets::unprotect(&t.password)?
@@ -498,7 +503,7 @@ async fn memory_history(State(st): State<WebState>, user: User, Query(q): Query<
 /// serviço, mas a limpeza segue o mesmo caminho da janela).
 async fn memory_run(State(st): State<WebState>, user: User) -> ApiResult<Json<Value>> {
     user.need("memory:run")?;
-    let by = format!("web:{}", user.actor.label());
+    let by = user.origin();
     audited(&user, "web.memory.run", json!({}), kyrios_core::memory::request_run(st.conn(), &by).await)
 }
 
@@ -583,7 +588,7 @@ async fn sync_update(State(st): State<WebState>, user: User, Path(id): Path<Stri
     user.need("sync:write")?;
     let repo = SyncRepo(st.conn());
     let stored = repo.get(&id).await?;
-    if retarget::sync_needs_password(&stored, &input) {
+    if !user.full && retarget::sync_needs_password(&stored, &input) {
         user.audit("web.sync.update", json!({ "id": id, "error": "web.passwordRequired" }), "denied");
         return Err(ApiError::password_required());
     }
@@ -631,7 +636,7 @@ async fn sync_test_destination(State(st): State<WebState>, user: User, Json(b): 
         (Some(p), _) => p,
         (None, Some(id)) => {
             let stored = SyncRepo(st.conn()).get(&id).await?;
-            if !stored.password.is_empty() && !retarget::same_dest(&stored.dest, &b.dest) {
+            if !user.full && !stored.password.is_empty() && !retarget::same_dest(&stored.dest, &b.dest) {
                 return Err(ApiError::password_required());
             }
             kyrios_core::secrets::unprotect(&stored.password)?
@@ -740,13 +745,14 @@ struct NameBody {
 
 async fn net_authorize(State(st): State<WebState>, user: User, Path(id): Path<String>, Json(b): Json<NameBody>) -> ApiResult<Json<Value>> {
     user.need("network:write")?;
-    let r = st.network().authorize(&id, &b.name, &user.actor).await;
+    let actor = user.actor.as_ref().ok_or_else(|| kyrios_core::Error::Network("network.loginRequired".into()))?;
+    let r = st.network().authorize(&id, &b.name, actor).await;
     audited(&user, "web.network.authorize", json!({ "deviceId": id }), r)
 }
 
 async fn net_revoke(State(st): State<WebState>, user: User, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     user.need("network:write")?;
-    let r = st.network().revoke(&id, Some(&user.actor)).await;
+    let r = st.network().revoke(&id, user.actor.as_ref()).await;
     audited(&user, "web.network.revoke", json!({ "deviceId": id }), r)
 }
 

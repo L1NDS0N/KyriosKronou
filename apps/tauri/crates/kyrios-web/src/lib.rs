@@ -14,6 +14,7 @@ pub mod metrics;
 pub mod local;
 pub mod server;
 pub mod session;
+mod window;
 
 pub use host::host;
 pub use kyrios_core::perms;

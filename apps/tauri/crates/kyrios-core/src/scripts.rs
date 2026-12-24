@@ -50,6 +50,15 @@ pub fn scripts_dir() -> PathBuf {
     crate::paths::data_dir().join("scripts")
 }
 
+/// O arquivo está na pasta de scripts? Pelo caminho resolvido: `..` e link
+/// não contam como dentro.
+pub fn in_scripts_dir(path: &str) -> bool {
+    match (Path::new(path.trim()).canonicalize(), scripts_dir().canonicalize()) {
+        (Ok(p), Ok(d)) => p.starts_with(d),
+        _ => false,
+    }
+}
+
 fn extension(path: &Path) -> Option<String> {
     path.extension().map(|e| e.to_string_lossy().to_lowercase()).filter(|e| EXTENSIONS.contains(&e.as_str()))
 }

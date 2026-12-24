@@ -317,7 +317,7 @@ pub async fn import_backup_profile(conn: &Connection, text: &str) -> Result<Back
 
 // ---- Histórico --------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HistoryFormat {
     Csv,

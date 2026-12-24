@@ -156,12 +156,12 @@ pub async fn renderer_error(user: User, Json(b): Json<RendererError>) -> Json<Va
     let cut = |s: &str, n: usize| s.chars().take(n).collect::<String>();
     tracing::error!(
         target: "renderer",
-        via = "web",
-        actor = %user.actor.label(),
-        ip = %user.ip,
+        via = user.via_str(),
+        actor = %user.name,
+        ip = %user.ip_text(),
         source = %cut(b.source.as_deref().unwrap_or(""), 300),
         stack = %cut(b.stack.as_deref().unwrap_or(""), 4000),
-        "erro no painel web: {}",
+        "erro na tela: {}",
         cut(&b.message, 1000)
     );
     Json(json!(null))
