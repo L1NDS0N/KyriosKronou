@@ -169,13 +169,13 @@ Scenario 'Named pipe' {
   $refused = try { $net.Connect(3000); $net.WriteByte(1); $false } catch { $true } finally { $net.Dispose() }
   Check 'cliente pela rede é recusado' $refused
   Stop-Svc
-  $r = Start-As kyrana "$ps `"$new; `$w = `$p.WaitForConnectionAsync(); if (`$w.Wait(40000)) { `$b = New-Object byte[] 64; try { 'bytes=' + `$p.Read(`$b,0,64) } catch { 'bytes=0' } }; Start-Sleep 5`""
-  Check 'com o serviço parado, a conta comum ocupa o nome' (Until { Pipe-Ready } 20)
+  $r = Start-As kyrana "$ps `"$new; `$w = `$p.WaitForConnectionAsync(); 'pronto'; if (`$w.Wait(40000)) { `$b = New-Object byte[] 64; try { 'bytes=' + `$p.Read(`$b,0,64) } catch { 'bytes=0' } }; Start-Sleep 5`""
+  Check 'com o serviço parado, a conta comum ocupa o nome' (Until { (Get-Content -Raw $r.Out -ErrorAction SilentlyContinue) -match 'pronto' } 30)
   $c = Kyr tasks list --json
   Start-Sleep 7
   $got = Get-Content -Raw $r.Out -ErrorAction SilentlyContinue
   Write-Host "        cliente: $($c.Code) $($c.Text.Substring(0, [Math]::Min(200, $c.Text.Length)))"
-  Check 'o cliente não fala com o pipe dela' ($got -match 'bytes=0' -or -not $got) $got
+  Check 'o cliente não fala com o pipe dela' ($got -match 'bytes=0') $got
   $r.P.Kill($true)
   Start-Svc
   Check 'o serviço volta a atender' ((Kyr tasks list --json).Code -eq 0)

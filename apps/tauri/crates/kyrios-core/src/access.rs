@@ -351,8 +351,8 @@ mod tests {
         let root = d.path().join("KyriosChronos");
         std::fs::create_dir_all(root.join("logs")).unwrap();
         std::fs::write(root.join("logs/a.jsonl"), b"x").unwrap();
-        // A pasta temporária herda a conta de quem testa; `C:\ProgramData`,
-        // não. Sem cortar a herança ela conta como já liberada.
+        // Na pasta temporária quem testa já entra com a própria conta, que
+        // contaria como liberada. Parte do que há em `C:\ProgramData`.
         let o = std::process::Command::new("icacls").arg(&root).args(["/inheritance:r", "/remove:g", &format!("*{me}"), "/grant", "*S-1-5-32-544:(OI)(CI)F"]).output().unwrap();
         assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
         let before = crate::trusted::read(&root).unwrap();
