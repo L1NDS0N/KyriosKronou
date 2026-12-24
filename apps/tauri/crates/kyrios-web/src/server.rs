@@ -93,6 +93,8 @@ struct Inner {
     sessions: Sessions,
     identity: Box<dyn Identity>,
     flows: Mutex<HashMap<String, PendingFlow>>,
+    /// Conta GitHub verificada por conta do Windows (SID), para a tela Rede.
+    accounts: Mutex<HashMap<String, Actor>>,
     auth_limit: Limiter,
     api_limit: Limiter,
     /// Só com TLS na frente o cookie leva `Secure`.
@@ -111,6 +113,7 @@ impl WebState {
             sessions,
             identity,
             flows: Mutex::new(HashMap::new()),
+            accounts: Mutex::new(HashMap::new()),
             auth_limit: Limiter::new(20, Duration::from_secs(300)),
             api_limit: Limiter::new(600, Duration::from_secs(60)),
             https: false,
@@ -136,6 +139,12 @@ impl WebState {
     }
     pub fn sessions(&self) -> &Sessions {
         &self.0.sessions
+    }
+    pub(crate) fn identity(&self) -> &dyn Identity {
+        self.0.identity.as_ref()
+    }
+    pub(crate) fn accounts(&self) -> std::sync::MutexGuard<'_, HashMap<String, Actor>> {
+        self.0.accounts.lock().unwrap_or_else(|e| e.into_inner())
     }
     pub(crate) fn static_dir(&self) -> Option<&std::path::Path> {
         self.0.static_dir.as_deref()
@@ -168,13 +177,31 @@ fn same_origin(headers: &HeaderMap) -> bool {
     origin.split_once("://").map(|(_, h)| h) == Some(host)
 }
 
-/// Pessoa autenticada na requisição. Extrair isto já aplica sessão, allowlist
-/// relida do banco e, em método de escrita, origem e CSRF.
+/// De onde veio o pedido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    Web,
+    /// A janela, pelo canal local (`local.rs`).
+    Window,
+}
+
+/// Quem pede. Pela rede, extrair isto já aplica sessão, allowlist relida do
+/// banco e, em método de escrita, origem e CSRF. Pelo canal local a conta do
+/// Windows já foi identificada pela conexão, antes de chegar aqui.
+#[derive(Clone)]
 pub struct User {
-    pub actor: Actor,
+    /// Conta GitHub. Na janela só existe depois do login da tela Rede.
+    pub actor: Option<Actor>,
+    /// Como aparece na auditoria.
+    pub name: String,
     pub scopes: std::collections::BTreeSet<String>,
+    /// Id da sessão web, ou SID da conta do Windows.
     pub sid: String,
-    pub ip: IpAddr,
+    pub ip: Option<IpAddr>,
+    pub via: Via,
+    /// Conta da máquina que pode tudo: a senha guardada já é dela (ver
+    /// `kyrios_core::retarget`). Nunca pela rede.
+    pub full: bool,
 }
 
 impl User {
@@ -184,13 +211,47 @@ impl User {
         } else {
             // Recusa por escopo também é rastro: alguém tentando o que não pode.
             self.audit("web.forbidden", json!({ "scope": scope }), "denied");
-            Err(ApiError::forbidden())
+            Err(self.forbidden())
         }
+    }
+
+    fn forbidden(&self) -> ApiError {
+        match self.via {
+            Via::Web => ApiError::forbidden(),
+            Via::Window => ApiError::local(StatusCode::FORBIDDEN, "forbidden"),
+        }
+    }
+
+    /// O que muda o que o serviço executa ou quem entra: só acesso total.
+    pub(crate) fn need_full(&self) -> Result<(), ApiError> {
+        if self.full {
+            return Ok(());
+        }
+        self.audit("web.forbidden", json!({ "scope": "*" }), "denied");
+        Err(self.forbidden())
+    }
+
+    /// Autor de um pedido gravado (`web:carol#42`, `window:LOJA\\ana`).
+    pub(crate) fn origin(&self) -> String {
+        format!("{}:{}", self.via_str(), self.name)
+    }
+
+    pub(crate) fn via_str(&self) -> &'static str {
+        match self.via {
+            Via::Web => "web",
+            Via::Window => "window",
+        }
+    }
+
+    pub(crate) fn ip_text(&self) -> String {
+        self.ip.map(|i| i.to_string()).unwrap_or_else(|| "local".into())
     }
 
     /// Auditoria com autor e IP; `result` = success | failure | denied.
     pub(crate) fn audit(&self, action: &str, detail: Value, result: &str) {
-        tracing::info!(target: "audit", action, actor = %self.actor.label(), ip = %self.ip, via = "web", result, detail = %detail, "web");
+        // As rotas são as mesmas; a ação diz por onde veio (`window.task.create`).
+        let action = action.replacen("web", self.via_str(), 1);
+        tracing::info!(target: "audit", action, actor = %self.name, ip = %self.ip_text(), via = self.via_str(), result, detail = %detail, "web");
     }
 }
 
@@ -198,6 +259,11 @@ impl FromRequestParts<WebState> for User {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, st: &WebState) -> Result<Self, ApiError> {
+        // Só `local::identify` põe um `User` na requisição, e ele não está no
+        // caminho do servidor de rede.
+        if let Some(u) = parts.extensions.get::<User>() {
+            return Ok(u.clone());
+        }
         let raw = cookie(&parts.headers, session::COOKIE).ok_or_else(ApiError::unauthorized)?;
         let (sid, s) = st.0.sessions.resolve(&raw).ok_or_else(ApiError::unauthorized)?;
         let acc = access::load(&st.0.conn).await.map_err(internal)?;
@@ -218,7 +284,7 @@ impl FromRequestParts<WebState> for User {
                 return Err(ApiError::web(StatusCode::FORBIDDEN, "csrf"));
             }
         }
-        Ok(User { scopes: perms::expand(&entry.scopes), actor: s.actor, sid, ip })
+        Ok(User { scopes: perms::expand(&entry.scopes), name: s.actor.label(), actor: Some(s.actor), sid, ip: Some(ip), via: Via::Web, full: false })
     }
 }
 
@@ -330,11 +396,12 @@ async fn logout(State(st): State<WebState>, user: User) -> Response {
 }
 
 async fn me(State(st): State<WebState>, user: User) -> Json<Value> {
+    let actor = user.actor.as_ref();
     Json(json!({
-        "githubId": user.actor.github_id,
-        "login": user.actor.github_login,
-        "name": user.actor.github_name,
-        "avatar": user.actor.github_avatar,
+        "githubId": actor.map(|a| a.github_id),
+        "login": actor.map(|a| &a.github_login),
+        "name": actor.map(|a| &a.github_name),
+        "avatar": actor.map(|a| &a.github_avatar),
         "scopes": user.scopes,
         "csrf": st.0.sessions.csrf(&user.sid),
     }))

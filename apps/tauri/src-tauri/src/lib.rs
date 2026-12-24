@@ -2,6 +2,7 @@
 //! Regra de negócio não mora aqui — fica em `kyrios-core`.
 
 mod agenda;
+mod backend;
 mod commands;
 mod events;
 mod files;
@@ -35,12 +36,14 @@ const AUTOSTART_FLAG: &str = "--minimized";
 
 pub fn run() {
     use tracing_subscriber::prelude::*;
+    let via_service = backend::wants_service();
+    let log_dir = if via_service { backend::own_log_dir() } else { kyrios_core::logs::log_dir() };
     // Console para desenvolvimento + arquivo compartilhado com o serviço (a
     // tela Logs lê dele).
     tracing_subscriber::registry()
         // Sem filtro o console mostrava TRACE de cada consulta do libsql.
         .with(tracing_subscriber::fmt::layer().with_filter(tracing_subscriber::filter::LevelFilter::INFO))
-        .with(kyrios_core::logs::FileLayer::new(kyrios_core::logs::log_dir(), "gui"))
+        .with(kyrios_core::logs::FileLayer::new(log_dir, "gui"))
         .try_init()
         .ok();
 
@@ -50,6 +53,11 @@ pub fn run() {
     if let Some(p) = updater::plugin() {
         builder = builder.plugin(p);
     }
+    // "Iniciar com o Windows" reabre no mesmo modo.
+    let mut autostart = vec![AUTOSTART_FLAG];
+    if via_service {
+        autostart.push(backend::SERVICE_FLAG);
+    }
     let app = builder
         // Aberto pelo "Iniciar com o Windows": sobe escondido na bandeja.
         // Diálogo nativo só pelos comandos `browse_*` e dos import/export,
@@ -58,7 +66,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         // Navegação da janela restrita ao app; o resto vai para o navegador.
         .plugin(links::plugin())
-        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![AUTOSTART_FLAG])))
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(autostart)))
         .manage(tray::TrayState::default())
         .manage(updater::UpdaterState::default())
         .on_window_event(|w, e| {
@@ -71,26 +79,20 @@ pub fn run() {
                 }
             }
         })
-        .setup(|app| {
-            let db = startup::open_database()?;
-            let conn = db.conn().clone();
-            // Primeira abertura depois de substituir o Electron: traz tarefas e
-            // histórico. Falha aqui não impede o app de abrir; fica no log e o
-            // marcador não é gravado, então tenta de novo na próxima.
-            if let Err(e) = tauri::async_runtime::block_on(legacy::import_once(&conn, &legacy::legacy_config_dir(&paths::data_dir()))) {
-                tracing::error!("importação do Electron falhou: {e}");
+        .setup(move |app| {
+            if via_service {
+                tracing::info!("janela pelo serviço");
+                app.manage(kyrios_local::Client::new(kyrios_local::endpoint()));
+            } else {
+                open_direct(app)?;
             }
-            if let Err(e) = tauri::async_runtime::block_on(kyrios_web::access::import_legacy(&conn, &legacy::legacy_config_dir(&paths::data_dir()))) {
-                tracing::error!("importação da allowlist do Electron falhou: {e}");
-            }
-            let network = kyrios_core::syncthing::Network::new(conn.clone(), kyrios_core::syncthing::daemon::Daemon::new(kyrios_core::syncthing::home()));
-            let prefs = tauri::async_runtime::block_on(kyrios_core::settings::load(&conn)).unwrap_or_default();
-            app.state::<tray::TrayState>().close_to_tray.store(prefs.close_to_tray, std::sync::atomic::Ordering::SeqCst);
+            let handle = app.handle().clone();
+            let close_to_tray = tauri::async_runtime::block_on(backend::close_to_tray(&handle)).unwrap_or(true);
+            app.state::<tray::TrayState>().close_to_tray.store(close_to_tray, std::sync::atomic::Ordering::SeqCst);
             // Bandeja indisponível (ex.: Linux sem appindicator) não impede o
             // app de abrir; só desliga o esconder.
             // Medido: no Linux sem a biblioteca o tray dá panic (dlopen), não
             // erro. catch_unwind segura os dois casos.
-            let handle = app.handle().clone();
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tray::init(&handle))) {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => tracing::warn!("bandeja indisponível: {e}"),
@@ -101,18 +103,11 @@ pub fn run() {
                     let _ = w.hide();
                 }
             }
-            app.manage(AppState { db, network, actor: std::sync::Mutex::new(None) });
-
-            // A GUI disputa o lease como `Gui`: executa só se não houver serviço
-            // vivo, e fica passiva no instante em que o serviço aparece.
-            let hooks = Arc::new(events::WindowHooks(app.handle().clone()));
-            // Painel web: esta janela só hospeda quando é dona do lease (sem
-            // serviço vivo). Com o serviço, é ele quem abre a porta.
-            tauri::async_runtime::spawn(kyrios_web::host(conn.clone(), Role::Gui, kyrios_web::host::default_static_dir(), std::future::pending()));
-            tauri::async_runtime::spawn(Scheduler::new(conn, Role::Gui, hooks).run_forever());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            backend::window_backend,
+            backend::service_request,
             commands::list_tasks,
             commands::create_task,
             commands::update_task,
@@ -237,8 +232,36 @@ pub fn run() {
         if let RunEvent::Exit = event {
             // Saída limpa solta o lease: o serviço (ou outra janela) assume na
             // hora, sem esperar três heartbeats.
-            let state = handle.state::<AppState>();
-            let _ = tauri::async_runtime::block_on(Lease::new(state.db.conn(), Role::Gui).release());
+            if let Some(state) = handle.try_state::<AppState>() {
+                let _ = tauri::async_runtime::block_on(Lease::new(state.db.conn(), Role::Gui).release());
+            }
         }
     });
+}
+
+/// Modo direto: abre o banco, disputa o lease e hospeda o painel web se for a
+/// dona dele.
+fn open_direct(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let db = startup::open_database()?;
+    let conn = db.conn().clone();
+    // Primeira abertura depois de substituir o Electron: traz tarefas e
+    // histórico. Falha aqui não impede o app de abrir; fica no log e o
+    // marcador não é gravado, então tenta de novo na próxima.
+    if let Err(e) = tauri::async_runtime::block_on(legacy::import_once(&conn, &legacy::legacy_config_dir(&paths::data_dir()))) {
+        tracing::error!("importação do Electron falhou: {e}");
+    }
+    if let Err(e) = tauri::async_runtime::block_on(kyrios_web::access::import_legacy(&conn, &legacy::legacy_config_dir(&paths::data_dir()))) {
+        tracing::error!("importação da allowlist do Electron falhou: {e}");
+    }
+    let network = kyrios_core::syncthing::Network::new(conn.clone(), kyrios_core::syncthing::daemon::Daemon::new(kyrios_core::syncthing::home()));
+    app.manage(AppState { db, network, actor: std::sync::Mutex::new(None) });
+
+    // A GUI disputa o lease como `Gui`: executa só se não houver serviço
+    // vivo, e fica passiva no instante em que o serviço aparece.
+    let hooks = Arc::new(events::WindowHooks(app.handle().clone()));
+    // Painel web: esta janela só hospeda quando é dona do lease (sem
+    // serviço vivo). Com o serviço, é ele quem abre a porta.
+    tauri::async_runtime::spawn(kyrios_web::host(conn.clone(), Role::Gui, kyrios_web::host::default_static_dir(), std::future::pending()));
+    tauri::async_runtime::spawn(Scheduler::new(conn, Role::Gui, hooks).run_forever());
+    Ok(())
 }

@@ -5,7 +5,7 @@ import type { ApiError, WebMe } from './types';
 
 type Args = Record<string, unknown>;
 type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
-interface Target { method: Method; path: string; body?: unknown }
+export interface Target { method: Method; path: string; body?: unknown }
 
 const enc = encodeURIComponent;
 const qs = (q: Record<string, unknown>) => {

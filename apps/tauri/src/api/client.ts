@@ -1,12 +1,12 @@
 // Única porta do frontend para o backend. Nenhum componente chama `invoke`
 // direto: assim os nomes de comando ficam num lugar e a prévia no navegador
 // (sem Tauri) troca só este módulo.
-import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { mockBackend } from './mock';
 import { webCall } from './web';
+import { desktopCall } from './desktop';
 import type { MetricSample, MetricsCurrent, WebAccessView, WebLoginPoll, WebLoginStart, WebMe } from './types';
-import type { UpdateState } from './types';
+import type { ServiceAccount, UpdateState, WindowBackend } from './types';
 import type { BackupHistoryStats, FileFilter, PathOptions, PathValidation, Revealed, RunDetail, RunSummary, ScriptFile, ScriptType, SuggestResult } from './types';
 import type { BackupImportReport, CalendarData, ExportDone, HistoryExportFormat, PendingSchedule, ScheduleAdvice, ScheduleExclude, TaskImportReport } from './types';
 import type { TrayLabels, WindowPrefs } from './types';
@@ -27,9 +27,15 @@ export const isWeb = import.meta.env.MODE === 'web';
 export const surface: 'desktop' | 'web' | 'preview' = isWeb ? 'web' : isTauri ? 'desktop' : 'preview';
 
 type Args = Record<string, unknown>;
-const call = <T>(cmd: string, args?: Args): Promise<T> => (isWeb ? webCall<T>(cmd, args) : isTauri ? invoke<T>(cmd, args) : mockBackend<T>(cmd, args));
+const call = <T>(cmd: string, args?: Args): Promise<T> => (isWeb ? webCall<T>(cmd, args) : isTauri ? desktopCall<T>(cmd, args) : mockBackend<T>(cmd, args));
 
 export const api = {
+  /** De onde a janela lê: o banco direto ou o serviço (`--via-service`). */
+  backend: {
+    mode: () => call<WindowBackend>('window_backend'),
+    /** Só no modo serviço: a conta do Windows e o que ela pode. */
+    account: () => call<ServiceAccount>('service_account'),
+  },
   tasks: {
     list: () => call<Task[]>('list_tasks'),
     create: (input: TaskInput) => call<Task>('create_task', { input }),

@@ -8,8 +8,9 @@ use kyrios_core::model::{DashboardStats, HistoryEntry, Task, TaskInput};
 use kyrios_core::repo::{self, HistoryRepo, TaskRepo};
 use kyrios_core::{scheduler, Result};
 use serde::Serialize;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
+use crate::backend::{self, AppResult, Backend};
 use crate::events::{self, WindowHooks};
 use crate::AppState;
 
@@ -415,8 +416,17 @@ pub async fn read_logs(kind: LogKind, days: Option<u32>, limit: Option<usize>) -
 }
 
 /// Exporta o que está no disco (não o que a tela filtrou) e devolve o caminho.
+/// No modo serviço o arquivo vai para Downloads: a pasta de dados não é desta
+/// conta.
 #[tauri::command]
-pub async fn export_logs(kind: LogKind, format: ExportFormat, days: Option<u32>) -> Result<String> {
+pub async fn export_logs(app: AppHandle, kind: LogKind, format: ExportFormat, days: Option<u32>) -> AppResult<String> {
+    if let Backend::Service(c) = backend::of(&app) {
+        let body = serde_json::json!({ "kind": kind, "format": format, "days": days });
+        let v = backend::request(&c, "POST", "/local/logs/export", Some(&body)).await?;
+        let dir = app.path().download_dir().map_err(std::io::Error::other)?;
+        let path = logs::write_export(&dir, kind, format, v["text"].as_str().unwrap_or_default())?;
+        return Ok(path.display().to_string());
+    }
     let days = days.unwrap_or(7).min(logs::KEEP_DAYS as u32);
     let dir = logs::log_dir();
     let entries = logs::read(&dir, kind, days, usize::MAX, Local::now().date_naive());

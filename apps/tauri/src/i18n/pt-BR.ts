@@ -9,7 +9,7 @@ export const ptBR = {
   },
   common: {
     refresh: 'Atualizar', save: 'Salvar', cancel: 'Cancelar', delete: 'Excluir', edit: 'Editar', create: 'Criar',
-    search: 'Buscar…', enabled: 'Ativa', disabled: 'Desativada', loading: 'Carregando…', confirmDelete: 'Excluir “{name}”? Esta ação não pode ser desfeita.',
+    search: 'Buscar…', enabled: 'Ativa', disabled: 'Desativada', loading: 'Carregando…', retry: 'Tentar de novo', confirmDelete: 'Excluir “{name}”? Esta ação não pode ser desfeita.',
   },
   dashboard: {
     totalTasks: 'Total de Tarefas', active: 'Ativas', successToday: 'Sucessos Hoje', errorsToday: 'Erros Hoje', recentHistory: 'Histórico Recente',
@@ -45,6 +45,12 @@ export const ptBR = {
     controlFailed: 'O serviço não respondeu ao comando. Veja logs\\service.log na pasta de dados.',
     binaryMissing: 'O executável do serviço não foi encontrado ao lado do app.',
     unsupported: 'O serviço só existe no Windows.',
+    offline: 'O serviço não está atendendo.', connectionLost: 'A conexão com o serviço caiu. Confira o resultado antes de repetir.',
+    forbidden: 'Sua conta do Windows não tem permissão para isto.', notAllowed: 'Sua conta do Windows não está liberada para usar o serviço.',
+    blockedTitle: 'Sem acesso ao serviço', notAllowedHint: 'Um administrador libera em um terminal elevado:',
+    offlineTitle: 'O serviço não está atendendo', offlineBody: 'Esta janela só mostra e configura o que o serviço executa. Enquanto ele estiver parado, nada roda.',
+    offlineNotInstalled: 'Esta janela foi aberta para usar o serviço, mas ele não está instalado. Abra o Kyrios Chronos pelo atalho normal.',
+    viaHint: 'Janela pelo serviço, com esta conta do Windows',
   },
   legacy: {
     title: 'Vindo da versão anterior',

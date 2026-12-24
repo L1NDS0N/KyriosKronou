@@ -17,6 +17,10 @@ impl ApiError {
     pub fn web(status: StatusCode, what: &str) -> Self {
         Self { status, code: format!("web.{what}"), message: String::new() }
     }
+    /// Recusa do canal local (`service.*`): a janela traduz.
+    pub fn local(status: StatusCode, what: &str) -> Self {
+        Self { status, code: format!("service.{what}"), message: String::new() }
+    }
     pub fn unauthorized() -> Self {
         Self::web(StatusCode::UNAUTHORIZED, "unauthorized")
     }

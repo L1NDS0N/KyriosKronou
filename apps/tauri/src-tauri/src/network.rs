@@ -192,15 +192,30 @@ pub async fn network_resume_folder(state: State<'_, AppState>, id: String) -> Re
 /// Instala o Syncthing pelo Chocolatey no processo elevado (UAC). Nada da
 /// tela vai para o script: o argumento é uma palavra fixa.
 #[tauri::command]
-pub async fn network_install(state: State<'_, AppState>) -> std::result::Result<DaemonStatus, crate::service::ServiceError> {
+pub async fn network_install(app: tauri::AppHandle) -> crate::backend::AppResult<Value> {
+    use crate::backend::{of, request, AppError, Backend};
     use kyrios_core::syncthing::installer;
-    let _ = installer::take_result(); // resultado velho não se passa por este
+    // O processo elevado deixa o motivo de uma falha na pasta de dados; no
+    // modo serviço quem lê (e apaga) é o serviço.
+    let backend = of(&app);
+    let take = || async {
+        match &backend {
+            Backend::Direct(_) => installer::take_result().and_then(|r| r.err()),
+            Backend::Service(c) => request(c, "POST", "/local/network/install-result", None).await.ok().and_then(|v| v["error"].as_str().map(String::from)),
+        }
+    };
+    let _ = take().await; // resultado velho não se passa por este
     let elevated = crate::service::elevate("syncthing-install").await;
-    match installer::take_result() {
-        Some(Err(code)) => return Err(crate::service::ServiceError::from_core(&Error::Network(code))),
-        Some(Ok(_)) => {}
-        None => elevated?,
+    if let Some(code) = take().await {
+        return Err(Error::Network(code).into());
     }
-    state.network.daemon.forget_detection().await;
-    Ok(state.network.status().await)
+    elevated.map_err(|e| AppError { code: e.code.into(), message: e.message })?;
+    match &backend {
+        Backend::Service(c) => request(c, "GET", "/api/network/status", None).await,
+        Backend::Direct(_) => {
+            let state = tauri::Manager::state::<AppState>(&app);
+            state.network.daemon.forget_detection().await;
+            Ok(serde_json::to_value(state.network.status().await).map_err(Error::from)?)
+        }
+    }
 }

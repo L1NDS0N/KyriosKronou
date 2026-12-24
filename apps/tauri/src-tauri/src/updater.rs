@@ -107,7 +107,12 @@ pub async fn update_check(app: AppHandle) -> UpdateState {
 /// Execuções em curso nesta máquina. As do serviço só aparecem no banco; o
 /// contador deste processo cobre o que não vira execução (compactação).
 async fn busy(app: &AppHandle) -> usize {
-    let live = kyrios_core::runs::active(app.state::<crate::AppState>().db.conn()).await.map(|r| r.len()).unwrap_or(0);
+    use crate::backend::{self, Backend};
+    let live = match backend::of(app) {
+        Backend::Direct(conn) => kyrios_core::runs::active(&conn).await.map(|r| r.len()).unwrap_or(0),
+        // Serviço parado: não há o que interromper.
+        Backend::Service(c) => backend::fetch(&c, "GET", "/local/busy", None).await.unwrap_or(0),
+    };
     live.max(kyrios_core::scheduler::running_work())
 }
 

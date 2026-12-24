@@ -15,7 +15,7 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
-use crate::AppState;
+use crate::backend::{self, AppResult, Backend};
 
 const TRAY_ID: &str = "main";
 /// Quanto o menu pode ficar desatualizado em relação às tarefas e backups.
@@ -102,12 +102,10 @@ fn on_menu(app: &AppHandle, id: &str) {
         "close_to_tray" => {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
-                let state = app.state::<AppState>();
-                let mut s = kyrios_core::settings::load(state.db.conn()).await.unwrap_or_default();
-                s.close_to_tray = !s.close_to_tray;
-                if kyrios_core::settings::save(state.db.conn(), &s).await.is_ok() {
-                    app.state::<TrayState>().close_to_tray.store(s.close_to_tray, Ordering::SeqCst);
-                    let _ = app.emit("settings://changed", &s);
+                let on = !app.state::<TrayState>().close_to_tray.load(Ordering::SeqCst);
+                if backend::set_close_to_tray(&app, on).await.is_ok() {
+                    app.state::<TrayState>().close_to_tray.store(on, Ordering::SeqCst);
+                    let _ = app.emit("settings://changed", serde_json::json!({ "closeToTray": on }));
                 }
                 rebuild(&app).await;
             });
@@ -122,18 +120,48 @@ fn on_menu(app: &AppHandle, id: &str) {
                 // onde a prévia e a confirmação existem.
                 let (app, task) = (app.clone(), task.to_string());
                 tauri::async_runtime::spawn(async move {
-                    if let Err(e) = crate::commands::run_task_now(app.clone(), app.state(), task.clone()).await {
-                        tracing::warn!(task, "execução pela bandeja falhou: {e}");
+                    if let Err(e) = run(&app, "tasks", &task).await {
+                        tracing::warn!(task, "execução pela bandeja falhou: {} {}", e.code, e.message);
                     }
                 });
             } else if let Some(profile) = id.strip_prefix("backup:") {
                 let (app, profile) = (app.clone(), profile.to_string());
                 tauri::async_runtime::spawn(async move {
-                    if let Err(e) = crate::commands::run_backup_now(app.clone(), app.state(), profile.clone()).await {
-                        tracing::warn!(profile, "backup pela bandeja falhou: {e}");
+                    if let Err(e) = run(&app, "backups", &profile).await {
+                        tracing::warn!(profile, "backup pela bandeja falhou: {} {}", e.code, e.message);
                     }
                 });
             }
+        }
+    }
+}
+
+async fn run(app: &AppHandle, kind: &str, id: &str) -> AppResult<()> {
+    match (backend::of(app), kind) {
+        // O mesmo comando da tela: executa e avisa as telas do fim.
+        (Backend::Service(_), _) => backend::service_request(app.clone(), "POST".into(), format!("/api/{kind}/{}/run", backend::segment(id)), None).await.map(drop),
+        (Backend::Direct(_), "tasks") => Ok(crate::commands::run_task_now(app.clone(), app.state(), id.into()).await.map(drop)?),
+        (Backend::Direct(_), _) => Ok(crate::commands::run_backup_now(app.clone(), app.state(), id.into()).await.map(drop)?),
+    }
+}
+
+#[derive(Deserialize)]
+struct Entry {
+    id: String,
+    name: String,
+}
+
+/// Tarefas e backups do menu. O que não der para ler (serviço parado, conta
+/// sem o escopo) aparece vazio.
+async fn entries(app: &AppHandle) -> (Vec<Entry>, Vec<Entry>) {
+    match backend::of(app) {
+        Backend::Direct(conn) => (
+            TaskRepo(&conn).list().await.unwrap_or_default().into_iter().map(|t| Entry { id: t.id, name: t.name }).collect(),
+            BackupRepo(&conn).list().await.unwrap_or_default().into_iter().map(|b| Entry { id: b.id, name: b.name }).collect(),
+        ),
+        Backend::Service(c) => {
+            let (tasks, backups) = tokio::join!(backend::fetch(&c, "GET", "/api/tasks", None), backend::fetch(&c, "GET", "/api/backups", None));
+            (tasks.unwrap_or_default(), backups.unwrap_or_default())
         }
     }
 }
@@ -142,9 +170,7 @@ fn on_menu(app: &AppHandle, id: &str) {
 pub async fn rebuild(app: &AppHandle) {
     let Some(l) = app.state::<TrayState>().labels.lock().ok().and_then(|g| g.clone()) else { return };
     let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
-    let conn = app.state::<AppState>().db.conn().clone();
-    let tasks = TaskRepo(&conn).list().await.unwrap_or_default();
-    let backups = BackupRepo(&conn).list().await.unwrap_or_default();
+    let (tasks, backups) = entries(app).await;
     let close = app.state::<TrayState>().close_to_tray.load(Ordering::SeqCst);
     match build_menu(app, &l, &tasks, &backups, close) {
         Ok(menu) => {
@@ -155,7 +181,7 @@ pub async fn rebuild(app: &AppHandle) {
     }
 }
 
-fn build_menu(app: &AppHandle, l: &TrayLabels, tasks: &[kyrios_core::model::Task], backups: &[kyrios_core::backup::BackupProfile], close: bool) -> tauri::Result<Menu<tauri::Wry>> {
+fn build_menu(app: &AppHandle, l: &TrayLabels, tasks: &[Entry], backups: &[Entry], close: bool) -> tauri::Result<Menu<tauri::Wry>> {
     let item = |id: String, text: &str, enabled: bool| MenuItem::with_id(app, id, text, enabled, None::<&str>);
     let task_menu = Submenu::with_id(app, "tasks", &l.run_task, true)?;
     if tasks.is_empty() {
@@ -217,28 +243,25 @@ fn autostart_enabled(app: &AppHandle) -> bool {
 }
 
 #[tauri::command]
-pub async fn get_window_prefs(app: AppHandle, state: State<'_, AppState>) -> kyrios_core::Result<WindowPrefs> {
-    let s = kyrios_core::settings::load(state.db.conn()).await?;
-    Ok(WindowPrefs { close_to_tray: s.close_to_tray, autostart: autostart_enabled(&app) })
+pub async fn get_window_prefs(app: AppHandle) -> AppResult<WindowPrefs> {
+    Ok(WindowPrefs { close_to_tray: backend::close_to_tray(&app).await?, autostart: autostart_enabled(&app) })
 }
 
 #[tauri::command]
-pub async fn set_window_prefs(app: AppHandle, state: State<'_, AppState>, prefs: WindowPrefs) -> kyrios_core::Result<WindowPrefs> {
+pub async fn set_window_prefs(app: AppHandle, prefs: WindowPrefs) -> AppResult<WindowPrefs> {
     use tauri_plugin_autostart::ManagerExt;
-    let mut s = kyrios_core::settings::load(state.db.conn()).await?;
-    s.close_to_tray = prefs.close_to_tray;
-    kyrios_core::settings::save(state.db.conn(), &s).await?;
-    app.state::<TrayState>().close_to_tray.store(s.close_to_tray, Ordering::SeqCst);
+    backend::set_close_to_tray(&app, prefs.close_to_tray).await?;
+    app.state::<TrayState>().close_to_tray.store(prefs.close_to_tray, Ordering::SeqCst);
     if prefs.autostart != autostart_enabled(&app) {
         let al = app.autolaunch();
         let r = if prefs.autostart { al.enable() } else { al.disable() };
         if let Err(e) = r {
-            return Err(kyrios_core::Error::Io(std::io::Error::other(e.to_string())));
+            return Err(std::io::Error::other(e.to_string()).into());
         }
     }
-    tracing::info!(target: "audit", close_to_tray = s.close_to_tray, autostart = prefs.autostart, "preferências da janela alteradas");
+    tracing::info!(target: "audit", close_to_tray = prefs.close_to_tray, autostart = prefs.autostart, "preferências da janela alteradas");
     rebuild(&app).await;
-    Ok(WindowPrefs { close_to_tray: s.close_to_tray, autostart: autostart_enabled(&app) })
+    Ok(WindowPrefs { close_to_tray: prefs.close_to_tray, autostart: autostart_enabled(&app) })
 }
 
 #[cfg(test)]

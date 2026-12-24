@@ -52,8 +52,9 @@ export const ROUTES = [
 
 export type RouteId = (typeof ROUTES)[number]['id'];
 
-/** Telas do menu. Na web: sem as da máquina e só as que os escopos da conta
- *  deixam ver (`scopes` já vem expandido pelo servidor). */
-export function visibleRoutes(web: boolean, scopes: readonly string[] = []): Route[] {
-  return (ROUTES as readonly Route[]).filter((r) => (web ? !r.desktopOnly && (!r.scope || scopes.includes(r.scope)) : !r.webOnly));
+/** Telas do menu. Na web: sem as da máquina. Com `scopes` (web, ou janela pelo
+ *  serviço), só as que a conta pode ver; já vêm expandidos pelo servidor. */
+export function visibleRoutes(web: boolean, scopes?: readonly string[]): Route[] {
+  const can = (r: Route) => (!scopes && !web) || !r.scope || (scopes ?? []).includes(r.scope);
+  return (ROUTES as readonly Route[]).filter((r) => can(r) && !(web ? r.desktopOnly : r.webOnly));
 }

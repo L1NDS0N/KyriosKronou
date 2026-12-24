@@ -220,12 +220,16 @@ pub fn render(entries: &[LogEntry], fmt: ExportFormat) -> Result<String> {
 /// Grava a exportação em `dir/exports` e devolve o caminho. O nome é montado
 /// aqui, nunca vindo da tela.
 pub fn export(dir: &Path, kind: LogKind, fmt: ExportFormat, entries: &[LogEntry]) -> Result<PathBuf> {
-    let out = dir.join("exports");
-    std::fs::create_dir_all(&out)?;
+    write_export(&dir.join("exports"), kind, fmt, &render(entries, fmt)?)
+}
+
+/// Grava em `out` com o nome de sempre (tipo e data) e devolve o caminho.
+pub fn write_export(out: &Path, kind: LogKind, fmt: ExportFormat, text: &str) -> Result<PathBuf> {
+    std::fs::create_dir_all(out)?;
     let kind = match kind { LogKind::App => "logs", LogKind::Errors => "errors", LogKind::Audit => "audit" };
     let ext = match fmt { ExportFormat::Json => "json", ExportFormat::Csv => "csv" };
     let path = out.join(format!("kyrios-{kind}-{}.{ext}", Local::now().format("%Y%m%d-%H%M%S")));
-    std::fs::write(&path, render(entries, fmt)?).map_err(Error::Io)?;
+    std::fs::write(&path, text).map_err(Error::Io)?;
     Ok(path)
 }
 

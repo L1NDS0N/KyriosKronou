@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { LogOut } from 'lucide-react';
 import { api, EVENTS, isWeb } from './api/client';
-import type { WebMe } from './api/types';
+import type { ServiceAccount, WebMe } from './api/types';
 import { useEvent } from './hooks/useEvent';
 import { visibleRoutes, type RouteId } from './app/routes';
-import { NavigationContext } from './app/navigation';
+import { AccountContext, NavigationContext } from './app/navigation';
 import { AppShell } from './components/layout/AppShell';
 import { SchedulerPill } from './components/layout/SchedulerPill';
 import { UpdatePill } from './components/layout/UpdatePill';
@@ -19,10 +19,19 @@ const LANGS: { code: Lang; label: string }[] = [
 
 const UPDATE_CHECK_DELAY_MS = 15_000;
 
-/** `me` só existe no painel web: escopos da conta e botão de sair. */
-export function App({ me, onLogout }: { me?: WebMe; onLogout?(): void } = {}) {
+interface Props {
+  /** Só no painel web: escopos da conta e botão de sair. */
+  me?: WebMe;
+  onLogout?(): void;
+  /** Só na janela pelo serviço: a conta do Windows. */
+  account?: ServiceAccount;
+  /** Aviso acima da tela (serviço parado). */
+  notice?: ReactNode;
+}
+
+export function App({ me, onLogout, account, notice }: Props = {}) {
   const { t, lang, setLang } = useI18n();
-  const routes = useMemo(() => visibleRoutes(isWeb, me?.scopes), [me]);
+  const routes = useMemo(() => visibleRoutes(isWeb, me?.scopes ?? account?.scopes), [me, account]);
   const [route, setRoute] = useState<RouteId>((routes[0]?.id ?? 'dashboard') as RouteId);
   // No navegador o link já abre fora do painel; a política é da janela.
   useExternalLinks(!isWeb);
@@ -52,6 +61,7 @@ export function App({ me, onLogout }: { me?: WebMe; onLogout?(): void } = {}) {
     <>
       {!isWeb && <UpdatePill onOpen={() => setRoute('settings')} />}
       <SchedulerPill />
+      {account && <span className="pill" title={t('service.viaHint')}>{account.name}</span>}
       {me && <span className="pill" title={me.name}>{t('web.signedAs', { login: me.login })}</span>}
       {LANGS.map((l) => (
         <button key={l.code} type="button" className="btn" data-size="sm" aria-pressed={lang === l.code} data-variant={lang === l.code ? 'primary' : undefined} onClick={() => setLang(l.code)}>
@@ -65,8 +75,9 @@ export function App({ me, onLogout }: { me?: WebMe; onLogout?(): void } = {}) {
   );
 
   return (
-    <AppShell route={route} routes={routes} onNavigate={setRoute} title={current ? t(current.label) : ''} topbarRight={topbarRight} footer={!me || me.scopes.includes('runs:view') ? <RunStatusBar /> : undefined}>
-      {Page ? <NavigationContext.Provider value={navigate}><Page /></NavigationContext.Provider> : <p className="field-hint">{t('web.forbidden')}</p>}
+    <AppShell route={route} routes={routes} onNavigate={setRoute} title={current ? t(current.label) : ''} topbarRight={topbarRight} footer={!(me ?? account) || (me ?? account)?.scopes.includes('runs:view') ? <RunStatusBar /> : undefined}>
+      {notice}
+      {Page ? <NavigationContext.Provider value={navigate}><AccountContext.Provider value={account}><Page /></AccountContext.Provider></NavigationContext.Provider> : <p className="field-hint">{t('web.forbidden')}</p>}
     </AppShell>
   );
 }
