@@ -160,9 +160,9 @@ describe('SmartCron: a descricao vai pelo i18n', () => {
     // que a descrição não tem mais literal em inglês dentro do código.
     i18n.setLang('pt-BR');
     try {
-      expect(novo('0 3 * * *').getDescription()).to.equal('Executa às 0:03');
+      expect(novo('0 3 * * *').getDescription()).to.equal('Executa às 03:00');
       i18n.setLang('en');
-      expect(novo('0 3 * * *').getDescription()).to.equal('Runs at 0:03');
+      expect(novo('0 3 * * *').getDescription()).to.equal('Runs at 03:00');
     } finally {
       i18n.setLang('en');
     }
@@ -223,8 +223,11 @@ describe('SmartCron: casamento de um campo', () => {
 
   it('lida com passo junto de intervalo', () => {
     const c = novo('* * * * *');
-    expect(c.matchesField(6, '1-10/2', 0, 59)).to.equal(true);
-    expect(c.matchesField(7, '1-10/2', 0, 59)).to.equal(false);
+    // O passo conta do início do intervalo: 1, 3, 5, 7, 9.
+    expect(c.matchesField(7, '1-10/2', 0, 59)).to.equal(true);
+    expect(c.matchesField(6, '1-10/2', 0, 59)).to.equal(false);
+    // E o intervalo vale: antes "1-10/2" casava também com 40.
+    expect(c.matchesField(40, '1-10/2', 0, 59)).to.equal(false);
   });
 });
 
@@ -301,5 +304,25 @@ describe('SmartCron: conflito de agenda é assíncrono e some quando não há ho
     c.container = { querySelector: (sel) => (sel === '#cron-conflicts' ? hostFake() : null) };
     await c._doCheckConflicts();
     expect(recebidos[0].excludeId).to.equal('t1');
+  });
+});
+
+describe('SmartCron e CronParser: a prévia e o agendador concordam', () => {
+  const CronParser = require('../src/main/cronParser');
+  const parser = new CronParser();
+
+  for (const expr of ['0 2 * * 7', '0 2 * * 5-7', '0 2 * * 1-3,5', '5/15 * * * *', '0 9-17/2 * * *', '0 0 */2 * *', '0 3 1,15 * *']) {
+    it(expr, () => {
+      expect(novo(expr).isValid()).to.equal(true);
+      expect(parser.validate(expr)).to.equal(true);
+      const previa = novo(expr).getNextRun();
+      expect(previa, 'a tela mostra a próxima execução').to.not.equal(null);
+      expect(previa.getTime()).to.equal(parser.getNextRunTime(expr).getTime());
+    });
+  }
+
+  it('descreve lista com intervalo e domingo como 7', () => {
+    expect(novo('0 2 * * 1-3,7').getDescription()).to.contain('Mon-Wed,Sun');
+    expect(novo('5 * * * *').getDescription()).to.equal(`${i18n.t('cron.everyHour')} · ${i18n.t('cron.minute')} 5`);
   });
 });

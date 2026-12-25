@@ -221,4 +221,92 @@ describe('CronParser', () => {
       expect(parser.matchesField(3, '1,5,10', 0, 59)).to.be.false;
     });
   });
+
+  // ─── Tudo o que é aceito roda ───
+  // validate() aceitava "7", "mon" e "1-3,5"; o agendador nunca casava com o
+  // domingo, a segunda e o 5. A tarefa aparecia salva e ativa, e não rodava.
+  describe('o que validate() aceita, o agendador cumpre', () => {
+    // 2026-01-18 é domingo
+    const dias = (expr) => [18, 19, 20, 21, 22, 23, 24]
+      .filter(d => parser.shouldRunAt(expr, new Date(2026, 0, d, 2, 0)))
+      .map(d => d - 18);
+    const casos = {
+      '0 2 * * 7': [0], '0 2 * * 0': [0], '0 2 * * mon': [1], '0 2 * * MON-FRI': [1, 2, 3, 4, 5],
+      '0 2 * * 5-7': [0, 5, 6], '0 2 * * 1-3,5': [1, 2, 3, 5], '0 2 * * sat,sun': [0, 6], '0 2 * jan *': [0, 1, 2, 3, 4, 5, 6],
+    };
+    for (const [expr, esperado] of Object.entries(casos)) {
+      it(expr, () => {
+        expect(parser.validate(expr)).to.be.true;
+        expect(dias(expr)).to.deep.equal(esperado);
+        expect(parser.getNextRunTime(expr)).to.be.an.instanceOf(Date);
+      });
+    }
+
+    it('o passo respeita o intervalo e o início', () => {
+      const horas = (expr) => Array.from({ length: 24 }, (_, h) => h).filter(h => parser.shouldRunAt(expr, new Date(2026, 0, 18, h, 0)));
+      // Antes rodava também às 0h, 2h, 4h...: só o passo era lido.
+      expect(horas('0 9-17/2 * * *')).to.deep.equal([9, 11, 13, 15, 17]);
+      expect(horas('0 1/6 * * *')).to.deep.equal([1, 7, 13, 19]);
+      expect(horas('0 0/12 * * *')).to.deep.equal([0, 12]);
+      expect(horas('0 */6 * * *')).to.deep.equal([0, 6, 12, 18]);
+    });
+
+    it('recusa lista vazia, passo zero e base fora da faixa', () => {
+      for (const expr of ['1,,2 * * * *', '99/5 * * * *', '0 1-30/2 * * *', '*/0 * * * *', '-5 * * * *']) {
+        expect(parser.validate(expr), expr).to.be.false;
+      }
+    });
+  });
+
+  describe('getDescription() em hora:minuto', () => {
+    it('3 da manhã não aparece como 0:03', () => {
+      expect(parser.getDescription('0 3 * * *')).to.equal('At 03:00 daily');
+      expect(parser.getDescription('5 * * * *')).to.equal('Every hour at minute 5');
+      expect(parser.getDescription('0 2 * * 1-3,7')).to.equal('At 02:00, Monday-Wednesday,Sunday');
+    });
+  });
+
+  // O modo "serviço próprio" roda num script PowerShell com a sua leitura do
+  // cron, que só entende "*", "*/n" e lista de números.
+  describe('scripts do modo serviço', () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const logger = { log() {}, audit() {} };
+    let dir;
+    beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kyrios-wrap-')); });
+    afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const gerar = (cron) => {
+      const config = { configDir: path.join(dir, 'config'), getSetting: () => '' };
+      fs.mkdirSync(config.configDir, { recursive: true });
+      const WrapperGenerator = require('../src/main/wrapperGenerator');
+      const BackupManager = require('../src/main/backupManager');
+      const { wrapperPath } = new WrapperGenerator(config, logger)
+        .generateWrapper({ Id: 't', Name: 'T', ScriptPath: '/x/y.bat', CronExpression: cron });
+      return {
+        tarefa: fs.readFileSync(wrapperPath, 'utf8'),
+        backup: new BackupManager(config, logger).generateBackupWrapper({ Id: 'b', Name: 'B', CronExpression: cron }),
+      };
+    };
+
+    it('recebem a agenda na forma que entendem', () => {
+      for (const texto of Object.values(gerar('*/15 9-11 1/10 * mon-wed,7'))) {
+        expect(texto).to.include('$CronMinute = "*/15"');
+        expect(texto).to.include('$CronHour = "9,10,11"');
+        expect(texto).to.include('$CronDay = "1,11,21,31"');
+        expect(texto).to.include('$CronMonth = "*"');
+        expect(texto).to.include('$CronDow = "0,1,2,3"');
+      }
+    });
+
+    it('a trava de repetição leva a data: com o minuto só, "0 2 * * *" rodava uma vez e nunca mais', () => {
+      for (const texto of Object.values(gerar('0 2 * * *'))) {
+        expect(texto).to.include('$runKey = $now.ToString("yyyyMMddHHmm")');
+        expect(texto).to.include('if ($runKey -ne $lastRunKey)');
+        expect(texto).to.include('$lastRunKey = $runKey');
+        expect(texto).to.not.include('lastRunMinute');
+      }
+    });
+  });
 });

@@ -244,6 +244,14 @@ class SmartCronInput {
 
   validateField(value, min, max) {
     if (!value || value === '*') return true;
+    // A lista vem primeiro: "1-3,5" é uma lista que contém um intervalo.
+    if (value.includes(',')) {
+      const parts = value.split(',');
+      // "1,,2" e ",5" não são cron: elemento vazio era aceito porque o
+      // topo do método trata campo não preenchido como "ainda digitando".
+      if (parts.some((p) => !p.trim())) return false;
+      return parts.every(v => this.validateField(v.trim(), min, max));
+    }
     if (value.includes('/')) {
       const [base, step] = value.split('/');
       if (!this.isWholeNumber(step) || Number(step) < 1) return false;
@@ -257,13 +265,6 @@ class SmartCronInput {
       const [a, b] = value.split('-');
       if (!this.isWholeNumber(a) || !this.isWholeNumber(b)) return false;
       return Number(a) >= min && Number(b) <= max && Number(a) <= Number(b);
-    }
-    if (value.includes(',')) {
-      const parts = value.split(',');
-      // "1,,2" e ",5" não são cron: elemento vazio era aceito porque o
-      // topo do método trata campo não preenchido como "ainda digitando".
-      if (parts.some((p) => !p.trim())) return false;
-      return parts.every(v => this.validateField(v.trim(), min, max));
     }
     if (!this.isWholeNumber(value)) return false;
     const num = Number(value);
@@ -317,22 +318,18 @@ class SmartCronInput {
 
     // As chaves existiam nos dois dicionários desde o começo e não eram
     // usadas: a descrição saía em inglês dentro de um app em português.
-    let desc = i18n.t('cron.runsAt');
-    desc += ` ${min === '*' ? 0 : min}`;
-    desc += hour === '*'
-      ? ` ${i18n.t('cron.daily').toLowerCase()}`
-      : `:${hour.padStart(2, '0')}`;
+    // Era minuto:hora: "0 3 * * *", das 3 da manhã, aparecia como "0:03".
+    let desc;
+    if (hour === '*') desc = `${i18n.t('cron.everyHour')} · ${i18n.t('cron.minute')} ${min}`;
+    else if (min === '*') desc = `${i18n.t('cron.everyMinute')} · ${i18n.t('cron.hour')} ${hour}`;
+    else desc = `${i18n.t('cron.runsAt')} ${hour.padStart(2, '0')}:${min.padStart(2, '0')}`;
 
     if (dom !== '*') desc += ` · ${i18n.t('cron.day')} ${dom}`;
     if (month !== '*') desc += ` · ${i18n.t('cron.month')} ${month}`;
     if (dow !== '*') {
       const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-      if (dow.includes('-')) {
-        const [s, e] = dow.split('-');
-        desc += ` · ${dayNames[s]}-${dayNames[e]}`;
-      } else {
-        desc += ` · ${dayNames[dow] || dow}`;
-      }
+      // 7 também é domingo.
+      desc += ` · ${dow.includes('/') ? dow : dow.replace(/\d+/g, (n) => dayNames[n % 7])}`;
     }
 
     return desc;
@@ -373,19 +370,16 @@ class SmartCronInput {
     return null;
   }
 
+  // As mesmas regras do cronParser do main: a prévia não pode prometer um
+  // horário que o agendador não cumpre.
   matchesField(current, expr, min, max) {
-    if (expr === '*') return true;
-    if (expr.includes('/')) {
-      const step = parseInt(expr.split('/')[1], 10);
-      return current % step === 0;
-    }
-    if (expr.includes('-')) {
-      const [a, b] = expr.split('-').map(Number);
-      return current >= a && current <= b;
-    }
-    if (expr.includes(',')) {
-      return expr.split(',').map(Number).includes(current);
-    }
-    return current === parseInt(expr, 10);
+    if (expr.includes(',')) return expr.split(',').some((item) => this.matchesField(current, item.trim(), min, max));
+    // Domingo é 0 e 7, e o getDay() só devolve 0.
+    if (max === 7 && current === 0 && expr !== '*' && !expr.startsWith('*/') && this.matchesField(7, expr, min, max)) return true;
+    const [base, stepText] = expr.split('/');
+    const step = stepText === undefined ? 1 : parseInt(stepText, 10);
+    if (base === '*') return current % step === 0;
+    const [start, end = stepText === undefined ? start : max] = base.split('-').map(Number);
+    return current >= start && current <= end && (current - start) % step === 0;
   }
 }
