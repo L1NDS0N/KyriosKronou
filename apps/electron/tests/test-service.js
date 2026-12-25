@@ -52,8 +52,6 @@ function fakeTaskManager(tasks) {
   return {
     tasks,
     executed: [],
-    reloadCount: 0,
-    loadData() { this.reloadCount++; },
     getAllTasks() { return this.tasks; },
     getDueTasks() { return this.tasks.filter(t => t.Enabled !== false && t.due); },
     executeTask(task) {
@@ -67,8 +65,6 @@ function fakeBackupManager(profiles) {
   return {
     profiles,
     executed: [],
-    reloadCount: 0,
-    reload() { this.reloadCount++; return this.profiles; },
     getAllProfiles() { return this.profiles; },
     executeBackup(id) {
       this.executed.push(id);
@@ -383,16 +379,6 @@ describe('Service: scheduler engine', () => {
     await new Promise(r => setImmediate(r));
     expect(tm.executed).to.deep.equal(['slow']);
     resolveIt({ success: true });
-  });
-
-  it('re-reads config every tick, so the service sees edits made in the GUI', () => {
-    const tm = fakeTaskManager([]);
-    const bm = fakeBackupManager([]);
-    const s = makeCore(core.ROLE_SERVICE, tm, bm);
-    s.tick();
-    s.tick();
-    expect(tm.reloadCount).to.equal(2);
-    expect(bm.reloadCount).to.equal(2);
   });
 
   it('runs a due backup profile', async () => {

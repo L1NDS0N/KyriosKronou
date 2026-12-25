@@ -221,8 +221,16 @@ describe('Resiliência: volume de dados', () => {
   });
 
   it('o histórico de backup tem teto explícito', () => {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'backupManager.js'), 'utf8');
-    expect(src).to.match(/history\.length\s*>\s*\d+/);
+    const BackupManager = require('../src/main/backupManager');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kyrios-hist-'));
+    try {
+      const cheio = Array.from({ length: 500 }, (_, i) => ({ Id: String(i), ProfileId: 'p' }));
+      fs.writeFileSync(path.join(dir, 'backup-history.json'), JSON.stringify(cheio));
+      const bm = new BackupManager({ configDir: dir, getSetting: () => '' }, { log() {}, audit() {} });
+      bm.addHistoryEntry('p', { Status: 'Success' });
+      expect(bm.getHistory()).to.have.lengthOf(500);
+      expect(bm.getHistory()[0].Status).to.equal('Success');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
   it('o histórico de retenção por pasta é limitado de verdade, não só no texto', () => {

@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
+const { SharedList } = require('./fileStore');
 
 class TaskManager {
   constructor(config, logger, cronParser, runRegistry) {
@@ -10,35 +11,26 @@ class TaskManager {
     this.cronParser = cronParser;
     // Optional: reports live progress and output for the UI.
     this.runs = runRegistry || null;
-    this.tasks = [];
-    this.history = [];
+    // Chamado com o registro de histórico de toda tarefa que termina, seja
+    // qual for o caminho que a executou.
+    this.onTaskFinished = null;
     this.tasksFile = path.join(config.configDir, 'tasks.json');
     this.historyFile = path.join(config.configDir, 'history.json');
-    this.loadData();
+    this.taskList = new SharedList(this.tasksFile);
+    this.historyList = new SharedList(this.historyFile);
   }
 
-  loadData() {
+  /** Sempre o que está no disco: a janela, o serviço e o painel dividem os arquivos. */
+  get tasks() { return this.taskList.items; }
+  get history() { return this.historyList.items; }
+
+  /** Uma execução que terminou não pode falhar porque o histórico está travado. */
+  _addHistory(entry) {
     try {
-      if (fs.existsSync(this.tasksFile)) {
-        const data = JSON.parse(fs.readFileSync(this.tasksFile, 'utf8'));
-        this.tasks = Array.isArray(data) ? data : [];
-      }
-    } catch (e) { this.tasks = []; }
-
-    try {
-      if (fs.existsSync(this.historyFile)) {
-        const data = JSON.parse(fs.readFileSync(this.historyFile, 'utf8'));
-        this.history = Array.isArray(data) ? data : [];
-      }
-    } catch (e) { this.history = []; }
-  }
-
-  saveTasks() {
-    fs.writeFileSync(this.tasksFile, JSON.stringify(this.tasks, null, 2), 'utf8');
-  }
-
-  saveHistory() {
-    fs.writeFileSync(this.historyFile, JSON.stringify(this.history, null, 2), 'utf8');
+      this.historyList.update(history => { history.unshift(entry); });
+    } catch (e) {
+      this.logger.log('ERROR', `Task history not saved: ${entry.TaskName} - ${e.message}`);
+    }
   }
 
   addTask(taskData) {
@@ -59,30 +51,30 @@ class TaskManager {
       UpdatedAt: taskData.UpdatedAt || new Date().toISOString()
     };
 
-    this.tasks.push(task);
-    this.saveTasks();
+    this.taskList.update(tasks => { tasks.push(task); });
     this.logger.log('INFO', `Task created: ${task.Name}`);
     return { success: true, task };
   }
 
   updateTask(taskData) {
-    const index = this.tasks.findIndex(t => t.Id === taskData.Id);
-    if (index === -1) return { success: false, message: 'Task not found' };
-
-    this.tasks[index] = { ...this.tasks[index], ...taskData, UpdatedAt: new Date().toISOString() };
-    this.saveTasks();
-    this.logger.log('INFO', `Task updated: ${this.tasks[index].Name}`);
+    const updated = this.taskList.update(tasks => {
+      const index = tasks.findIndex(t => t.Id === taskData.Id);
+      if (index === -1) return null;
+      tasks[index] = { ...tasks[index], ...taskData, UpdatedAt: new Date().toISOString() };
+      return tasks[index];
+    });
+    if (!updated) return { success: false, message: 'Task not found' };
+    this.logger.log('INFO', `Task updated: ${updated.Name}`);
     return { success: true };
   }
 
   deleteTask(id) {
-    const index = this.tasks.findIndex(t => t.Id === id);
-    if (index === -1) return { success: false, message: 'Task not found' };
-
-    const name = this.tasks[index].Name;
-    this.tasks.splice(index, 1);
-    this.saveTasks();
-    this.logger.log('INFO', `Task deleted: ${name}`);
+    const deleted = this.taskList.update(tasks => {
+      const index = tasks.findIndex(t => t.Id === id);
+      return index === -1 ? null : tasks.splice(index, 1)[0];
+    });
+    if (!deleted) return { success: false, message: 'Task not found' };
+    this.logger.log('INFO', `Task deleted: ${deleted.Name}`);
     return { success: true };
   }
 
@@ -98,7 +90,13 @@ class TaskManager {
     return [...this.history];
   }
 
-  executeTask(task) {
+  async executeTask(task) {
+    const entry = await this._runTask(task);
+    if (this.onTaskFinished) this.onTaskFinished(entry);
+    return entry;
+  }
+
+  _runTask(task) {
     return new Promise((resolve) => {
       const startTime = Date.now();
       const scriptPath = task.ScriptPath;
@@ -131,8 +129,7 @@ class TaskManager {
           Duration: '0s',
           Message: `Script not found: ${scriptPath}`
         };
-        this.history.unshift(entry);
-        this.saveHistory();
+        this._addHistory(entry);
         this.logger.log('ERROR', `Task execution failed: ${task.Name} - ${entry.Message}`);
         if (runs && runId) {
           runs.appendOutput(runId, entry.Message, 'stderr');
@@ -183,8 +180,7 @@ class TaskManager {
         child = spawn(cmd, cmdArgs, options);
       } catch (spawnErr) {
         const entry = this._taskHistoryEntry(task, startTime, spawnErr, '', spawnErr.message);
-        this.history.unshift(entry);
-        this.saveHistory();
+        this._addHistory(entry);
         this.logger.log('ERROR', `Task ${task.Name} could not start: ${spawnErr.message}`);
         finishRun(entry);
         resolve(entry);
@@ -220,8 +216,7 @@ class TaskManager {
         clearTimeout(timer);
 
         const entry = this._taskHistoryEntry(task, startTime, error, stdout, stderr);
-        this.history.unshift(entry);
-        this.saveHistory();
+        this._addHistory(entry);
 
         if (entry.Status === 'Error') {
           this.logger.log('ERROR', `Task ${task.Name} FAILED (${entry.Duration}): ${entry.Message}`);
@@ -288,13 +283,12 @@ class TaskManager {
     try {
       const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
       const imported = Array.isArray(data) ? data : [data];
-      imported.forEach(t => {
-        if (!t.Id) t.Id = require('crypto').randomUUID();
-        if (!this.tasks.find(existing => existing.Id === t.Id)) {
-          this.tasks.push(t);
-        }
+      this.taskList.update(tasks => {
+        imported.forEach(t => {
+          if (!t.Id) t.Id = require('crypto').randomUUID();
+          if (!tasks.find(existing => existing.Id === t.Id)) tasks.push(t);
+        });
       });
-      this.saveTasks();
       this.logger.log('INFO', `Imported ${imported.length} tasks from ${filePath}`);
       return { success: true, count: imported.length };
     } catch (e) {

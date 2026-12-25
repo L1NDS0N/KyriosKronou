@@ -10,6 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { SharedList, mergeProfile } = require('../fileStore');
 const engines = require('./engines');
 const planner = require('./filePlanner');
 const retention = require('./retention');
@@ -55,48 +56,18 @@ class SyncManager {
     this.runs = runRegistry || null;
     this.profilesFile = path.join(config.configDir, 'sync-profiles.json');
     this.historyFile = path.join(config.configDir, 'sync-history.json');
-    this.profiles = this.loadProfiles();
-    this.history = this.loadHistory();
+    this.profileList = new SharedList(this.profilesFile);
+    this.historyList = new SharedList(this.historyFile);
     this.watchers = new Map();
     this.onWatchExecuted = null;
     // Task run just finished -> run the syncs attached to it, if it succeeded.
-    this.onTaskFinished = null;
+    this.onTaskFinished = (entry) => this.handleTaskFinished(entry);
   }
 
   // ─── Profile Management ───
-  loadProfiles() {
-    try {
-      if (fs.existsSync(this.profilesFile)) {
-        const data = JSON.parse(fs.readFileSync(this.profilesFile, 'utf8'));
-        return Array.isArray(data) ? data : [];
-      }
-    } catch (e) { /* corrupted file: start empty rather than crash */ }
-    return [];
-  }
-
-  loadHistory() {
-    try {
-      if (fs.existsSync(this.historyFile)) {
-        const data = JSON.parse(fs.readFileSync(this.historyFile, 'utf8'));
-        return Array.isArray(data) ? data : [];
-      }
-    } catch (e) {}
-    return [];
-  }
-
-  saveProfiles() {
-    fs.writeFileSync(this.profilesFile, JSON.stringify(this.profiles, null, 2), 'utf8');
-  }
-
-  saveHistory() {
-    fs.writeFileSync(this.historyFile, JSON.stringify(this.history, null, 2), 'utf8');
-  }
-
-  /** Re-read from disk so the service picks up edits made in the GUI process. */
-  reload() {
-    this.profiles = this.loadProfiles();
-    return this.profiles;
-  }
+  /** Sempre o que está no disco: a janela, o serviço e o painel dividem os arquivos. */
+  get profiles() { return this.profileList.items; }
+  get history() { return this.historyList.items; }
 
   createProfile(data) {
     const profile = {
@@ -134,33 +105,33 @@ class SyncManager {
       LastRun: null,
       LastStatus: null,
     };
-    this.profiles.push(profile);
-    this.saveProfiles();
+    this.profileList.update(profiles => { profiles.push(profile); });
     this.logger.audit('SYNC_PROFILE_CREATED', { targetType: 'sync', target: profile.Id, after: { Name: profile.Name } });
     return profile;
   }
 
   updateProfile(data) {
-    const idx = this.profiles.findIndex(p => p.Id === data.Id);
-    if (idx === -1) return null;
     const patch = { ...data };
     // A saved policy goes through the same normalizer as a new one, so the
     // format filter is never stored half-specified.
     if (Object.prototype.hasOwnProperty.call(patch, 'Retention')) {
       patch.Retention = normalizeRetention(patch.Retention);
     }
-    this.profiles[idx] = { ...this.profiles[idx], ...patch, UpdatedAt: new Date().toISOString() };
-    this.saveProfiles();
-    return this.profiles[idx];
+    return this.profileList.update(profiles => {
+      const idx = profiles.findIndex(p => p.Id === data.Id);
+      if (idx === -1) return null;
+      profiles[idx] = mergeProfile(profiles[idx], patch);
+      return profiles[idx];
+    });
   }
 
   deleteProfile(id) {
-    const idx = this.profiles.findIndex(p => p.Id === id);
-    if (idx === -1) return false;
-    const name = this.profiles[idx].Name;
-    this.profiles.splice(idx, 1);
-    this.saveProfiles();
-    this.logger.audit('SYNC_PROFILE_DELETED', { targetType: 'sync', target: id, before: { Name: name } });
+    const deleted = this.profileList.update(profiles => {
+      const idx = profiles.findIndex(p => p.Id === id);
+      return idx === -1 ? null : profiles.splice(idx, 1)[0];
+    });
+    if (!deleted) return false;
+    this.logger.audit('SYNC_PROFILE_DELETED', { targetType: 'sync', target: id, before: { Name: deleted.Name } });
     return true;
   }
 
@@ -253,15 +224,21 @@ class SyncManager {
   }
 
   // ─── History ───
+  /** Uma execução que terminou não pode falhar porque o histórico está travado. */
   addHistoryEntry(profileId, entry) {
-    this.history.unshift({
-      Id: crypto.randomUUID(),
-      ProfileId: profileId,
-      Timestamp: new Date().toISOString(),
-      ...entry,
-    });
-    if (this.history.length > 500) this.history = this.history.slice(0, 500);
-    this.saveHistory();
+    try {
+      this.historyList.update(history => {
+        history.unshift({
+          Id: crypto.randomUUID(),
+          ProfileId: profileId,
+          Timestamp: new Date().toISOString(),
+          ...entry
+        });
+        history.splice(500); // Keep last 500 entries
+      });
+    } catch (e) {
+      this.logger.log('ERROR', `History not saved: ${profileId} - ${e.message}`);
+    }
   }
 
   getHistory(profileId) {

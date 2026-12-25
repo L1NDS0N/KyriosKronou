@@ -475,6 +475,7 @@ function initComponents() {
   wrapperGenerator = new WrapperGenerator(config, logger);
   backupManager = new BackupManager(config, logger, runs);
   syncManager = new SyncManager(config, logger, runs);
+  taskManager.onTaskFinished = (entry) => syncManager.maybeTriggerForTask(entry);
   retentionManager = new RetentionManager({ syncManager, cronParser, logger });
   syncNetwork = new SyncNetwork({ logger, config, taskManager, runRegistry: runs });
   // Mesma implementação de device flow do painel web, sem sessão nem cookie: o
@@ -541,9 +542,6 @@ function startScheduler() {
           mainWindow.webContents.send('task-executed', result);
           mainWindow.webContents.send('data-updated');
         }
-        // Syncs attached to this task run after it finishes (success by
-        // default) - the same hook the service scheduler uses.
-        if (syncManager) syncManager.maybeTriggerForTask(result);
       },
       onBackupExecuted: (profile, result) => {
         sendNotification(

@@ -148,14 +148,6 @@ class SchedulerCore {
     return allowed;
   }
 
-  /** Re-read config from disk so the service sees edits made in the GUI. */
-  reload() {
-    try { if (this.taskManager.loadData) this.taskManager.loadData(); } catch (e) {}
-    try { if (this.backupManager && this.backupManager.reload) this.backupManager.reload(); } catch (e) {}
-    try { if (this.syncManager && this.syncManager.reload) this.syncManager.reload(); } catch (e) {}
-    try { if (this.retentionManager && this.retentionManager.reload) this.retentionManager.reload(); } catch (e) {}
-  }
-
   _guard(key) {
     if (this.running.has(key)) return false;
     const last = this.lastRun[key];
@@ -179,7 +171,6 @@ class SchedulerCore {
     }
 
     try {
-      this.reload();
       if (this.syncManager && this.syncManager.reconcileWatchers) this.syncManager.reconcileWatchers(true);
       this.runDueTasks();
       this.runDueBackups();

@@ -2,27 +2,12 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const paths = require('./paths');
+const { SharedList, acquireLock, releaseLock } = require('./fileStore');
 const CronParser = require('./cronParser');
 const retention = require('./sync/retention');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const LOCK_WAIT_MS = 5000;
-const LOCK_STALE_MS = 30000;
 const RUN_LOCK_STALE_MS = 3600000;
-
-function isPidAlive(pid) {
-  if (!pid || pid === process.pid) return pid === process.pid;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err.code === 'EPERM';
-  }
-}
-
-function pause(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
 
 function requireUuid(id) {
   if (typeof id !== 'string' || !UUID_RE.test(id)) throw new Error('ID de perfil de retenção inválido');
@@ -82,106 +67,15 @@ class RetentionManager {
     this.configDir = deps.configDir || paths.configDir();
     fs.mkdirSync(this.configDir, { recursive: true });
     this.profilesFile = path.join(this.configDir, 'retention-profiles.json');
-    this.profilesLockFile = `${this.profilesFile}.lock`;
+    this.profileList = new SharedList(this.profilesFile);
     this.runLockDir = path.join(this.configDir, 'retention-run-locks');
     this.runningProfiles = new Set();
     this.runningFolders = new Set();
-    this.profiles = this.loadProfiles();
   }
 
-  loadProfiles() {
-    try {
-      const data = JSON.parse(fs.readFileSync(this.profilesFile, 'utf8'));
-      return Array.isArray(data) ? data : [];
-    } catch (err) {
-      return [];
-    }
-  }
-
-  reload() {
-    this.profiles = this.loadProfiles();
-    return this.getAllProfiles();
-  }
-
-  _atomicWrite(file, value) {
-    const temp = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
-    let fd;
-    try {
-      fd = fs.openSync(temp, 'wx', 0o600);
-      fs.writeFileSync(fd, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
-      fs.fsyncSync(fd);
-      fs.closeSync(fd);
-      fd = null;
-      fs.renameSync(temp, file);
-    } finally {
-      if (fd !== null && fd !== undefined) {
-        try { fs.closeSync(fd); } catch (err) {}
-      }
-      try { fs.rmSync(temp, { force: true }); } catch (err) {}
-    }
-  }
-
-  _lockIsStale(file, staleMs, breakLiveAfter = staleMs) {
-    let stat;
-    try { stat = fs.statSync(file); } catch (err) { return true; }
-    let record;
-    try { record = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (err) { record = null; }
-    if (record && record.pid && isPidAlive(record.pid) === false) return true;
-    return Date.now() - stat.mtimeMs > (record ? breakLiveAfter : staleMs);
-  }
-
-  _ownsLock(file, token) {
-    try {
-      return JSON.parse(fs.readFileSync(file, 'utf8')).token === token;
-    } catch (err) {
-      return false;
-    }
-  }
-
-  _acquireFileLock(file, staleMs = LOCK_STALE_MS, waitMs = LOCK_WAIT_MS, breakLiveAfter = staleMs) {
-    const token = crypto.randomUUID();
-    const deadline = Date.now() + waitMs;
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    while (true) {
-      let fd;
-      try {
-        fd = fs.openSync(file, 'wx', 0o600);
-        fs.writeFileSync(fd, JSON.stringify({ token, pid: process.pid, createdAt: new Date().toISOString() }), 'utf8');
-        fs.fsyncSync(fd);
-        fs.closeSync(fd);
-        return token;
-      } catch (err) {
-        if (fd !== null && fd !== undefined) {
-          try { fs.closeSync(fd); } catch (closeErr) {}
-        }
-        if (err.code !== 'EEXIST') throw err;
-        if (this._lockIsStale(file, staleMs, breakLiveAfter)) {
-          try { fs.unlinkSync(file); } catch (unlinkErr) {}
-          continue;
-        }
-        if (waitMs <= 0) return null;
-        if (Date.now() >= deadline) throw new Error('Não foi possível bloquear os perfis de retenção');
-        pause(20);
-      }
-    }
-  }
-
-  _releaseFileLock(file, token) {
-    if (!this._ownsLock(file, token)) return;
-    try { fs.unlinkSync(file); } catch (err) {}
-  }
-
-  _withProfilesLock(callback) {
-    const token = this._acquireFileLock(this.profilesLockFile);
-    try {
-      const fresh = this.loadProfiles();
-      const result = callback(fresh);
-      this._atomicWrite(this.profilesFile, fresh);
-      this.profiles = fresh;
-      return result;
-    } finally {
-      this._releaseFileLock(this.profilesLockFile, token);
-    }
+  /** Sempre o que está no disco: a janela e o serviço dividem o arquivo. */
+  get profiles() {
+    return this.profileList.items;
   }
 
   _validateProfile(data) {
@@ -214,7 +108,7 @@ class RetentionManager {
   createProfile(data) {
     const now = new Date().toISOString();
     const profile = this._validateProfile({ ...data, Id: crypto.randomUUID() });
-    const created = this._withProfilesLock((profiles) => {
+    const created = this.profileList.update((profiles) => {
       const record = {
         ...profile,
         CreatedAt: now,
@@ -236,7 +130,7 @@ class RetentionManager {
   updateProfile(data) {
     if (!data || typeof data !== 'object') return null;
     const id = requireUuid(data.Id);
-    const updated = this._withProfilesLock((profiles) => {
+    const updated = this.profileList.update((profiles) => {
       const index = profiles.findIndex(profile => profile.Id === id);
       if (index === -1) return null;
       const current = profiles[index];
@@ -262,7 +156,7 @@ class RetentionManager {
 
   deleteProfile(id) {
     requireUuid(id);
-    const deleted = this._withProfilesLock((profiles) => {
+    const deleted = this.profileList.update((profiles) => {
       const index = profiles.findIndex(profile => profile.Id === id);
       if (index === -1) return null;
       const [profile] = profiles.splice(index, 1);
@@ -295,7 +189,7 @@ class RetentionManager {
   _acquireRunLock(id, folderPath) {
     if (this.runningProfiles.has(id) || this.runningFolders.has(folderPath)) return null;
     const file = this._runLockFile(id, folderPath);
-    const token = this._acquireFileLock(file, RUN_LOCK_STALE_MS, 0, Infinity);
+    const token = acquireLock(file, RUN_LOCK_STALE_MS, 0, Infinity);
     if (!token) return null;
     this.runningProfiles.add(id);
     this.runningFolders.add(folderPath);
@@ -303,7 +197,7 @@ class RetentionManager {
   }
 
   _saveRunResult(id, result) {
-    this._withProfilesLock((profiles) => {
+    this.profileList.update((profiles) => {
       const profile = profiles.find(item => item.Id === id);
       if (!profile) return;
       let status = 'Error';
@@ -365,7 +259,7 @@ class RetentionManager {
     } finally {
       this.runningProfiles.delete(id);
       this.runningFolders.delete(profile.FolderPath);
-      this._releaseFileLock(runLock.file, runLock.token);
+      releaseLock(runLock.file, runLock.token);
     }
 
     if (this.logger && this.logger.audit) {
