@@ -5,6 +5,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const engines = require('./db');
+const CronParser = require('./cronParser');
 
 class BackupManager {
   constructor(config, logger, runRegistry) {
@@ -809,12 +810,7 @@ class BackupManager {
   generateBackupWrapper(profile) {
     const cronExpr = profile.CronExpression || '0 2 * * *';
 
-    const cronParts = cronExpr.trim().split(/\s+/);
-    const cronMinute = cronParts[0] || '0';
-    const cronHour = cronParts[1] || '*';
-    const cronDay = cronParts[2] || '*';
-    const cronMonth = cronParts[3] || '*';
-    const cronDow = cronParts[4] || '*';
+    const [cronMinute, cronHour, cronDay, cronMonth, cronDow] = new CronParser().toWrapperFields(cronExpr);
 
     // Save profile config as JSON so the wrapper reads it at runtime
     // (avoids PowerShell 5.1 Unicode encoding issues when embedding paths)
@@ -1060,7 +1056,7 @@ class BackupManager {
       'Write-BackupLog "INFO" "Mode: NSSM Service (wrapper stays alive)"',
       'Write-BackupLog "INFO" "========================================="',
       '',
-      '$lastRunMinute = -1',
+      '$lastRunKey = ""',
       '$checkCount = 0',
       '$checkInterval = 15',
       '',
@@ -1069,12 +1065,14 @@ class BackupManager {
       '        $checkCount++',
       '        $now = Get-Date',
       '',
-      '        # Only match once per minute to avoid double-runs',
-      '        if ($now.Minute -ne $lastRunMinute) {',
+      '        # Only match once per minute to avoid double-runs. The key carries the date:',
+      '        # with the minute alone, a daily schedule matched on the first day only.',
+      '        $runKey = $now.ToString("yyyyMMddHHmm")',
+      '        if ($runKey -ne $lastRunKey) {',
       '            if (Test-ShouldRun) {',
       '                Write-BackupLog "INFO" ("Cron matched at " + $now.ToString("HH:mm:ss") + " -- running backup...")',
       '                Invoke-Backup',
-      '                $lastRunMinute = $now.Minute',
+      '                $lastRunKey = $runKey',
       '            }',
       '        }',
       '',

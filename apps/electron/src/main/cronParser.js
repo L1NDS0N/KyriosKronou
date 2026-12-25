@@ -1,6 +1,7 @@
 // CronParser.js - Cron Expression Parser
 class CronParser {
   constructor() {
+    this.compiled = new Map();
     this.validRanges = {
       minute: { min: 0, max: 59 },
       hour: { min: 0, max: 23 },
@@ -33,36 +34,42 @@ class CronParser {
   }
 
   validateField(value, min, max) {
-    if (!value) return false;
-    if (value === '*') return true;
+    return this.expandField(value, min, max) !== null;
+  }
 
-    // Step: */5
-    if (value.includes('/')) {
-      const [base, step] = value.split('/');
-      if (base !== '*' && !this.parseValue(base, min, max)) return false;
-      const stepNum = parseInt(step, 10);
-      if (isNaN(stepNum) || stepNum < 1) return false;
-      return true;
+  /**
+   * Values a field fires on, or null when it is not valid.
+   *
+   * validate() and the matcher used to read the field separately, and accepted
+   * more than they could run: "7", "mon" and "1-3,5" were saved as valid and
+   * never fired on Sunday, on Monday or on the 5. One reading for both.
+   */
+  expandField(value, min, max) {
+    if (!value) return null;
+    const values = new Set();
+
+    // The list comes first: "1-3,5" is a list that contains a range.
+    for (const item of value.split(',')) {
+      const [base, stepText] = item.trim().split('/');
+      const step = stepText === undefined ? 1 : parseInt(stepText, 10);
+      if (isNaN(step) || step < 1) return null;
+
+      if (base === '*') {
+        // Counts from zero, not from the start of the field: "*/2" in the day
+        // field is the even days. Kept, so no schedule in use changes time.
+        for (let v = min; v <= max; v++) if (v % step === 0) values.add(v);
+        continue;
+      }
+
+      const [startText, endText] = base.split('-');
+      const start = this.parseValue(startText, min, max);
+      let end = start;
+      if (endText !== undefined) end = this.parseValue(endText, min, max);
+      else if (stepText !== undefined) end = max;
+      if (start < min || end > max || start > end) return null;
+      for (let v = start; v <= end; v += step) values.add(v);
     }
-
-    // Range: 1-5
-    if (value.includes('-')) {
-      const [start, end] = value.split('-');
-      const s = this.parseValue(start, min, max);
-      const e = this.parseValue(end, min, max);
-      if (s < 0 || e < 0 || s > e) return false;
-      return true;
-    }
-
-    // List: 1,3,5
-    if (value.includes(',')) {
-      const items = value.split(',');
-      return items.every(item => this.validateField(item.trim(), min, max));
-    }
-
-    // Single value
-    const num = this.parseValue(value, min, max);
-    return num >= min && num <= max;
+    return values;
   }
 
   parseValue(value, min, max) {
@@ -86,36 +93,44 @@ class CronParser {
   }
 
   matchesField(currentValue, fieldExpression, min, max) {
-    if (fieldExpression === '*') return true;
+    const values = this.expandField(fieldExpression, min, max);
+    return values !== null && values.has(currentValue);
+  }
 
-    // Step: */5
-    if (fieldExpression.includes('/')) {
-      const [, stepStr] = fieldExpression.split('/');
-      const step = parseInt(stepStr, 10);
-      return currentValue % step === 0;
+  /** The five sets of an expression. Cached: a year of minutes asks for the same one. */
+  compile(expression) {
+    const cached = this.compiled.get(expression);
+    if (cached !== undefined) return cached;
+
+    const parts = expression.trim().split(/\s+/);
+    let sets = null;
+    if (parts.length === 5) {
+      sets = Object.values(this.validRanges).map(({ min, max }, i) => this.expandField(parts[i], min, max));
+      if (sets.includes(null)) sets = null;
+      // Sunday is 0 and 7; Date.getDay() only returns 0.
+      else if (sets[4].has(7)) sets[4].add(0);
     }
+    if (this.compiled.size > 500) this.compiled.clear();
+    this.compiled.set(expression, sets);
+    return sets;
+  }
 
-    // Range: 1-5
-    if (fieldExpression.includes('-')) {
-      const [start, end] = fieldExpression.split('-').map(v => parseInt(v, 10));
-      return currentValue >= start && currentValue <= end;
-    }
-
-    // List: 1,3,5
-    if (fieldExpression.includes(',')) {
-      const values = fieldExpression.split(',').map(v => parseInt(v.trim(), 10));
-      return values.includes(currentValue);
-    }
-
-    // Single value
-    return currentValue === parseInt(fieldExpression, 10);
+  /**
+   * The same schedule in the only forms the PowerShell wrappers understand:
+   * "*", "*" + "/n" or a list of numbers.
+   */
+  toWrapperFields(expression) {
+    const parts = expression.trim().split(/\s+/);
+    const sets = this.compile(expression);
+    if (!sets) return parts;
+    return parts.map((part, i) => (/^\*(\/\d+)?$/.test(part)
+      ? part
+      : [...sets[i]].filter(v => !(i === 4 && v === 7)).sort((a, b) => a - b).join(',')));
   }
 
   shouldRunAt(expression, date) {
-    const parts = expression.trim().split(/\s+/);
-    if (parts.length !== 5) return false;
-
-    const fields = ['minute', 'hour', 'dayOfMonth', 'month', 'dayOfWeek'];
+    const sets = this.compile(expression);
+    if (!sets) return false;
     const values = [
       date.getMinutes(),
       date.getHours(),
@@ -123,13 +138,7 @@ class CronParser {
       date.getMonth() + 1,
       date.getDay()
     ];
-
-    for (let i = 0; i < 5; i++) {
-      if (!this.matchesField(values[i], parts[i], this.validRanges[fields[i]].min, this.validRanges[fields[i]].max)) {
-        return false;
-      }
-    }
-    return true;
+    return sets.every((set, i) => set.has(values[i]));
   }
 
   shouldRunNow(expression) {
@@ -164,26 +173,19 @@ class CronParser {
     if (min.startsWith('*/')) return `Every ${min.replace('*/', '')} minutes`;
     if (hour.startsWith('*/')) return `Every ${hour.replace('*/', '')} hours`;
 
-    let desc = 'At ';
-    if (min !== '*') desc += min;
-    else desc += '0';
-    desc += ':';
-    if (hour !== '*') desc += hour.padStart(2, '0');
-    else desc += '00';
+    let desc;
+    if (hour === '*') desc = `Every hour at minute ${min}`;
+    else if (min === '*') desc = `Every minute of hour ${hour}`;
+    else desc = `At ${hour.padStart(2, '0')}:${min.padStart(2, '0')}`;
 
     if (dom !== '*' && month !== '*') desc += `, day ${dom} of month ${month}`;
     else if (dom !== '*') desc += `, day ${dom}`;
     else if (month !== '*') desc += ` in month ${month}`;
 
     if (dow !== '*') {
-      const dayMap = { '0': 'Sunday', '1': 'Monday', '2': 'Tuesday', '3': 'Wednesday', '4': 'Thursday', '5': 'Friday', '6': 'Saturday', '7': 'Sunday' };
-      if (dow.includes('-')) {
-        const [s, e] = dow.split('-');
-        desc += `, ${dayMap[s] || s}-${dayMap[e] || e}`;
-      } else {
-        desc += `, ${dayMap[dow] || dow}`;
-      }
-    } else if (dom === '*') {
+      const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      desc += `, ${dow.includes('/') ? dow : dow.replace(/\d+/g, n => dayNames[n % 7])}`;
+    } else if (dom === '*' && hour !== '*') {
       desc += ' daily';
     }
 
