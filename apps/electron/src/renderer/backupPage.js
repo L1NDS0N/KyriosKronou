@@ -697,7 +697,7 @@ class BackupPage {
     status.textContent = i18n.t('wizard.testing');
     status.style.color = 'var(--amber)';
     try {
-      const result = await window.api.testMysqlConnection(this.draft.Host, this.draft.Port, this.draft.User, this.draft.Password);
+      const result = await window.api.testMysqlConnection(this.draft);
       status.textContent = result && result.success ? i18n.t('wizard.connected') : ((result && result.message) || i18n.t('wizard.connectionFailed'));
       status.style.color = result && result.success ? 'var(--green)' : 'var(--red)';
     } catch (error) {
@@ -712,7 +712,7 @@ class BackupPage {
     if (!status || !container) return;
     status.textContent = i18n.t('wizard.loading');
     try {
-      const result = await window.api.listMysqlDatabases(this.draft.Host, this.draft.Port, this.draft.User, this.draft.Password);
+      const result = await window.api.listMysqlDatabases(this.draft);
       if (result && result.success && result.databases && result.databases.length > 0) {
         const selected = this.draft.Databases || [];
         container.innerHTML = result.databases.map(d =>

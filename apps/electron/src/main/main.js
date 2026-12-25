@@ -1327,6 +1327,8 @@ function registerIPC() {
       const profile = backupManager.getProfile(profileId);
       if (!profile) return { success: false, message: 'Profile not found' };
       if (!wrapperGenerator) return { success: false, message: 'Wrapper generator not initialized' };
+      // The wrapper only knows mysqldump.
+      if (require('./db').forProfile(profile).id !== 'mysql') return { success: false, message: 'Service mode only supports MySQL. Keep this profile on the scheduler.' };
       const nssmCheck = serviceManager.checkNssm();
       if (!nssmCheck.installed) return { success: false, message: 'NSSM not installed' };
       // Generate wrapper script for the backup

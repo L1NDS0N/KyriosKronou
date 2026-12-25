@@ -1167,7 +1167,7 @@
 
   // ─── Backups: criar e editar ───
   async function backupDialog(id) {
-    let p = { Name: '', Host: 'localhost', Port: 3306, User: 'root', Databases: [], CronExpression: '0 2 * * *', DestinationPath: '', Enabled: true };
+    let p = { Name: '', Host: 'localhost', Port: 3306, User: 'root', Databases: [], CronExpression: '0 2 * * *', BackupPath: '', Enabled: true };
     if (id) p = (await api('/api/backups/' + encodeURIComponent(id))).data;
 
     modal(id ? 'Editar perfil de backup' : 'Novo perfil de backup',
@@ -1177,7 +1177,7 @@
       + field('Senha', 'Password', '', { type: 'password', hint: id ? 'Em branco mantém a senha atual' : '' }) + '</div>'
       + field('Bancos (separados por vírgula)', 'Databases', (p.Databases || []).join(', '), { mono: true, placeholder: 'em branco = todos' })
       + field('Expressão cron', 'CronExpression', p.CronExpression, { mono: true })
-      + field('Destino', 'DestinationPath', p.DestinationPath, { mono: true })
+      + field('Destino', 'BackupPath', p.BackupPath, { mono: true })
       + '<label class="field field-check"><input type="checkbox" name="Enabled"' + (p.Enabled !== false ? ' checked' : '') + '><span>Ativo</span></label>',
       '<button class="btn-ghost" data-modal-close>Cancelar</button>'
       + '<button class="btn-ghost" data-test-conn="' + esc(id || '') + '">Testar conexão</button>'
@@ -1187,7 +1187,8 @@
   async function saveBackup(id, botao) {
     const data = readForm($('modal-host'));
     if (!data.Name) { toast('Nome é obrigatório', 'error'); return; }
-    data.Port = Number(data.Port) || 3306;
+    data.Port = Number(data.Port) || undefined; // vazio: a porta padrão do banco
+    if (!data.BackupPath) delete data.BackupPath;
     data.Databases = String(data.Databases || '').split(',').map((s) => s.trim()).filter(Boolean);
     // Senha em branco significa "não mexa", e é o servidor que trata isso -
     // mandar string vazia apagaria a senha de um perfil que já funciona.
