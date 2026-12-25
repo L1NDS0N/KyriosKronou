@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const { SharedList } = require('./fileStore');
+const { SharedList, mergeProfile } = require('./fileStore');
 const engines = require('./db');
 
 class BackupManager {
@@ -71,7 +71,7 @@ class BackupManager {
     return this.profileList.update(profiles => {
       const idx = profiles.findIndex(p => p.Id === data.Id);
       if (idx === -1) return null;
-      profiles[idx] = { ...profiles[idx], ...data, UpdatedAt: new Date().toISOString() };
+      profiles[idx] = mergeProfile(profiles[idx], data);
       return profiles[idx];
     });
   }

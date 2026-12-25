@@ -10,7 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { SharedList } = require('../fileStore');
+const { SharedList, mergeProfile } = require('../fileStore');
 const engines = require('./engines');
 const planner = require('./filePlanner');
 const retention = require('./retention');
@@ -120,7 +120,7 @@ class SyncManager {
     return this.profileList.update(profiles => {
       const idx = profiles.findIndex(p => p.Id === data.Id);
       if (idx === -1) return null;
-      profiles[idx] = { ...profiles[idx], ...patch, UpdatedAt: new Date().toISOString() };
+      profiles[idx] = mergeProfile(profiles[idx], patch);
       return profiles[idx];
     });
   }

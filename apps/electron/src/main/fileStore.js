@@ -98,6 +98,19 @@ function releaseLock(file, token) {
   } catch (err) {}
 }
 
+/**
+ * Aplica a edição de um perfil. A tela devolve o perfil inteiro como estava ao
+ * abrir: se ele rodou nesse meio tempo, vale a execução que está no disco.
+ */
+function mergeProfile(current, edit) {
+  const next = { ...current, ...edit, UpdatedAt: new Date().toISOString() };
+  if (current.LastRun && !(next.LastRun >= current.LastRun)) {
+    next.LastRun = current.LastRun;
+    next.LastStatus = current.LastStatus;
+  }
+  return next;
+}
+
 class SharedList {
   constructor(file) {
     this.file = file;
@@ -147,4 +160,4 @@ class SharedList {
   }
 }
 
-module.exports = { SharedList, acquireLock, releaseLock };
+module.exports = { SharedList, mergeProfile, acquireLock, releaseLock };

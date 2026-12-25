@@ -91,6 +91,19 @@ describe('Dados divididos entre janela, serviço e painel', () => {
     expect(janela.b.getHistoryStats('b').success).to.equal(1);
   });
 
+  for (const nome of ['backups', 'sincronismos']) {
+    it(`${nome}: salvar um formulário aberto antes da execução não volta o resultado antigo`, () => {
+      const janela = casos[nome].novo();
+      const servico = casos[nome].novo();
+      const { Id } = casos[nome].criar(janela, 'A');
+      const formulario = { ...janela.getProfile(Id), Name: 'B' };
+      servico.updateProfile({ Id, LastRun: new Date().toISOString(), LastStatus: 'Error' });
+      janela.updateProfile(formulario);
+      expect(servico.getProfile(Id)).to.include({ Name: 'B', LastStatus: 'Error' });
+      expect(servico.getProfile(Id).LastRun).to.be.a('string');
+    });
+  }
+
   it('dois processos de verdade gravando ao mesmo tempo não perdem nenhuma tarefa', async function () {
     this.timeout(30000);
     const script = `
