@@ -300,6 +300,29 @@ describe('CronParser', () => {
       }
     });
 
+    it('no Windows, o script roda a tarefa no minuto certo e uma vez por minuto', async function () {
+      if (process.platform !== 'win32') return this.skip();
+      this.timeout(120000);
+      const config = { configDir: path.join(dir, 'config') };
+      fs.mkdirSync(config.configDir, { recursive: true });
+      const saida = path.join(dir, 'rodou.txt');
+      const script = path.join(dir, 't.cmd');
+      fs.writeFileSync(script, `@echo off\r\necho x>> "${saida}"\r\n`);
+      const WrapperGenerator = require('../src/main/wrapperGenerator');
+      // Só o minuto seguinte está na agenda: antes dele, nada pode rodar.
+      const alvo = new Date(Date.now() + 60000);
+      const { wrapperPath } = new WrapperGenerator(config, logger)
+        .generateWrapper({ Id: 'w', Name: 'W', ScriptPath: script, CronExpression: `${alvo.getMinutes()} ${alvo.getHours()} * * *` });
+      alvo.setSeconds(0, 0);
+      const filho = require('child_process').spawn('powershell.exe', ['-ExecutionPolicy', 'Bypass', '-NoProfile', '-File', wrapperPath], { windowsHide: true });
+      try {
+        await new Promise(r => setTimeout(r, Math.max(0, alvo - Date.now() - 1500)));
+        expect(fs.existsSync(saida), 'rodou antes da hora').to.equal(false);
+        await new Promise(r => setTimeout(r, alvo.getTime() + 40000 - Date.now()));
+        expect(fs.readFileSync(saida, 'utf8').trim().split(/\s+/)).to.deep.equal(['x']);
+      } finally { filho.kill(); }
+    });
+
     it('a trava de repetição leva a data: com o minuto só, "0 2 * * *" rodava uma vez e nunca mais', () => {
       for (const texto of Object.values(gerar('0 2 * * *'))) {
         expect(texto).to.include('$runKey = $now.ToString("yyyyMMddHHmm")');
