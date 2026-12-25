@@ -2,6 +2,7 @@
 const { execSync, exec, execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const smb = require('./sync/engines/smb');
 const os = require('os');
 const crypto = require('crypto');
 const engines = require('./db');
@@ -645,32 +646,14 @@ class BackupManager {
   }
 
   async uploadSMB(filePath, target) {
-    return new Promise((resolve) => {
-      const filename = path.basename(filePath);
-      const networkPath = target.path || target.url; // \\server\share\folder
-      const destPath = networkPath + (networkPath.endsWith('\\') ? '' : '\\') + filename;
-      const host = target.host || '';
-      const user = target.user || '';
-      const pass = target.password || '';
-
-      // If auth provided, use net use first
-      if (user && host) {
-        const netUse = `net use "\\${host}" "${pass}" /user:"${user}" /persistent:no`;
-        exec(netUse, { timeout: 30000, windowsHide: true }, (err, stdout, stderr) => {
-          if (err && !err.message?.includes('already')) {
-            // err.message repeats the whole command line, password included, and
-            // this text goes to the log, the history and the web panel.
-            const reason = String(stderr || stdout || '').trim() || `net use saiu com ${err.code}`;
-            this.logger.log('ERROR', `SMB auth failed for ${host}: ${reason}`);
-            resolve({ success: false, type: 'smb', message: `Authentication failed: ${reason}` });
-            return;
-          }
-          this._smbCopy(filePath, destPath, networkPath, host, resolve);
-        });
-      } else {
-        this._smbCopy(filePath, destPath, networkPath, host, resolve);
-      }
-    });
+    const networkPath = target.path || target.url; // \\server\share\folder
+    const destPath = networkPath + (networkPath.endsWith('\\') ? '' : '\\') + path.basename(filePath);
+    const session = await smb.login(target);
+    if (!session.success) {
+      this.logger.log('ERROR', `SMB auth failed for ${target.host}: ${session.message}`);
+      return { success: false, type: 'smb', message: session.message };
+    }
+    return new Promise((resolve) => this._smbCopy(filePath, destPath, networkPath, target.host || '', resolve));
   }
 
   _smbCopy(filePath, destPath, networkPath, host, resolve) {
@@ -787,29 +770,10 @@ class BackupManager {
   }
 
   // ─── SMB Test Connection ───
-  testSmbConnection(target) {
-    return new Promise((resolve) => {
-      const host = target.host || '';
-      const user = target.user || '';
-      const pass = target.password || '';
-      const smbPath = target.path || `\\\\${host}`;
-
-      // If auth provided, try net use first
-      if (user && host) {
-        const netUse = `net use "\\${host}" "${pass}" /user:"${user}" /persistent:no`;
-        exec(netUse, { timeout: 15000, windowsHide: true }, (err) => {
-          if (err && !err.message?.includes('already')) {
-            resolve({ success: false, message: `Authentication failed: ${err.message}` });
-            return;
-          }
-          // Try to list the path
-          this._testSmbPath(smbPath, resolve);
-        });
-      } else {
-        // Try anonymous access
-        this._testSmbPath(smbPath, resolve);
-      }
-    });
+  async testSmbConnection(target) {
+    const session = await smb.login(target);
+    if (!session.success) return session;
+    return new Promise((resolve) => this._testSmbPath(target.path || `\\\\${target.host || ''}`, resolve));
   }
 
   _testSmbPath(smbPath, resolve) {
