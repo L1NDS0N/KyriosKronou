@@ -42,13 +42,18 @@ class BackupManager {
   }
 
   createProfile(data) {
+    const engine = engines.forProfile(data);
     const profile = {
       Id: data.Id || crypto.randomUUID(),
       Name: data.Name,
       Description: data.Description || '',
+      // Without these three, a new SQL Server profile was saved as MySQL.
+      Engine: engine.id,
+      ...(data.BackupFormat && { BackupFormat: data.BackupFormat }),
+      ...(data.Encrypt !== undefined && { Encrypt: data.Encrypt }),
       // Connection
       Host: data.Host || 'localhost',
-      Port: data.Port || 3306,
+      Port: data.Port || engine.defaultPort,
       User: data.User || 'root',
       Password: data.Password || '',
       // Databases
@@ -221,7 +226,7 @@ class BackupManager {
   async executeBackup(profileId) {
     const profile = this.getProfile(profileId);
     if (!profile) return { success: false, message: 'Profile not found' };
-    if (!this.mysqldumpPath) return { success: false, message: 'mysqldump not found. Install MySQL or configure the path.' };
+    if (!this.mysqldumpPath && engines.forProfile(profile).id === 'mysql') return { success: false, message: 'mysqldump not found. Install MySQL or configure the path.' };
 
     const startTime = Date.now();
     const results = [];
@@ -409,7 +414,9 @@ class BackupManager {
   async backupDatabase(profile, database) {
     const engine = engines.forProfile(profile);
     const now = new Date();
-    const dateStr = now.toISOString().slice(0, 10).replace(/-/g, '');
+    // Local date, like the time next to it: in UTC, a 22:00 backup in Brazil got
+    // tomorrow's date.
+    const dateStr = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('');
     const timeStr = now.toTimeString().slice(0, 8).replace(/:/g, '');
 
     const filename = (profile.NamingPattern || '{database}_{date}_{time}')
