@@ -224,3 +224,25 @@ describe('Packaging: dependencies survive the ignore rules', () => {
     expect(verificados.length, 'nenhum pacote verificado').to.be.above(3);
   });
 });
+
+describe('Packaging: os arquivos que o instalador pede existem', () => {
+  // O app mudou para apps/electron e a LICENSE ficou na raiz: o NSIS abortava,
+  // e nenhuma release saía.
+  const raiz = path.join(__dirname, '..');
+
+  it('no script do NSIS', () => {
+    const pasta = path.join(raiz, 'installer');
+    const nsi = fs.readFileSync(path.join(pasta, 'KyriosChronos-Installer.nsi'), 'utf8');
+    const pedidos = [...nsi.matchAll(/"((?:\.\.\\)+[^"$*]+)"/g)].map(m => m[1])
+      .filter(p => !/^\.\.\\(dist|build)\\/.test(p)); // gerados na build
+    expect(pedidos).to.include('..\\..\\..\\LICENSE');
+    for (const p of pedidos) expect(fs.existsSync(path.join(pasta, ...p.split('\\'))), p).to.equal(true);
+  });
+
+  it('na configuração do electron-builder', () => {
+    const { nsis } = JSON.parse(fs.readFileSync(path.join(raiz, 'package.json'), 'utf8')).build;
+    for (const chave of ['license', 'installerIcon', 'uninstallerIcon', 'installerSidebar']) {
+      expect(fs.existsSync(path.join(raiz, nsis[chave])), `${chave}: ${nsis[chave]}`).to.equal(true);
+    }
+  });
+});
