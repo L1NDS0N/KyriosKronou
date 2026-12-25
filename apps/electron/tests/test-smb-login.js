@@ -62,7 +62,12 @@ describe('SMB com usuário e senha: compartilhamento real', function () {
   const usuario = 'kyrios_smb';
   const share = 'kyrios_smb_teste';
   const senha = `Kx9!&%${crypto.randomBytes(8).toString('hex')}`;
-  const ps = (cmd) => execFileSync('powershell', ['-NoProfile', '-Command', `$ErrorActionPreference='Stop'; ${cmd}`], { encoding: 'utf8', env: { ...process.env, KY_SENHA: senha } });
+  const ps = (cmd) => {
+    const env = { ...process.env, KY_SENHA: senha };
+    // O runner chama o npm pelo PowerShell 7, e o 5.1 não carrega os módulos dele.
+    for (const chave of Object.keys(env)) if (/^psmodulepath$/i.test(chave)) delete env[chave];
+    return execFileSync('powershell', ['-NoProfile', '-Command', `$ErrorActionPreference='Stop'; ${cmd}`], { encoding: 'utf8', env });
+  };
   let dir;
 
   before(function () {
@@ -76,7 +81,7 @@ describe('SMB com usuário e senha: compartilhamento real', function () {
   after(() => {
     if (!dir) return;
     try { execFileSync('net', ['use', '\\\\127.0.0.1', '/delete', '/y']); } catch (e) {}
-    ps(`Remove-SmbShare ${share} -Force; Remove-LocalUser ${usuario}`);
+    ps(`Remove-SmbShare ${share} -Force -ErrorAction SilentlyContinue; Remove-LocalUser ${usuario} -ErrorAction SilentlyContinue`);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
