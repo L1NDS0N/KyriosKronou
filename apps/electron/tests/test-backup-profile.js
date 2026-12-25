@@ -51,13 +51,16 @@ describe('Perfil de backup: gravado como foi escolhido', () => {
   });
 
   it('o nome do arquivo leva a data local, a mesma da hora ao lado', async () => {
-    // 23h30 de 31/12: em UTC já é 1º de janeiro para quem está a oeste.
+    // 23h30 de 31/12 em Brasília: em UTC já é 1º de janeiro. O relógio é
+    // simulado porque, no Windows, trocar TZ não se desfaz no mesmo processo.
     const RealDate = Date;
-    const tz = process.env.TZ;
-    process.env.TZ = 'America/Sao_Paulo';
-    desfazer.push(() => { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; });
-    const fixa = new RealDate(2026, 11, 31, 23, 30, 5).getTime();
-    trocar(global, 'Date', class extends RealDate { constructor(...a) { super(...(a.length ? a : [fixa])); } });
+    trocar(global, 'Date', class extends RealDate {
+      constructor(...a) { super(...(a.length ? a : ['2027-01-01T02:30:05Z'])); }
+      getFullYear() { return 2026; }
+      getMonth() { return 11; }
+      getDate() { return 31; }
+      toTimeString() { return '23:30:05 GMT-0300'; }
+    });
 
     let saida = '';
     trocar(engines.get('mysql'), 'backup', async (p, db, arquivo) => { saida = arquivo; fs.writeFileSync(arquivo, 'x'); return { success: true }; });
