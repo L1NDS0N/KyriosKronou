@@ -60,7 +60,7 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Kyrios Chronos",
-      "license": "LICENSE",
+      "license": "../../LICENSE",
       "installerSidebar": "build-resources/sidebar.bmp",
       "uninstallerSidebar": "build-resources/sidebar.bmp",
       "warningsAsErrors": false
