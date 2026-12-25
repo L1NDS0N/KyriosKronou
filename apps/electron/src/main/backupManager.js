@@ -265,8 +265,18 @@ class BackupManager {
             result.uploads.push(uploadResult);
           }
 
-          // Remove local file if KeepLocal is false
-          if (!profile.KeepLocal && result.filePath && fs.existsSync(result.filePath)) {
+          const failed = result.uploads.filter(u => !u.success);
+          if (failed.length) {
+            result.message = failed
+              .map(u => `Envio ${String(u.type || '').toUpperCase()} falhou: ${u.message || 'sem detalhe'}`)
+              .join(' | ') + (fs.existsSync(result.filePath) ? '. A cópia local foi mantida.' : '');
+            if (runs && runId) {
+              runs.appendOutput(runId, `${db}: ${result.message}`, 'stderr');
+              runs.failStep(runId, databases.length, result.message);
+            }
+          } else if (!profile.KeepLocal && result.filePath && !this._isOnlyCopy(result)) {
+            // Only once every target confirmed: until then the local file may be
+            // the only backup there is.
             try { fs.unlinkSync(result.filePath); } catch (e) {}
           }
         }
@@ -280,14 +290,20 @@ class BackupManager {
     }
 
     const duration = ((Date.now() - startTime) / 1000).toFixed(1) + 's';
-    const success = results.every(r => r.success);
+    const dumped = results.filter(r => r.success).length;
+    const uploadFailed = results.some(r => (r.uploads || []).some(u => !u.success));
+    // A good dump that did not reach its destination is Partial, never Success.
+    const status = dumped === 0 ? 'Error' : (dumped === results.length && !uploadFailed ? 'Success' : 'Partial');
+    const success = status === 'Success';
+    const failure = results.find(r => !r.success || (r.uploads || []).some(u => !u.success));
+    const message = failure ? `${failure.database}: ${failure.message || 'falhou'}` : '';
     const totalSize = results.filter(r => r.success && r.size).reduce((sum, r) => sum + r.size, 0);
 
     // Update profile last run
     this.updateProfile({
       Id: profileId,
       LastRun: new Date().toISOString(),
-      LastStatus: success ? 'Success' : 'Partial'
+      LastStatus: status
     });
 
     // Write detailed log file
@@ -300,7 +316,7 @@ class BackupManager {
       const logContent = [
         `=== Backup: ${profile.Name} ===`,
         `Time: ${new Date().toISOString()}`,
-        `Status: ${success ? 'Success' : 'Error'}`,
+        `Status: ${status}`,
         `Duration: ${duration}`,
         `Databases: ${databases.join(', ')}`,
         `---`,
@@ -320,7 +336,7 @@ class BackupManager {
     // Log history
     this.addHistoryEntry(profileId, {
       ProfileName: profile.Name,
-      Status: success ? 'Success' : (results.some(r => r.success) ? 'Partial' : 'Error'),
+      Status: status,
       Duration: duration,
       Databases: databases.map(db => db === '--all-databases' ? 'all' : db),
       DatabasesCount: databases.length,
@@ -357,11 +373,18 @@ class BackupManager {
     if (runs && runId) {
       runs.finish(runId, {
         success,
-        message: success ? `${databases.length} banco(s) em ${duration}` : 'Um ou mais bancos falharam',
+        message: success ? `${databases.length} banco(s) em ${duration}` : message,
       });
     }
 
-    return { success, duration, results };
+    return { success, duration, results, message };
+  }
+
+  // A share that points back at the backup folder "receives" the very file we
+  // are about to delete.
+  _isOnlyCopy(result) {
+    const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+    return result.uploads.some(u => u.type === 'smb' && u.remotePath && same(u.remotePath, result.filePath));
   }
 
   /**
@@ -564,39 +587,21 @@ class BackupManager {
     }
   }
 
+  // Same FTP client as the folder sync. The previous PowerShell script ended in
+  // Write-Output 'OK' and so exited 0 whatever happened: a failed upload was
+  // reported as sent, and the local copy was then deleted.
   async uploadFTP(filePath, target) {
-    return new Promise((resolve) => {
-      const filename = path.basename(filePath);
-      const remotePath = target.path ? `${target.path}/${filename}` : filename;
-      const port = target.port || 21;
-      const ftpUrl = target.url || `ftp://${target.host}:${port}`;
-
-      // Use PowerShell FTP
-      const cmd = `powershell -NoProfile -Command "
-        $ftp = New-Object System.Net.FtpWebRequest('${ftpUrl}/${remotePath}');
-        $ftp.Method = [System.Net.WebRequestMethods+Ftp]::UploadFile;
-        $ftp.Credentials = New-Object System.Net.NetworkCredential('${target.user || ''}', '${target.password || ''}');
-        $ftp.UseBinary = $true;
-        $ftp.ContentLength = (Get-Item '${filePath}').Length;
-        $reader = [System.IO.File]::OpenRead('${filePath}');
-        $buffer = New-Object byte[] 4096;
-        $stream = $ftp.GetRequestStream();
-        $count = $reader.Read($buffer, 0, $buffer.Length);
-        while ($count -gt 0) { $stream.Write($buffer, 0, $count); $count = $reader.Read($buffer, 0, $buffer.Length) }
-        $stream.Close(); $reader.Close();
-        Write-Output 'OK';
-      "`;
-
-      exec(cmd, { timeout: 600000, windowsHide: true }, (error, stdout) => {
-        if (error) {
-          this.logger.log('ERROR', `FTP upload failed: ${error.message}`);
-          resolve({ success: false, type: 'ftp', message: error.message });
-        } else {
-          this.logger.log('INFO', `FTP upload OK: ${filename} → ${target.url}`);
-          resolve({ success: true, type: 'ftp', remotePath });
-        }
-      });
-    });
+    const filename = path.basename(filePath);
+    // Older profiles kept the address in "url".
+    const url = target.url ? new URL(/^ftp:\/\//i.test(target.url) ? target.url : `ftp://${target.url}`) : null;
+    const r = await require('./sync/engines/ftp').copyFile(filePath, {
+      ...target,
+      host: target.host || (url && url.hostname),
+      port: target.port || (url && url.port),
+    }, filename);
+    if (r.success) this.logger.log('INFO', `FTP upload OK: ${filename}`);
+    else this.logger.log('ERROR', `FTP upload failed: ${r.message}`);
+    return { ...r, type: 'ftp' };
   }
 
   async uploadSFTP(filePath, target) {
@@ -644,10 +649,13 @@ class BackupManager {
       // If auth provided, use net use first
       if (user && host) {
         const netUse = `net use "\\${host}" "${pass}" /user:"${user}" /persistent:no`;
-        exec(netUse, { timeout: 30000, windowsHide: true }, (err) => {
+        exec(netUse, { timeout: 30000, windowsHide: true }, (err, stdout, stderr) => {
           if (err && !err.message?.includes('already')) {
-            this.logger.log('ERROR', `SMB auth failed for ${host}: ${err.message}`);
-            resolve({ success: false, type: 'smb', message: `Authentication failed: ${err.message}` });
+            // err.message repeats the whole command line, password included, and
+            // this text goes to the log, the history and the web panel.
+            const reason = String(stderr || stdout || '').trim() || `net use saiu com ${err.code}`;
+            this.logger.log('ERROR', `SMB auth failed for ${host}: ${reason}`);
+            resolve({ success: false, type: 'smb', message: `Authentication failed: ${reason}` });
             return;
           }
           this._smbCopy(filePath, destPath, networkPath, host, resolve);
@@ -665,7 +673,8 @@ class BackupManager {
     exec(robocopy, { timeout: 600000, windowsHide: true }, (error) => {
       // robocopy returns non-zero for certain conditions that aren't errors
       const exitCode = error ? error.code : 0;
-      const isRealError = exitCode > 7;
+      // A timeout kills robocopy and leaves no exit code at all.
+      const isRealError = typeof exitCode !== 'number' || exitCode > 7;
       if (isRealError) {
         // Fallback to xcopy
         const xcopy = `echo F| xcopy "${filePath}" "${destPath}" /Y /Q`;
@@ -674,15 +683,28 @@ class BackupManager {
             this.logger.log('ERROR', `SMB copy failed: ${err2.message}`);
             resolve({ success: false, type: 'smb', message: err2.message });
           } else {
-            this.logger.log('INFO', `SMB copy OK (xcopy): ${path.basename(filePath)} → ${networkPath}`);
-            resolve({ success: true, type: 'smb', remotePath: destPath });
+            resolve(this._confirmSmbCopy(filePath, destPath, networkPath));
           }
         });
       } else {
-        this.logger.log('INFO', `SMB copy OK: ${path.basename(filePath)} → ${networkPath}`);
-        resolve({ success: true, type: 'smb', remotePath: destPath });
+        resolve(this._confirmSmbCopy(filePath, destPath, networkPath));
       }
     });
+  }
+
+  // The exit code of robocopy/xcopy says the command ran, not that the file is
+  // there: what counts is the size on the other side.
+  _confirmSmbCopy(filePath, destPath, networkPath) {
+    try {
+      const sent = fs.statSync(filePath).size;
+      const arrived = fs.statSync(destPath).size;
+      if (sent !== arrived) throw new Error(`chegaram ${arrived} de ${sent} bytes`);
+      this.logger.log('INFO', `SMB copy OK: ${path.basename(filePath)} → ${networkPath}`);
+      return { success: true, type: 'smb', remotePath: destPath };
+    } catch (e) {
+      this.logger.log('ERROR', `SMB copy failed: ${e.message}`);
+      return { success: false, type: 'smb', message: e.message };
+    }
   }
 
   // ─── Cleanup ───
