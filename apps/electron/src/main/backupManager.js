@@ -2,10 +2,10 @@
 const { execSync, exec, execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const smb = require('./sync/engines/smb');
 const os = require('os');
 const crypto = require('crypto');
 const engines = require('./db');
-const smb = require('./sync/engines/smb');
 
 class BackupManager {
   constructor(config, logger, runRegistry) {
