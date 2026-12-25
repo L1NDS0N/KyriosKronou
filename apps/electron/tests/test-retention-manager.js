@@ -214,7 +214,6 @@ describe('RetentionManager: execution delegates to manual retention', () => {
     const otherManager = makeManager(syncManager, root);
     const profile = manager.createProfile(validData(root));
     const first = manager.runProfile(profile.Id);
-    otherManager.reload();
     const second = await otherManager.runProfile(profile.Id);
 
     expect(second.error).to.include('já está em execução');
@@ -280,12 +279,10 @@ describe('SchedulerCore: retention profiles', () => {
     return { log() {}, error() {} };
   }
 
-  it('reloads, runs due profiles with the guard, and releases it in finally', async () => {
-    let reloads = 0;
+  it('runs due profiles with the guard, and releases it in finally', async () => {
     let runs = 0;
     const profile = { Id: 'b82b06d9-f0d7-4a1a-9d0f-1c778a2b1a11', Name: 'Diária', CronExpression: '* * * * *', LastRun: null };
     const retentionManager = {
-      reload() { reloads++; },
       getDueProfiles() { return [profile]; },
       getProfile() { return { LastStatus: 'Success' }; },
       async runProfile() { runs++; return { ok: true }; },
@@ -298,12 +295,10 @@ describe('SchedulerCore: retention profiles', () => {
       logger: logger(),
     }, 'service');
 
-    scheduler.reload();
     scheduler.runDueRetentionProfiles();
     scheduler.runDueRetentionProfiles();
     await new Promise(resolve => setImmediate(resolve));
 
-    expect(reloads).to.equal(1);
     expect(runs).to.equal(1);
     expect(scheduler.running.size).to.equal(0);
   });

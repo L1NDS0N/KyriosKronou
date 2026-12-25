@@ -356,9 +356,6 @@ describe('SyncManager: reload across processes', () => {
     const gui = new SyncManager(cfg, fakeLogger(), null);
     gui.createProfile({ Name: 'Do GUI', SourcePath: 'C:/a', DestPath: 'D:/b', CronExpression: '0 3 * * *' });
 
-    // The running service does not see it until its scheduler tick reloads.
-    expect(service.getAllProfiles()).to.have.lengthOf(0);
-    service.reload();
     expect(service.getAllProfiles()).to.have.lengthOf(1);
     expect(service.getDueProfiles()).to.have.lengthOf(1);
     cfg.dispose();

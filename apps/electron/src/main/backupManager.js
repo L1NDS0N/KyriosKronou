@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const { SharedList } = require('./fileStore');
 const engines = require('./db');
 
 class BackupManager {
@@ -14,32 +15,16 @@ class BackupManager {
     this.runs = runRegistry || null;
     this.profilesFile = path.join(config.configDir, 'backup-profiles.json');
     this.historyFile = path.join(config.configDir, 'backup-history.json');
-    this.profiles = this.loadProfiles();
-    this.history = this.loadHistory();
+    this.profileList = new SharedList(this.profilesFile);
+    this.historyList = new SharedList(this.historyFile);
     this.mysqldumpPath = this.findMysqldump();
     this._sweepStaleCredentialFiles();
   }
 
   // ─── Profile Management ───
-  loadProfiles() {
-    try {
-      if (fs.existsSync(this.profilesFile)) {
-        return JSON.parse(fs.readFileSync(this.profilesFile, 'utf8'));
-      }
-    } catch (e) {}
-    return [];
-  }
-
-  // Re-read profiles from disk. The scheduler calls this every tick so the
-  // service picks up changes the GUI made in another process.
-  reload() {
-    this.profiles = this.loadProfiles();
-    return this.profiles;
-  }
-
-  saveProfiles() {
-    fs.writeFileSync(this.profilesFile, JSON.stringify(this.profiles, null, 2), 'utf8');
-  }
+  /** Sempre o que está no disco: a janela, o serviço e o painel dividem os arquivos. */
+  get profiles() { return this.profileList.items; }
+  get history() { return this.historyList.items; }
 
   createProfile(data) {
     const profile = {
@@ -77,27 +62,27 @@ class BackupManager {
       LastRun: null,
       LastStatus: null
     };
-    this.profiles.push(profile);
-    this.saveProfiles();
+    this.profileList.update(profiles => { profiles.push(profile); });
     this.logger.audit('BACKUP_PROFILE_CREATED', { targetType: 'backup', target: profile.Id, after: { Name: profile.Name } });
     return profile;
   }
 
   updateProfile(data) {
-    const idx = this.profiles.findIndex(p => p.Id === data.Id);
-    if (idx === -1) return null;
-    this.profiles[idx] = { ...this.profiles[idx], ...data, UpdatedAt: new Date().toISOString() };
-    this.saveProfiles();
-    return this.profiles[idx];
+    return this.profileList.update(profiles => {
+      const idx = profiles.findIndex(p => p.Id === data.Id);
+      if (idx === -1) return null;
+      profiles[idx] = { ...profiles[idx], ...data, UpdatedAt: new Date().toISOString() };
+      return profiles[idx];
+    });
   }
 
   deleteProfile(id) {
-    const idx = this.profiles.findIndex(p => p.Id === id);
-    if (idx === -1) return false;
-    const name = this.profiles[idx].Name;
-    this.profiles.splice(idx, 1);
-    this.saveProfiles();
-    this.logger.audit('BACKUP_PROFILE_DELETED', { targetType: 'backup', target: id, before: { Name: name } });
+    const deleted = this.profileList.update(profiles => {
+      const idx = profiles.findIndex(p => p.Id === id);
+      return idx === -1 ? null : profiles.splice(idx, 1)[0];
+    });
+    if (!deleted) return false;
+    this.logger.audit('BACKUP_PROFILE_DELETED', { targetType: 'backup', target: id, before: { Name: deleted.Name } });
     return true;
   }
 
@@ -178,29 +163,21 @@ class BackupManager {
       });
     });
   }  // ─── History ───
-  loadHistory() {
-    try {
-      if (fs.existsSync(this.historyFile)) {
-        return JSON.parse(fs.readFileSync(this.historyFile, 'utf8'));
-      }
-    } catch (e) {}
-    return [];
-  }
-
-  saveHistory() {
-    fs.writeFileSync(this.historyFile, JSON.stringify(this.history, null, 2), 'utf8');
-  }
-
+  /** Uma execução que terminou não pode falhar porque o histórico está travado. */
   addHistoryEntry(profileId, entry) {
-    this.history.unshift({
-      Id: crypto.randomUUID(),
-      ProfileId: profileId,
-      Timestamp: new Date().toISOString(),
-      ...entry
-    });
-    // Keep last 500 entries
-    if (this.history.length > 500) this.history = this.history.slice(0, 500);
-    this.saveHistory();
+    try {
+      this.historyList.update(history => {
+        history.unshift({
+          Id: crypto.randomUUID(),
+          ProfileId: profileId,
+          Timestamp: new Date().toISOString(),
+          ...entry
+        });
+        history.splice(500); // Keep last 500 entries
+      });
+    } catch (e) {
+      this.logger.log('ERROR', `History not saved: ${profileId} - ${e.message}`);
+    }
   }
 
   getHistory(profileId) {
@@ -1107,8 +1084,7 @@ class BackupManager {
       data.Name = data.Name + ' (imported)';
       data.CreatedAt = new Date().toISOString();
       data.UpdatedAt = new Date().toISOString();
-      this.profiles.push(data);
-      this.saveProfiles();
+      this.profileList.update(profiles => { profiles.push(data); });
       return { success: true, profile: data };
     } catch (e) {
       return { success: false, message: e.message };

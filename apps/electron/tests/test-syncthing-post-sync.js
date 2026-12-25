@@ -391,7 +391,25 @@ describe('Rede de sincronismo: execucao da tarefa pos-sincronismo', () => {
     b.dueFor({ folderId: FOLDER, taskId: TASK }, 10, 1000);
     await b.check(fakeClient(COMPLETE), [{ id: FOLDER, PostSyncTaskId: TASK }]);
     expect(started[0]).to.include({ kind: 'sync', targetId: FOLDER });
-    expect(finished[0]).to.deep.equal({ id: 'run-1', status: 'Success' });
+    expect(finished[0].id).to.equal('run-1');
+    expect(finished[0].status.success).to.equal(true);
+  });
+
+  it('tarefa que falhou aparece como falha no log de execucoes', async () => {
+    const RunRegistry = require('../src/main/runRegistry');
+    const runs = new RunRegistry();
+    let fim = null;
+    runs.on('finished', (run) => { fim = run; });
+    const b = bridge({
+      // O formato de verdade do executeTask: o registro do historico.
+      taskManager: { getTask: () => ({ Id: TASK, Enabled: true }), executeTask: async () => ({ Status: 'Error', Message: 'Exit code 1' }) },
+      runRegistry: runs,
+    });
+    b.dueFor({ folderId: FOLDER, taskId: TASK }, 10, 1000);
+    await b.check(fakeClient(COMPLETE), [{ id: FOLDER, PostSyncTaskId: TASK }]);
+    expect(fim.status).to.equal('failed');
+    expect(fim.message).to.equal('Exit code 1');
+    runs.dispose();
   });
 
   it('nao dispara quando a pasta continua incompleta', async () => {

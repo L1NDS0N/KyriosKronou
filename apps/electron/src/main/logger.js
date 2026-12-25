@@ -131,12 +131,14 @@ class Logger {
     });
   }
 
+  /** `result` é o registro do histórico: traz Status, nunca success. */
   auditTaskExecuted(taskId, taskName, result) {
+    const status = result.Status === 'Success' ? 'success' : 'error';
     this.audit('TASK_EXECUTED', {
       target: taskId,
       targetType: 'task',
-      after: { name: taskName, status: result.success ? 'success' : 'error', duration: result.Duration },
-      result: result.success ? 'success' : 'error'
+      after: { name: taskName, status, duration: result.Duration },
+      result: status
     });
   }
 

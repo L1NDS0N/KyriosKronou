@@ -249,7 +249,7 @@ class PostSyncBridge {
 
     try {
       const entry = await this.taskManager.executeTask(task);
-      if (this.runRegistry) this.runRegistry.finish(runId, entry && entry.Success === false ? 'Error' : 'Success');
+      if (this.runRegistry) this.runRegistry.finish(runId, { success: entry.Status !== 'Error', message: entry.Message });
       if (this.onFire) this.onFire(target, entry);
       return { ok: true, runId };
     } catch (err) {

@@ -49,6 +49,7 @@ function bootstrap() {
   const serviceManager = new ServiceManager(logger, config);
   const wrapperGenerator = new WrapperGenerator(config, logger);
   const syncManager = new SyncManager(config, logger, null);
+  taskManager.onTaskFinished = (entry) => syncManager.maybeTriggerForTask(entry);
   const retentionManager = new RetentionManager({ syncManager, cronParser, logger });
   // O serviço tambem conduz a rede de sincronismo: e ele quem fica ligado
   // quando ninguem esta logado, e sem isto as tarefas pos-sincronismo
